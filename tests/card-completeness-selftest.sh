@@ -499,4 +499,157 @@ eq "  … the request path is /repos/mona-cat_octo/widget/pulls?" "true" "$(has 
 unset -f origin_run leaked
 unset _u URL_SECRET
 
+echo "== 16. CLAUSE (c): every line a card OWES carries its Lands: trailer in that line's release head =="
+# Real repos, built here: the clause reads git, so a mocked git would assert the clause's own
+# assumptions back at it. Every git call (and the oracle's run) goes through `_g` / `cc_in`, which
+# drop the ambient GIT_* location variables and global/system config, so a run from inside a hook
+# or a developer's config cannot reach the fixture.
+_scrub=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1)
+_g() { "${_scrub[@]}" git -c user.email=selftest@invalid -c user.name=selftest -c init.defaultBranch=main "$@"; }
+UP="$TMP/lines-up"; CL="$TMP/lines-clone"
+_g init -q "$UP"
+_c() { _g -C "$UP" commit -q --allow-empty -m "$1"; _g -C "$UP" rev-parse HEAD; }
+C0="$(_c 'base')"
+C108="$(_c $'card 108, before the lines forked\n\nLands: card-108')"
+_g -C "$UP" branch registry/main; _g -C "$UP" branch registry/dev
+C101="$(_c $'fix 101 on the primary line\n\nLands: card-101')"
+C102="$(_c $'fix 102 on the primary line only\n\nLands: card-102')"
+# `Lands:` in PROSE: the last paragraph is not a trailer block by git's rule, so this names nothing.
+_c $'fix 104\n\nThis paragraph mentions Lands: card-104 in passing.\nLands: card-104 is here too, but this paragraph is prose.' >/dev/null
+_c $'fix 105\n\nLands: card-105' >/dev/null
+_g -C "$UP" branch dev
+_g -C "$UP" checkout -q registry/dev
+_c $'backport 101\n\nLands: card-101' >/dev/null
+_g -C "$UP" branch -f registry/main HEAD
+_c $'fix 103 on registry/dev, not yet in registry/main\n\nLands: card-103' >/dev/null
+_g -C "$UP" checkout -q main
+_g clone -q "$UP" "$CL"
+RELHEAD="$(_g -C "$CL" rev-parse origin/main)"
+mkdir -p "$CL/bin" "$CL/sub/dir"
+export OBL_LOG="$TMP/obl.log"
+cat > "$CL/bin/line-obligation" <<'ORACLE'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s\n' "$#" "$1" "$PWD" "$(cat)" >> "$OBL_LOG"
+case "$1" in
+  card-101|card-102|card-108) printf 'dev\nregistry/dev\n' ;;
+  card-103) printf '\nregistry/dev\n\n' ;;
+  card-104) echo dev ;;
+  card-105) exit 3 ;;
+  card-106) ;;
+  card-107) echo nonesuch/dev ;;
+  card-109) printf 'dev\nhotfix/dev\n' ;;
+  *) exit 9 ;;
+esac
+ORACLE
+chmod +x "$CL/bin/line-obligation"
+LINES=(--integration dev --line registry/dev:registry/main --line hotfix/dev:hotfix/main)
+# cc_in <dir> <args…> — the REAL oracle, run from <dir> under the scrubbed git environment.
+cc_in() {
+  local d="$1"; shift
+  rc=0
+  out="$(cd "$d" && "${_scrub[@]}" "$CC" "$@" 2>"$TMP/err" <<<'stdin-the-oracle-must-not-see')" || rc=$?
+  err="$(cat "$TMP/err")"
+}
+prs '[]'; : > "$OBL_LOG"
+cc_in "$CL/sub/dir" --release-head "$RELHEAD" "${LINES[@]}" --line-obligation bin/line-obligation \
+  --cards 101,102,103,104,105,106,107,108,109
+# RED when: the obligation is not read, or the missing line is not named.
+eq "landed on BOTH owed lines ⇒ COMPLETE"             "COMPLETE"   "$(verdict 101)"
+eq "landed on one of two owed lines ⇒ INCOMPLETE"     "INCOMPLETE" "$(verdict 102)"
+eq "  … naming the missing line"                      "true"  "$(has 'line registry/dev not landed' "$(detail 102)")"
+eq "  … and not the landed one"                       "false" "$(has 'line dev not landed' "$(detail 102)")"
+# RED when: a line is measured at its integration branch rather than its release head.
+eq "on registry/dev, not in registry/main ⇒ INCOMPLETE" "INCOMPLETE" "$(verdict 103)"
+eq "  … naming registry/main as where it is absent"   "true"  "$(has 'reachable from refs/remotes/origin/registry/main' "$(detail 103)")"
+# RED when: the trailer is read off the message body rather than through git's trailer parser.
+eq "Lands: in PROSE is not a landing ⇒ INCOMPLETE"    "INCOMPLETE" "$(verdict 104)"
+# RED when: an oracle failure degrades to COMPLETE or to "owes nothing".
+eq "the oracle exits non-zero ⇒ UNMEASURED"           "UNMEASURED" "$(verdict 105)"
+eq "  … naming the exit status"                       "true"  "$(has 'exited 3 for card-105' "$(detail 105)")"
+eq "the oracle prints nothing ⇒ UNMEASURED"           "UNMEASURED" "$(verdict 106)"
+eq "  … naming the empty answer"                      "true"  "$(has 'printed no line for card-106' "$(detail 106)")"
+eq "the oracle names an undeclared line ⇒ UNMEASURED" "UNMEASURED" "$(verdict 107)"
+eq "  … naming it"                                    "true"  "$(has "named 'nonesuch/dev'" "$(detail 107)")"
+# Reachability, not PR identity: a landing from before the lines forked counts on both.
+eq "a landing inherited from before the fork counts"  "COMPLETE"   "$(verdict 108)"
+# RED when: an unresolvable release ref reads as MISSING, or spoils cards that do not owe it.
+eq "an owed line whose release ref does not resolve ⇒ UNMEASURED" "UNMEASURED" "$(verdict 109)"
+eq "  … naming that ref"                              "true"  "$(has 'refs/remotes/origin/hotfix/main does not resolve' "$(detail 109)")"
+eq "  … and cards that do not owe it are answered"    "COMPLETE"   "$(verdict 101)"
+eq "UNMEASURED outranks INCOMPLETE in the exit: rc 6" "6"     "$rc"
+# The oracle contract: argv exactly `card-<N>`, cwd the top level, stdin /dev/null.
+eq "the oracle got exactly one argument, card-101"    "true"  "$(has_line "1|card-101|$(cd "$CL" && pwd -P)|" "$(cat "$OBL_LOG")")"
+eq "  … and never saw the caller's stdin"             "false" "$(has 'stdin-the-oracle' "$(cat "$OBL_LOG")")"
+# The order of the two families on one card: a (b)-INCOMPLETE card whose obligation is unread
+# is UNMEASURED. RED when: clause (a)/(b)'s answer is allowed to outrank an unread obligation.
+prs '[{"number":674,"head":{"ref":"card-105-part-two"},"title":""}]'
+cc_in "$CL" --release-head "$RELHEAD" "${LINES[@]}" --line-obligation bin/line-obligation --cards 105,101
+eq "open PR + unread obligation ⇒ UNMEASURED"         "UNMEASURED" "$(verdict 105)"
+prs '[{"number":674,"head":{"ref":"card-102-part-two"},"title":""}]'
+cc_in "$CL" --release-head "$RELHEAD" "${LINES[@]}" --line-obligation bin/line-obligation --cards 102,101
+eq "open PR + missing line ⇒ INCOMPLETE naming both"  "true|true" \
+   "$(has '#674 card-102-part-two (open)' "$(detail 102)")|$(has 'line registry/dev not landed' "$(detail 102)")"
+eq "  … rc 5"                                         "5"     "$rc"
+
+echo "== 17. CLAUSE (c) is OFF without --line-obligation, and fails CLOSED where history is unreadable =="
+# RED when: any part of clause (c) runs without an oracle named (the existing cases above are the
+# byte-for-byte witness; this one pins it in the fixture where (c) WOULD refuse).
+prs '[]'
+cc_in "$CL" --release-head "$RELHEAD" --integration dev --cards 102,104
+eq "no --line-obligation: a card owing a missing line is COMPLETE as before" "COMPLETE|COMPLETE|0" \
+   "$(verdict 102)|$(verdict 104)|$rc"
+# RED when: a shallow clone is read as a full history (its MISSING is then a guess).
+_g clone -q --depth 1 "file://$UP" "$TMP/lines-shallow"
+mkdir -p "$TMP/lines-shallow/bin"; cp "$CL/bin/line-obligation" "$TMP/lines-shallow/bin/"
+cc_in "$TMP/lines-shallow" --release-head "$(_g -C "$TMP/lines-shallow" rev-parse HEAD)" "${LINES[@]}" \
+  --line-obligation bin/line-obligation --cards 101,102
+eq "a SHALLOW clone ⇒ UNMEASURED"                     "UNMEASURED|UNMEASURED" "$(verdict 101)|$(verdict 102)"
+eq "  … saying why"                                   "true"  "$(has 'shallow' "$(detail 101)")"
+eq "  … rc 6"                                         "6"     "$rc"
+cc_in "$noorigin" --release-head "$RELHEAD" "${LINES[@]}" --line-obligation bin/line-obligation --cards 101
+eq "outside a git work tree ⇒ UNMEASURED"             "UNMEASURED" "$(verdict 101)"
+eq "  … saying why"                                   "true"  "$(has 'not inside a git work tree' "$(detail 101)")"
+# Refusals, before any read. RED when: one of them is accepted and measures something else.
+cc_in "$CL" --release-head "$RELHEAD" --integration dev --line registry/dev:registry/main --cards 101
+eq "--line without --line-obligation → rc 2"          "2"     "$rc"
+cc_in "$CL" --release-head "$RELHEAD" --integration dev --line-obligation "$CL/bin/line-obligation" --cards 101
+eq "an ABSOLUTE --line-obligation → rc 2"             "2"     "$rc"
+cc_in "$CL" --release-head "$RELHEAD" --integration dev --line-obligation ../x/bin/line-obligation --cards 101
+eq "a --line-obligation containing '..' → rc 2"       "2"     "$rc"
+cc_in "$CL" --release-head "$RELHEAD" --integration dev --line dev:main --line-obligation bin/line-obligation --cards 101
+eq "a --line repeating a declared integration → rc 2" "2"     "$rc"
+cc_in "$CL" --release-head "$RELHEAD" --integration dev --line registry/dev --line-obligation bin/line-obligation --cards 101
+eq "a --line with no :RELEASE → rc 2"                 "2"     "$rc"
+cc_in "$CL" --release-head "$RELHEAD" --integration dev --line-obligation bin/line-obligation --range a..b --cards 101
+eq "--range without --owed-lines → rc 2"              "2"     "$rc"
+
+echo "== 18. --owed-lines: one row per (card, owed line), local git only =="
+# The recorder's mode: the cards are those a Lands: trailer names in the range, each owed line is
+# measured at its INTEGRATION tip, and nothing reads the API. RED when: a row is dropped, the
+# trailer is read from prose, the declaring sha is not the range's commit, or the API is called.
+: > "$CALL_LOG"
+cc_in "$CL" --owed-lines --range "$C0..origin/main" --integration dev --line registry/dev:registry/main \
+  --line-obligation bin/line-obligation
+row() { awk -F'\t' -v id="$1" -v l="$2" '$1 == id && $2 == l { print $3 "\t" $4 }' <<<"$out"; }
+eq "101 on dev: LANDED, with its declaring commit"    "LANDED	$C101"  "$(row 101 dev)"
+eq "101 on registry/dev: LANDED"                      "LANDED	$C101"  "$(row 101 registry/dev)"
+eq "102 on registry/dev: MISSING"                     "MISSING	$C102" "$(row 102 registry/dev)"
+eq "108 (before the fork) on registry/dev: LANDED"    "LANDED	$C108"  "$(row 108 registry/dev)"
+eq "the prose-only 104 is no row at all"              "false" "$(has $'\n104\t' $'\n'"$out")"
+eq "an unanswerable card: one '-' row with its reason" "true" \
+   "$(has $'105\t-\tUNMEASURED\tthe line-obligation oracle bin/line-obligation exited 3' "$out")"
+eq "  … rc 6"                                         "6"     "$rc"
+eq "  … and no API call was made"                     "false" "$([ -s "$CALL_LOG" ] && echo true || echo false)"
+cc_in "$CL" --owed-lines --range "$C101..$C102" --integration dev --line registry/dev:registry/main \
+  --line-obligation bin/line-obligation
+eq "a range whose only card misses a line → rc 5"     "5|MISSING	$C102" "$rc|$(row 102 registry/dev)"
+cc_in "$TMP/lines-shallow" --owed-lines --range "HEAD..HEAD" --integration dev --line-obligation bin/line-obligation
+eq "--owed-lines in a SHALLOW clone → rc 6, no rows"  "6|" "$rc|$out"
+cc_in "$CL" --owed-lines --range "$C0...origin/main" --integration dev --line-obligation bin/line-obligation
+eq "a three-dot --range → rc 2"                       "2"     "$rc"
+cc_in "$CL" --owed-lines --range "$C0..origin/main" --cards 101 --integration dev --line-obligation bin/line-obligation
+eq "--owed-lines with --cards → rc 2"                 "2"     "$rc"
+unset -f _g _c cc_in row
+
 _summary "card-completeness-selftest"
