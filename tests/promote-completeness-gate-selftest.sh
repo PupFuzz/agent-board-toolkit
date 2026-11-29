@@ -286,4 +286,54 @@ run_promote --require-complete --dry-run --completeness "$TMP/oracle"
 eq "--require-complete consumes no argument"        "0"    "$rc"
 eq "  … the flag after it still took effect"        "true" "$(has '(dry-run)' "$out")"
 
+echo "== the LINE OBLIGATION: .line_obligation + .lines are passed to the oracle, and named on the ON line =="
+# The mover owns passing the declaration; card-completeness owns what clause (c) decides.
+# RED when: the oracle path or a `lines` entry stops being passed, a line is passed without the
+# oracle, the ON line stops naming them, or a malformed declaration is gated on in part.
+_cfg_with() { jq "$1" "$TMP/release-pr.json" > "$TMP/release-pr-lines.json"; }
+_cfg_with '. + {line_obligation: "bin/line-obligation",
+                lines: [{integration: "registry/dev", release: "registry/main"},
+                        {integration: "hotfix/dev", release: "hotfix/main"}]}'
+_oracle 0 "1	COMPLETE	-" "2	COMPLETE	-" "3	COMPLETE	-"
+_run_lines() {
+  : > "$ORACLE_ARGV"; rc=0
+  err="$("$PRC" --config "$TMP/release-pr-lines.json" --dls "DL-100" --dry-run "$@" 2>&1 >/dev/null)" || rc=$?
+  argv="$(cat "$ORACLE_ARGV")"
+}
+_run_lines --require-complete --completeness "$TMP/oracle"
+eq "the oracle is passed the obligation path"       "true" "$(has '--line-obligation bin/line-obligation' "$argv")"
+eq "  … and every declared line, in order"          "true" \
+   "$(has '--line registry/dev:registry/main --line hotfix/dev:hotfix/main' "$argv")"
+eq "  … beside the primary pair"                    "true" "$(has '--integration trunk' "$argv")"
+ON="$(_gate_on "$err")"
+eq "the ON line names the obligation and its channel" "true" \
+   "$(has "line obligation bin/line-obligation from $TMP/release-pr-lines.json .line_obligation" "$ON")"
+eq "  … and the primary line it measured"           "true" "$(has 'lines: trunk (release head ' "$ON")"
+eq "  … and every declared line"                    "true" \
+   "$(has 'registry/dev (release registry/main), hotfix/dev (release hotfix/main)' "$ON")"
+_cfg_with '. + {lines: [{integration: "registry/dev", release: "registry/main"}]}'
+_run_lines --require-complete --completeness "$TMP/oracle"
+eq "lines WITHOUT line_obligation: nothing is passed" "false" "$(has '--line' "$argv")"
+eq "  … and the ON line says nothing of lines"      "false" "$(has 'line obligation' "$(_gate_on "$err")")"
+# A clause (c) refusal is not described as a PR the release lacks. RED when: the refusal or the
+# remedy keeps the PR-only wording under a declared obligation.
+_cfg_with '. + {line_obligation: "bin/line-obligation", lines: [{integration: "registry/dev", release: "registry/main"}]}'
+_oracle 5 "1	INCOMPLETE	line registry/dev not landed (no commit reachable from refs/remotes/origin/registry/main carries a Lands: trailer naming card-1)"
+_run_lines --require-complete --completeness "$TMP/oracle"
+eq "a clause (c) refusal names the line obligation" "true" "$(has '(#1): INCOMPLETE — PR(s) this release does not contain, or a product line the card owes' "$err")"
+eq "  … and its remedy names landing on the line"   "true" "$(has 'land the card on each line it owes' "$err")"
+_oracle 0 "1	COMPLETE	-" "2	COMPLETE	-" "3	COMPLETE	-"
+for _bad in '. + {line_obligation: "/abs/line-obligation"}' '. + {line_obligation: "bin/../../x"}' \
+            '. + {line_obligation: ""}' '. + {line_obligation: 7}' \
+            '. + {line_obligation: "bin/o", lines: [{integration: "registry/dev"}]}' \
+            '. + {line_obligation: "bin/o", lines: {integration: "a", release: "b"}}'; do
+  _cfg_with "$_bad"
+  _run_lines --require-complete --completeness "$TMP/oracle"
+  eq "config error [$_bad] → rc 2, oracle not asked" "2|" "$rc|$argv"
+done
+unset _bad
+_cfg_with '. + {line_obligation: "/abs/line-obligation"}'
+_run_lines
+eq "gate OFF: even a malformed declaration is not read" "0" "$rc"
+
 _summary "promote-completeness-gate-selftest"
