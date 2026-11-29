@@ -511,7 +511,9 @@
 #   and every `"lines": [ {"integration": <branch>, "release": <branch>} ]` entry beside the primary
 #   pair, and a card is refused while a line it owes lacks its `Lands:` trailer — clause (c) in
 #   `card-completeness`'s header, which owns what that means. An absolute path, one containing
-#   `..`, an empty value or a malformed `lines` entry is a config error (rc 2) before any read. The
+#   `..`, an empty value or a `lines` entry that is not an object of two non-empty strings is a
+#   config error (rc 2) before any read; a `lines` branch git rejects, or a repeated line, is
+#   refused by the oracle when the gate runs, so every matched card is UNMEASURED. The
 #   gate's ON line then names the oracle and every line it measured. `line_obligation` absent ⇒
 #   nothing is passed and the run is what it was without it (a `lines` array alone is not read).
 #
