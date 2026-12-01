@@ -48,6 +48,12 @@
 #   Otherwise it is COMPLETE. If either population cannot be READ, the answer is UNMEASURED
 #   — never COMPLETE.
 #
+#   (c) ONLY WHEN `--line-obligation` NAMES AN ORACLE: the card is also INCOMPLETE iff a product
+#       line it OWES has no commit reachable from that line's release head carrying a `Lands:`
+#       trailer that names the card — and UNMEASURED if what it owes, or an owed line's history,
+#       cannot be read. Per card, UNMEASURED > INCOMPLETE > COMPLETE. With no oracle named,
+#       clause (c) does not run and every verdict is (a)/(b)'s alone. § CLAUSE (c) below.
+#
 # Clause (b) is the RELEASE-CUT WINDOW (card#9869 r1). A release is cut from the integration
 # branch and merged to the release branch some time later; a PR that merges to the
 # integration branch in between is no longer OPEN, and is not in the release either. Reading
@@ -146,6 +152,58 @@
 #      card token; re-derive that before relying on it elsewhere.
 #
 # ============================================================================================
+# CLAUSE (c) — THE LINE OBLIGATION, for a repo that ships several product lines
+# ============================================================================================
+# (a)/(b) answer about ONE integration branch and ONE release head. In a repo with a second line
+# (`registry/dev` → `registry/main` beside `dev` → `main`) a card fixed on one line reads COMPLETE
+# there while the other line never received the fix. Clause (c) closes that, measured per line:
+#
+#   LINES. A line is identified by its INTEGRATION branch name (unique per line). The primary
+#   line is `--integration`, measured at `--release-head`; each `--line INTEGRATION:RELEASE` adds
+#   one, measured at `refs/remotes/origin/<RELEASE>` — the remote tip, as `release-pr-body`
+#   reads a branch, because a local branch is stale by design under the release flow. (`:` is
+#   the separator because git forbids it in a branch name.)
+#
+#   THE ORACLE (`--line-obligation PATH`, relative to the repo's top level, no `..`, never
+#   absolute) is the repo's own program answering which lines a card owes. Its contract:
+#     argv    exactly one argument, the card token `card-<N>`
+#     cwd     the repo's top level; stdin is /dev/null; its stderr passes through
+#     stdout  one integration branch name per line, each a line the card owes; blank lines ignored
+#     exit 0  the answer is the printed set
+#   UNMEASURED for that card, naming the reason: any other exit; an oracle absent or not
+#   executable; exit 0 with nothing printed (a card the gate asks about owes at least the line it
+#   landed on, so an empty answer is a failed lookup, not "owes nothing"); a printed name that is
+#   no declared line (so the oracle and the declared lines cannot disagree silently).
+#
+#   A LANDING is a commit REACHABLE from the line's measured rev whose `Lands:` trailer names the
+#   card — read with git's own trailer parser (`%(trailers:key=Lands,valueonly)`) and the card
+#   grammar below, so a `Lands:` in prose is not one. Reachability, not PR identity: a landing
+#   from before two lines forked, or carried by a merge of one line into another, counts.
+#
+#   FAIL CLOSED. A shallow clone (a truncated history hides a landing) or a cwd that is not a
+#   git work tree is UNMEASURED for every card; an owed line whose rev does not resolve is
+#   UNMEASURED for the cards that owe it, and no other.
+#
+#   WHAT IT CANNOT SEE. A `Lands:` trailer is a DECLARATION: a commit carrying one is taken to
+#   carry the card's work, so a later revert of it on that line, or a trailer naming the wrong
+#   card, is not seen. A landing whose trailer names the card only by a DL is invisible (CANNOT
+#   SEE 7's shape).
+#
+# REPORT MODE — `--owed-lines --range BEFORE..AFTER` (for a recorder of owed backports; local git
+# only — no API call and no credential; --cards and --release-head are refused). The cards are
+# those a `Lands:` trailer names on a commit in `git rev-list BEFORE..AFTER`; each owed line is
+# measured at its INTEGRATION tip, `refs/remotes/origin/<INTEGRATION>` (the primary line's too),
+# because what a recorder asks is whether the work reached the line, not whether it shipped
+# there. One TAB-separated row per (card, owed line), cards in `git rev-list` order:
+#     <id>  <line>  LANDED     <sha>   the newest commit in the range whose trailer names the card
+#     <id>  <line>  MISSING    <sha>
+#     <id>  <line>  UNMEASURED <why>   that line's rev did not resolve, or its history was unread
+#     <id>  -       UNMEASURED <why>   the oracle gave no usable answer for the card
+#   A range with no `Lands:` trailer prints no row (rc 0, a note on stderr). A shallow clone, a cwd
+#   outside a work tree, or a range end that does not resolve prints NO row, says why on stderr,
+#   and exits 6. Exit 0 every row LANDED, 5 any MISSING, 6 any UNMEASURED.
+#
+# ============================================================================================
 # CARD-TOKEN GRAMMAR — NOT LOCAL
 # ============================================================================================
 # Which card a branch names is decided by the webhook bridge, the one component that MOVES a
@@ -165,7 +223,9 @@
 # naming two cards therefore blocks both here — a stall, never a false COMPLETE.
 #
 # Usage: card-completeness --repo OWNER/REPO --cards LIST --release-head REV --integration BRANCH
-#                          [--api BASE]
+#                          [--line-obligation PATH [--line INTEGRATION:RELEASE]...] [--api BASE]
+#        card-completeness --owed-lines --range BEFORE..AFTER --integration BRANCH
+#                          --line-obligation PATH [--line INTEGRATION:RELEASE]...
 #        card-completeness --tool-version
 #   --cards "9451,card#9606"   ids or tokens; both spellings accepted.
 #   --release-head REV         REQUIRED. The commit the release being promoted is AT, in any
@@ -182,6 +242,9 @@
 #                              $GITHUB_REPOSITORY, then to the `origin` remote of the cwd.
 #   --api   BASE               GitHub API base (default $GITHUB_API_URL, then
 #                              https://api.github.com). Must be https://.
+#   --line-obligation PATH     turn clause (c) on, with PATH the repo's oracle (§ CLAUSE (c)).
+#   --line INTEGRATION:RELEASE one more product line, repeatable; needs --line-obligation.
+#   --owed-lines / --range     the report mode (§ REPORT MODE); --range is refused without it.
 #   --tool-version             print the toolkit release this FILE was stamped at, and exit
 #                              0. It answers from the embedded `ABTK_TOOL_VERSION` line
 #                              before any config, repo, network or sibling is read, so a
@@ -201,30 +264,35 @@
 #     <id>  INCOMPLETE  #990 card-9921-part-3 (open)[; #989 card-9921-merge-order (merged to
 #                       dev, not in the release head)]
 #     <id>  UNMEASURED  <why a population could not be read>
-#   Title-only (uncorroborated) citations go to STDERR as a WARN and never appear above.
+#   Clause (c) adds `line <integration> not landed (…)` to an INCOMPLETE detail, `; `-joined
+#   after any PR, and gives its own UNMEASURED reason. Title-only (uncorroborated) citations go to STDERR as a WARN and never appear above.
 #
 # EXIT CODES
 #   0  every requested card is COMPLETE.
 #   2  refusal / usage: no cards, no repo, no --release-head / --integration, a non-https
-#      api base, missing jq/curl.
+#      api base, missing jq/curl; a --line-obligation path that is absolute or contains `..`, a
+#      malformed or repeated --line, or --line/--range without the flag they need.
 #   5  at least one card is INCOMPLETE (and the measurement itself succeeded).
-#   6  a population could not be MEASURED — every card is UNMEASURED. More severe than 5:
-#      5 is an answer, 6 is the absence of one.
+#   6  at least one card is UNMEASURED — every card, when a PR population could not be read;
+#      under clause (c), also any card whose obligation could not be. More severe than 5: 5 is
+#      an answer, 6 is the absence of one. (--owed-lines: § REPORT MODE.)
 set -euo pipefail
 
-ABTK_TOOL_VERSION='0.53.1'
+ABTK_TOOL_VERSION='0.54.0'
 
 die() { echo "card-completeness: $*" >&2; exit 2; }
 
 # The card-token grammar, POSIX ERE — see § CARD-TOKEN GRAMMAR in the header for its owner.
 CARD_RE='\bcard([-#][0-9]+|[0-9]{2,})'
 
-# ids_in <text> — every card id the shared grammar finds in <text>, leading zeros collapsed,
-# one per line. The ONE extraction site, so the two surfaces (branch, title) cannot drift.
-ids_in() {
-  printf '%s\n' "$1" | grep -oiE "$CARD_RE" | grep -oE '[0-9]+' \
+# ids_on_stdin — every card id the shared grammar finds on stdin, leading zeros collapsed, one
+# per line. The ONE extraction site, so the surfaces it reads (branch, title, `Lands:` trailer
+# values) cannot drift. `ids_in <text>` is the same extraction over one string.
+ids_on_stdin() {
+  grep -oiE "$CARD_RE" | grep -oE '[0-9]+' \
     | sed 's/^0*\([0-9]\)/\1/' | awk 'NF && !seen[$0]++' || true
 }
+ids_in() { printf '%s\n' "$1" | ids_on_stdin; }
 
 # require_value <flag> <value>: die unless a value-taking flag was given a non-empty value, so
 # an unexpanded variable (`--release-head "$SHA"` with SHA unset) is refused by name instead of
@@ -276,8 +344,9 @@ repo_from_origin_url() {
   printf '%s/%s\n' "$owner" "$repo"
 }
 
-USAGE="Usage: card-completeness --repo OWNER/REPO --cards LIST --release-head REV --integration BRANCH [--api BASE]"
+USAGE="Usage: card-completeness --repo OWNER/REPO --cards LIST --release-head REV --integration BRANCH [--line-obligation PATH [--line INTEGRATION:RELEASE]...] [--api BASE]"
 REPO=""; CARDS_IN=""; API=""; RELEASE_HEAD=""; INTEGRATION=""; TOOL_VERSION_ONLY=0
+OBL=""; LINES_IN=(); OWED_REPORT=0; RANGE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo)         require_value "$1" "${2:-}"; REPO="$2"; shift 2;;
@@ -285,6 +354,10 @@ while [ $# -gt 0 ]; do
     --api)          require_value "$1" "${2:-}"; API="$2"; shift 2;;
     --release-head) require_value "$1" "${2:-}"; RELEASE_HEAD="$2"; shift 2;;
     --integration)  require_value "$1" "${2:-}"; INTEGRATION="$2"; shift 2;;
+    --line-obligation) require_value "$1" "${2:-}"; OBL="$2"; shift 2;;
+    --line)         require_value "$1" "${2:-}"; LINES_IN+=("$2"); shift 2;;
+    --owed-lines)   OWED_REPORT=1; shift;;
+    --range)        require_value "$1" "${2:-}"; RANGE="$2"; shift 2;;
     --tool-version) TOOL_VERSION_ONLY=1; shift;;
     -h|--help) awk 'NR>1 { if (substr($0,1,1) == "#") print; else exit }' "$0"; exit 0;;
     *) die "unknown arg '$1'";;
@@ -294,6 +367,155 @@ done
 # Before anything else is read: a vendored copy must answer from whatever directory it is run in.
 if [ "$TOOL_VERSION_ONLY" = 1 ]; then
   printf '%s\n' "$ABTK_TOOL_VERSION"
+  exit 0
+fi
+
+TMPD="$(mktemp -d)"; trap 'rm -rf "$TMPD"' EXIT
+
+# ── clause (c): the LINE OBLIGATION (header § CLAUSE (c)) ──────────────────────────────────
+# Nothing in this block runs unless --line-obligation names an oracle; without one every verdict
+# is clause (a)/(b)'s alone. A line is named by its integration branch. L_INT[0] is the primary
+# line (--integration); L_REV[i] is the rev line i is MEASURED at — its release head in the gate,
+# its integration tip in the --owed-lines report.
+L_INT=(); L_REV=(); OBL_WHY_ALL=""; TOP=""
+if [ -n "$OBL" ] || [ "${#LINES_IN[@]}" -gt 0 ] || [ "$OWED_REPORT" = 1 ] || [ -n "$RANGE" ]; then
+  command -v git >/dev/null || die "git is required for --line-obligation"
+  [ -n "$OBL" ] || die "--line, --owed-lines and --range need --line-obligation PATH: with no oracle no line is owed, so they would measure nothing. $USAGE"
+  case "$OBL" in /*|*..*) die "--line-obligation '$OBL' must be a path inside the repo, relative to its top level, with no '..'" ;; esac
+  if [ "$OWED_REPORT" = 1 ]; then
+    [ -n "$RANGE" ]        || die "--owed-lines needs --range BEFORE..AFTER — the commits whose Lands: trailers name the cards to report"
+    [ -z "$CARDS_IN" ]     || die "--owed-lines reads its cards from the range's Lands: trailers; --cards is not read"
+    [ -z "$RELEASE_HEAD" ] || die "--owed-lines measures each line at its integration tip; --release-head is not read"
+  else
+    [ -z "$RANGE" ] || die "--range is read only by --owed-lines"
+  fi
+  [ -n "$INTEGRATION" ] || die "no --integration — it names the primary line, which every obligation answer is checked against. $USAGE"
+  git check-ref-format "refs/heads/$INTEGRATION" || die "--integration '$INTEGRATION' is not a valid branch name"
+  L_INT+=("$INTEGRATION")
+  if [ "$OWED_REPORT" = 1 ]; then L_REV+=("refs/remotes/origin/$INTEGRATION"); else L_REV+=("$RELEASE_HEAD"); fi
+  for l in ${LINES_IN[@]+"${LINES_IN[@]}"}; do
+    case "$l" in *:*) ;; *) die "--line '$l' is not INTEGRATION:RELEASE" ;; esac
+    li="${l%%:*}"; lr="${l#*:}"
+    # `:` cannot occur in a branch name (git check-ref-format), so the first one is the split.
+    git check-ref-format "refs/heads/$li" && git check-ref-format "refs/heads/$lr" \
+      || die "--line '$l' does not name two valid branches (INTEGRATION:RELEASE)"
+    for k in "${L_INT[@]}"; do [ "$k" != "$li" ] || die "--line '$l': integration branch '$li' is already a declared line — a line is identified by its integration branch, so each must be unique"; done
+    L_INT+=("$li")
+    if [ "$OWED_REPORT" = 1 ]; then L_REV+=("refs/remotes/origin/$li"); else L_REV+=("refs/remotes/origin/$lr"); fi
+  done
+  # A truncated history hides a landing, so a shallow clone answers nothing rather than MISSING.
+  if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" != true ]; then
+    OBL_WHY_ALL="the working directory is not inside a git work tree, so no line's history can be read"
+  elif [ "$(git rev-parse --is-shallow-repository 2>/dev/null || true)" != false ]; then
+    OBL_WHY_ALL="the clone is shallow, so a landing older than its graft is invisible — check out with fetch-depth: 0"
+  else
+    TOP="$(git rev-parse --show-toplevel)"
+  fi
+fi
+
+# owed_lines <id> — the lines card <id> owes, by the oracle's contract (header § CLAUSE (c)):
+# sets OWED to one declared integration branch per line and returns 0, or sets OBL_WHY and
+# returns 1. The oracle's stderr is passed through.
+owed_lines() {
+  local id="$1" prog="$TOP/$OBL" out rc=0 name shown known k
+  OWED=""; OBL_WHY=""
+  if [ ! -e "$prog" ]; then OBL_WHY="the line-obligation oracle $OBL does not exist at the repo's top level"; return 1; fi
+  if [ -d "$prog" ] || [ ! -x "$prog" ]; then OBL_WHY="the line-obligation oracle $OBL is not executable"; return 1; fi
+  out="$(cd "$TOP" && "$prog" "card-$id" </dev/null)" || rc=$?
+  [ "$rc" = 0 ] || { OBL_WHY="the line-obligation oracle $OBL exited $rc for card-$id"; return 1; }
+  while IFS= read -r name; do
+    case "$name" in *[![:space:]]*) ;; *) continue ;; esac
+    known=0
+    for k in "${L_INT[@]}"; do [ "$k" != "$name" ] || known=1; done
+    if [ "$known" = 0 ]; then
+      shown="${name//[[:cntrl:]]/?}"
+      OBL_WHY="the line-obligation oracle $OBL named '$shown' for card-$id, which is no declared line (declared: ${L_INT[*]})"
+      return 1
+    fi
+    case $'\n'"$OWED" in *$'\n'"$name"$'\n'*) ;; *) OWED="$OWED$name"$'\n' ;; esac
+  done <<<"$out"
+  [ -n "$OWED" ] || { OBL_WHY="the line-obligation oracle $OBL printed no line for card-$id — a card owes at least the line it landed on, so an empty answer is a failed lookup"; return 1; }
+}
+
+# line_index <integration> — that line's index in L_INT. Only called with a name owed_lines
+# has already matched against L_INT.
+line_index() {
+  local i
+  for i in "${!L_INT[@]}"; do [ "${L_INT[$i]}" != "$1" ] || { printf '%s' "$i"; return 0; }; done
+}
+
+# landed_ids <index> — leave at $TMPD/landed.<index> every card id a `Lands:` trailer names on a
+# commit reachable from line <index>'s rev, and return 0; or set LINE_WHY and return 1. Git's
+# own trailer parser decides what is a trailer, so a `Lands:` line in prose is not one. Each line
+# is walked once per run; the answer, or the reason there is none, is cached.
+landed_ids() {
+  local f="$TMPD/landed.$1" sha
+  if [ -f "$f.why" ]; then LINE_WHY="$(cat "$f.why")"; return 1; fi
+  [ -f "$f" ] && return 0
+  if ! sha="$(git rev-parse --verify --quiet "${L_REV[$1]}^{commit}")"; then
+    LINE_WHY="line ${L_INT[$1]}: ${L_REV[$1]} does not resolve to a commit here (an unfetched branch? fetch-depth: 0 fetches every branch as refs/remotes/origin/*)"
+  elif ! git log --format='%(trailers:key=Lands,valueonly)' "$sha" -- | ids_on_stdin > "$f.part"; then
+    LINE_WHY="line ${L_INT[$1]}: the history of ${L_REV[$1]} could not be read"
+  else
+    mv "$f.part" "$f"; return 0
+  fi
+  printf '%s' "$LINE_WHY" > "$f.why"; return 1
+}
+
+# clause_c <id> — card <id>'s clause (c) answer: C_STATE is ok, missing or unmeasured, and
+# C_DETAIL names each missing line, or why the obligation could not be read.
+clause_c() {
+  local id="$1" name i miss="" unm=""
+  C_STATE=ok; C_DETAIL=""
+  if [ -n "$OBL_WHY_ALL" ]; then C_STATE=unmeasured; C_DETAIL="$OBL_WHY_ALL"; return 0; fi
+  if ! owed_lines "$id"; then C_STATE=unmeasured; C_DETAIL="$OBL_WHY"; return 0; fi
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    i="$(line_index "$name")"
+    if ! landed_ids "$i"; then
+      unm="$unm${unm:+; }$LINE_WHY"
+    elif ! grep -qxF "$id" "$TMPD/landed.$i"; then
+      miss="$miss${miss:+; }line $name not landed (no commit reachable from ${L_REV[$i]} carries a Lands: trailer naming card-$id)"
+    fi
+  done <<<"$OWED"
+  if [ -n "$unm" ]; then C_STATE=unmeasured; C_DETAIL="$unm"
+  elif [ -n "$miss" ]; then C_STATE=missing; C_DETAIL="$miss"; fi
+}
+
+# ── --owed-lines: the REPORT MODE (header § REPORT MODE). Local git only: no API, no credential.
+if [ "$OWED_REPORT" = 1 ]; then
+  case "$RANGE" in *...*|..*|*..) die "--range '$RANGE' must be BEFORE..AFTER (two dots, both ends named)" ;; *..*) ;; *) die "--range '$RANGE' must be BEFORE..AFTER" ;; esac
+  if [ -n "$OBL_WHY_ALL" ]; then
+    echo "card-completeness: UNMEASURED — $OBL_WHY_ALL. No row is printed; nothing here says a line was landed." >&2
+    exit 6
+  fi
+  r_before="${RANGE%%..*}"; r_after="${RANGE#*..}"
+  for r in "$r_before" "$r_after"; do
+    git rev-parse --verify --quiet "$r^{commit}" >/dev/null \
+      || { echo "card-completeness: UNMEASURED — --range end '$r' does not resolve to a commit here. No row is printed." >&2; exit 6; }
+  done
+  git rev-list "$r_before..$r_after" > "$TMPD/range.shas" \
+    || { echo "card-completeness: UNMEASURED — the commits of $RANGE could not be listed. No row is printed." >&2; exit 6; }
+  # One row per card, keyed to the NEWEST commit in the range whose Lands: trailer names it.
+  while IFS= read -r sha; do
+    git log -1 --format='%(trailers:key=Lands,valueonly)' "$sha" | ids_on_stdin | awk -v sha="$sha" '{ print $0 "\t" sha }'
+  done < "$TMPD/range.shas" | awk -F'\t' '!seen[$1]++' > "$TMPD/declared.tsv"
+  [ -s "$TMPD/declared.tsv" ] || echo "card-completeness: no commit in $RANGE carries a Lands: trailer naming a card, so no card is reported." >&2
+  any_missing=0; any_unm=0
+  while IFS=$'\t' read -r id sha; do
+    if ! owed_lines "$id"; then
+      printf '%s\t-\tUNMEASURED\t%s\n' "$id" "$OBL_WHY"; any_unm=1; continue
+    fi
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      i="$(line_index "$name")"
+      if ! landed_ids "$i"; then printf '%s\t%s\tUNMEASURED\t%s\n' "$id" "$name" "$LINE_WHY"; any_unm=1
+      elif grep -qxF "$id" "$TMPD/landed.$i"; then printf '%s\t%s\tLANDED\t%s\n' "$id" "$name" "$sha"
+      else printf '%s\t%s\tMISSING\t%s\n' "$id" "$name" "$sha"; any_missing=1; fi
+    done <<<"$OWED"
+  done < "$TMPD/declared.tsv"
+  [ "$any_unm" = 0 ] || exit 6
+  [ "$any_missing" = 0 ] || exit 5
   exit 0
 fi
 
@@ -332,7 +554,6 @@ case $- in *x*) _cc_x=x; set +x ;; *) _cc_x= ;; esac
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 AUTH_HEADER=""; [ -z "$TOKEN" ] || AUTH_HEADER="$(printf 'Authorization: Bearer %s' "$TOKEN")"
 [ -z "$_cc_x" ] || set -x
-TMPD="$(mktemp -d)"; trap 'rm -rf "$TMPD"' EXIT
 BODY="$TMPD/resp.json"
 
 # api <url> — ONE GitHub GET. Prints the HTTP status; leaves the response body at $BODY.
@@ -490,7 +711,7 @@ if ! { load_open_prs && load_unreleased_prs; }; then
 fi
 
 # ── the verdicts ─────────────────────────────────────────────────────────────────────────
-incomplete=0
+incomplete=0; unmeasured=0
 for id in $IDS; do
   blocking=""; uncorroborated=""
   while IFS="$(printf '\037')" read -r num head title state; do
@@ -512,7 +733,14 @@ for id in $IDS; do
   if [ -n "$uncorroborated" ]; then
     echo "card-completeness: WARNING — PR(s) $uncorroborated name card#$id in the TITLE but NOT on the head branch. The branch is the authoritative correlation surface, so this citation is UNCORROBORATED and does NOT block card#$id. If that PR really carries this card's work, rename its branch to carry card-$id." >&2
   fi
-  if [ -n "$blocking" ]; then
+  C_STATE=ok
+  [ -z "$OBL" ] || clause_c "$id"
+  # UNMEASURED > INCOMPLETE > COMPLETE: an unread obligation is never outweighed by an answer.
+  if [ "$C_STATE" = unmeasured ]; then
+    printf '%s\tUNMEASURED\t%s\n' "$id" "$C_DETAIL"
+    unmeasured=$((unmeasured + 1))
+  elif [ -n "$blocking" ] || [ "$C_STATE" = missing ]; then
+    [ "$C_STATE" = missing ] && blocking="$blocking${blocking:+; }$C_DETAIL"
     printf '%s\tINCOMPLETE\t%s\n' "$id" "$blocking"
     incomplete=$((incomplete + 1))
   else
@@ -520,5 +748,6 @@ for id in $IDS; do
   fi
 done
 
+[ "$unmeasured" -gt 0 ] && exit 6
 [ "$incomplete" -gt 0 ] && exit 5
 exit 0

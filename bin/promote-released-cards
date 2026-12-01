@@ -506,6 +506,17 @@
 #   nothing to refuse and exits 0, which is indistinguishable from a clean release anywhere else
 #   in the output.
 #
+#   LINE OBLIGATION (optional, for a repo with several product lines). When `.release-pr.json`
+#   declares `"line_obligation": "<repo-relative path>"`, the gate also passes the oracle that path
+#   and every `"lines": [ {"integration": <branch>, "release": <branch>} ]` entry beside the primary
+#   pair, and a card is refused while a line it owes lacks its `Lands:` trailer — clause (c) in
+#   `card-completeness`'s header, which owns what that means. An absolute path, one containing
+#   `..`, an empty value or a `lines` entry that is not an object of two non-empty strings is a
+#   config error (rc 2) before any read; a `lines` branch git rejects, or a repeated line, is
+#   refused by the oracle when the gate runs, so every matched card is UNMEASURED. The
+#   gate's ON line then names the oracle and every line it measured. `line_obligation` absent ⇒
+#   nothing is passed and the run is what it was without it (a `lines` array alone is not read).
+#
 # --completeness PATH: where that oracle is. Default: `card-completeness` beside this script.
 #   Only consulted under --require-complete. An oracle that is absent or not executable is an
 #   UNANSWERED QUESTION, never an absent problem: every matched card is refused and says so.
@@ -558,7 +569,7 @@
 #   never the constraint; with both supplied from the environment it can move NEITHER.
 set -euo pipefail
 
-ABTK_TOOL_VERSION='0.53.1'
+ABTK_TOOL_VERSION='0.54.0'
 
 die() { echo "promote-released-cards: $*" >&2; exit 2; }
 
@@ -867,6 +878,31 @@ if [ -z "$API" ]; then API="$(cfg '.promote.api_base')"; API_SRC="$CONFIG .promo
   || die "no api base — set \$KANBAN_API_BASE, or .promote.api_base in $CONFIG"
 uint_ok "$BOARD" || die ".promote.board_id must be numeric (got '$BOARD')"
 uint_ok "$STAGE" || die ".promote.released_stage_id must be numeric (got '$STAGE')"
+
+# The completeness gate's LINE OBLIGATION (--require-complete only): `.line_obligation` names the
+# repo's oracle of which lines a card owes, and `.lines` the product lines beyond the primary
+# one. Validated here, before any read, so a malformed declaration refuses rather than gating on
+# part of it. `card-completeness`'s header § CLAUSE (c) owns what the clause decides.
+GATE_OBL=""; GATE_LINE_ARGS=()
+GATE_INCOMPLETE_WHAT="PR(s) this release does not contain still carry this card's work"
+GATE_REMEDY="Land or close the open PR, or release the merged one"
+if [ "$REQUIRE_COMPLETE" = 1 ]; then
+  jq -e '.line_obligation | . == null or (type == "string" and length > 0)' "$CONFIG" >/dev/null \
+    || die ".line_obligation in $CONFIG must be a non-empty string path (or absent)"
+  GATE_OBL="$(cfg '.line_obligation')"
+fi
+if [ -n "$GATE_OBL" ]; then
+  case "$GATE_OBL" in /*|*..*) die ".line_obligation '$GATE_OBL' in $CONFIG must be a path inside the repo, relative to its top level, with no '..'" ;; esac
+  jq -e '(.lines // []) | type == "array" and all(.[]; type == "object"
+           and (.integration | type == "string" and length > 0)
+           and (.release | type == "string" and length > 0))' "$CONFIG" >/dev/null \
+    || die ".lines in $CONFIG must be an array of {\"integration\": <branch>, \"release\": <branch>} objects"
+  while IFS=$'\t' read -r _li _lr; do
+    GATE_LINE_ARGS+=(--line "$_li:$_lr")
+  done < <(jq -r '(.lines // [])[] | "\(.integration)\t\(.release)"' "$CONFIG")
+  GATE_INCOMPLETE_WHAT="PR(s) this release does not contain, or a product line the card owes that lacks its Lands: landing, still hold this card's work"
+  GATE_REMEDY="Land or close the open PR, release the merged one, or land the card on each line it owes"
+fi
 
 # --- REPO QUALIFICATION: resolve + validate `.promote.source` (card#8421) -----
 # REQUIRED, no default, refused when absent — the REPO QUALIFICATION block in the header has
@@ -2189,7 +2225,9 @@ if [ "$REQUIRE_COMPLETE" = 1 ]; then
       '.[].id | "\(.)\tUNMEASURED\tthe completeness oracle is not executable at \($p) (pass --completeness PATH, or drop --require-complete to promote without it)"')"
   else
     gate_rc=0
-    COMPLETE_VERDICTS="$("$COMPLETENESS" --release-head "$gate_head" --integration "$gate_integration" --cards "$gate_ids")" || gate_rc=$?
+    gate_obl_args=()
+    [ -z "$GATE_OBL" ] || gate_obl_args=(--line-obligation "$GATE_OBL" ${GATE_LINE_ARGS[@]+"${GATE_LINE_ARGS[@]}"})
+    COMPLETE_VERDICTS="$("$COMPLETENESS" --release-head "$gate_head" --integration "$gate_integration" ${gate_obl_args[@]+"${gate_obl_args[@]}"} --cards "$gate_ids")" || gate_rc=$?
     # 0 all complete, 5 at least one incomplete, 6 unmeasured — each carries one verdict line per
     # card. Anything else is the oracle REFUSING to run (its reason is on stderr, with no
     # verdicts), so every card is synthesised UNMEASURED rather than left to read as "no answer".
@@ -2234,7 +2272,7 @@ while IFS= read -r row; do
     case "$verdict" in
       COMPLETE) ;;
       INCOMPLETE)
-        echo "  ⊘ $ref (#$id): INCOMPLETE — PR(s) this release does not contain still carry this card's work: $detail. REFUSED: promoting it would make a partial implementation's stage terminal." >&2
+        echo "  ⊘ $ref (#$id): INCOMPLETE — $GATE_INCOMPLETE_WHAT: $detail. REFUSED: promoting it would make a partial implementation's stage terminal." >&2
         incomplete=$((incomplete + 1)); continue ;;
       *)
         echo "  ⊘ $ref (#$id): completeness UNMEASURED — $detail. REFUSED: 'no unreleased PR names this card' and 'the PRs could not be read' are the same silence, and only one of them licenses a terminal stage." >&2
@@ -2454,9 +2492,17 @@ fi
 # The completeness gate's state, only when it is ON: an OFF line would change the stderr of every
 # run that never asked for the gate, and absent is byte-identical by the flag's own contract.
 if [ "$REQUIRE_COMPLETE" = 1 ]; then
-  echo "promote-released-cards: completeness-gate ON (oracle $COMPLETENESS; release head ${gate_head:-<UNRESOLVED>} from $gate_head_src; integration branch $gate_integration from $gate_integration_src) — a matched card that a PR outside this release still names, or whose PRs could not be read, was NOT promoted. THOSE TWO VALUES ARE THE POPULATION: the gate looked for PRs merged into that branch and absent from that commit, so a wrong pair reports 0 refusals over a window that was never the release's." >&2
+  gate_obl_txt=""
+  if [ -n "$GATE_OBL" ]; then
+    gate_obl_txt="; line obligation $GATE_OBL from $CONFIG .line_obligation, lines: $gate_integration (release head ${gate_head:-<UNRESOLVED>})"
+    for _la in ${GATE_LINE_ARGS[@]+"${GATE_LINE_ARGS[@]}"}; do
+      [ "$_la" = --line ] || gate_obl_txt="$gate_obl_txt, ${_la%%:*} (release ${_la#*:})"
+    done
+    gate_obl_txt="$gate_obl_txt; a card with no Lands: landing on a line it owes was refused too"
+  fi
+  echo "promote-released-cards: completeness-gate ON (oracle $COMPLETENESS; release head ${gate_head:-<UNRESOLVED>} from $gate_head_src; integration branch $gate_integration from $gate_integration_src$gate_obl_txt) — a matched card that a PR outside this release still names, or whose PRs could not be read, was NOT promoted. THOSE TWO VALUES ARE THE POPULATION: the gate looked for PRs merged into that branch and absent from that commit, so a wrong pair reports 0 refusals over a window that was never the release's." >&2
   if [ "$incomplete" -gt 0 ]; then
-    echo "promote-released-cards: FAILED — $incomplete card(s) were REFUSED by the completeness gate (named individually above). Land or close the open PR, or release the merged one, and re-run — or, having checked, promote the card by hand." >&2
+    echo "promote-released-cards: FAILED — $incomplete card(s) were REFUSED by the completeness gate (named individually above). $GATE_REMEDY, and re-run — or, having checked, promote the card by hand." >&2
   fi
 fi
 # --- the run-level lines for the two READ-BACK outcomes, printed BEFORE any exit -------------
