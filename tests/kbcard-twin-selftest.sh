@@ -156,6 +156,7 @@ kb_stub_install
 # The twin board listed but with no env on this box is `gone`; the legs that need a readable list
 # use the `pair` board, which names `other` only.
 kb_stub_board_config pair 45 "$STAGES" 'export KB_TWIN_BOARDS=other'
+kb_stub_board_config selfref 46 "$STAGES" 'export KB_TWIN_BOARDS=selfref'
 OWN_TITLE="Weekly security scan fails on the sandbox host"
 OTHER_TITLE="Sandbox weekly security scan, again"
 NEW_TITLE="Sandbox host weekly security scan keeps failing"
@@ -165,7 +166,7 @@ export TW_OWN TW_OTHER
 kb_stub_route() {
     case "$1 $2" in
         "GET "*/tasks/search.json?q=board_id=43*) [[ -n "${TW_FAIL_OTHER:-}" ]] && printf '500\n{"message":"down"}' || printf '200\n%s' "$TW_OTHER" ;;
-        "GET "*/tasks/search.json?q=board_id=4[245]*) [[ -n "${TW_FAIL_OWN:-}" ]] && printf '500\n{"message":"down"}' || printf '200\n%s' "$TW_OWN" ;;
+        "GET "*/tasks/search.json?q=board_id=4[2456]*) [[ -n "${TW_FAIL_OWN:-}" ]] && printf '500\n{"message":"down"}' || printf '200\n%s' "$TW_OWN" ;;
         "POST "*/tasks.json) printf '201\n{"data":{"id":909,"name":"probe","workflow_stage_id":48}}' ;;
     esac
 }
@@ -204,6 +205,10 @@ eq "--not-duplicate-of naming only one of two → rc 2, NO card created" "2|0" "
 eq "  …and the refusal names the one still unruled" "true" "$(has 'does not name 701' "$err")"
 kbc --board pair "${CC[@]}" --name "$NEW_TITLE" --not-duplicate-of 801,701
 eq "--not-duplicate-of naming both, in any order → rc 0, one POST" "0|1" "$rc|$(kb_stub_count POST /tasks.json)"
+kbc --board selfref "${CC[@]}" --name "$NEW_TITLE"
+eq "KB_TWIN_BOARDS naming the board itself → rc 2, and that board is read once" "2|1" \
+   "$rc|$(kb_stub_count GET 'board_id=46')"
+eq "  …and its twin is listed once" "1" "$(grep -c '^  701 ·' <<<"$err")"
 kbc --board solo "${CC[@]}" --name "$NEW_TITLE" --not-duplicate-of 9999
 eq "--not-duplicate-of naming a card that is not listed → rc 2, NO card created" "2|0" "$rc|$(kb_stub_count POST /tasks.json)"
 

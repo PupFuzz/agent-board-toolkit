@@ -1870,7 +1870,7 @@ _kbc_twin_board_rows() {
 # board has no usable env; rc 1 when a board could not be read. The minting seat decides whether
 # the work is the same; the default is no card.
 _kbc_twin_check() {
-    local title="$1" given="$2" rule rows more name lrc env="$KB_BOARD_ENV"
+    local title="$1" given="$2" rule rows more name lrc env="$KB_BOARD_ENV" own_id="$KB_BOARD_ID"
     _kbc_rules || return 2
     rule="$(jq -c '.twin | select(type == "object")' <<<"$_KBC_RULES")"
     if [[ -z "$rule" ]]; then
@@ -1885,11 +1885,13 @@ _kbc_twin_check() {
         [[ -n "$name" ]] || continue
         lrc=0
         # A subshell: loading the other board's env replaces this board's ids, token and stages.
+        # A list copied into every board env names this board too; it was read above.
         more="$(_KB_INHERITED_BOARD_ID=""
                 kb_load_config "$name" || {
                     echo "kbcard: create-card: KB_TWIN_BOARDS in $env lists '$name', and that board's env could not be loaded (above). Nothing was sent." >&2
                     exit 2
                 }
+                [[ "$KB_BOARD_ID" != "$own_id" ]] || exit 0
                 _kbc_twin_board_rows "$name" "$title" "$rule")" || lrc=$?
         [[ "$lrc" -eq 0 ]] || return "$lrc"
         [[ -z "$more" ]] || rows="${rows:+$rows$'\n'}$more"
