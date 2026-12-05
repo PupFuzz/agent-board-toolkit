@@ -25,6 +25,11 @@
 # Scenario switching is by exported variable (the stub is a fresh process per request, so it
 # re-reads the environment every call); re-exporting the function is not needed.
 
+# KB_STUB_EMPTY_BOARD — a route answer for a whole-board read of a board with no cards: status, then
+# body. `kbcard create-card` reads its board for the twin check before every POST, so a route that
+# serves a create and is not about the twin check answers `GET …/tasks/search.json` with it.
+export KB_STUB_EMPTY_BOARD=$'200\n{"data":[],"meta":{"total":0}}'
+
 _KB_STUB_HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # ⛔ THIS HARNESS WRITES CREDENTIAL AND API CONFIG FILES, AND IT ONCE WROTE THE OPERATOR'S OWN

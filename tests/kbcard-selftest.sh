@@ -441,6 +441,9 @@ export KB_BOARD_ID=12 KB_STAGE_BACKLOG=48
 # cmd_create_card below; they test other flags. The bars' own legs run as a process near the end,
 # where kb_board_keys_unset clears these exports before each board env is sourced.
 export KB_MINT_BAR=off KB_TITLE_BAR=off
+# The twin check reads whole boards, which these legs have no API for; its legs run as a process
+# in tests/kbcard-twin-selftest.sh.
+_kbc_twin_check() { :; }
 
 # has_tag <body-json> <tag> → membership of the created card's flat .tags array.
 has_tag() { jq -e --arg t "$2" '((.tags // []) | index($t)) != null' <<<"$1" >/dev/null && echo true || echo false; }
@@ -1440,7 +1443,8 @@ GUARDED_NOT_DRIVEN=(--board            # the global pre-verb flag; driven empty 
                                        # driven empty at the move-board verb, below
                     --options          # driven empty in kbcard-field-selftest.sh
                     --content-file --description-file --name-file --block-reason-file
-                    --field --from --to --relation --key --label)
+                    --field --from --to --relation --key --label
+                    --not-duplicate-of)  # driven empty in kbcard-twin-selftest.sh
 expect_value_flags "$BIN" "${DRIVEN_HERE[@]}" "${GUARDED_NOT_DRIVEN[@]}"
 for f in --dl --pr --pr-url --issue --issue-url --version --column --swimlane --description \
          --name --tags --add-tags --remove-tags --type --external-id --origin --assign --block-reason --clear --partial \
@@ -1576,7 +1580,7 @@ kb_stub_route() {
             printf '%s\n%s' "${KB_STUB_POST_HTTP:-201}" \
                 "${KB_STUB_POST_BODY:-$KB_STUB_CREATED}" ;;
         "GET "*/tasks/search.json*)
-            printf '200\n{"data":[{"id":505}]}' ;;
+            printf '200\n{"data":[{"id":505,"name":"probe"}]}' ;;
         # The trailing `*` is load-bearing: `comment`'s write read-back asks for
         # /tasks/505.json?trashed=1, and an arm without it leaves that request UNROUTED (599),
         # which every leg below would then see as an unverified write rather than as itself.
@@ -2011,7 +2015,7 @@ kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_IN_PRO
 kb_stub_install
 
 NONJSON='<html><body>502 Bad Gateway</body></html>'
-SEARCH_BODY='{"data":[{"id":505}]}'
+SEARCH_BODY='{"data":[{"id":505,"name":"probe"}]}'
 # `linked_tasks` rides the default card because `link`'s read-back reads it off this same body
 # (the create half of the shape `unlink` already had). `linked_tasks_truncated` is the flag the
 # witness reads; a card without it would make every link read-back report an unmeasured list.
@@ -2470,7 +2474,7 @@ kb_stub_route() {
     local method="$1" url="$2"
     case "$method $url" in
         "POST "*/tasks.json)        printf '201\n%s' "$TA_CARD" ;;
-        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505}]}' ;;
+        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505,"name":"probe"}]}' ;;
         "PATCH "*/tasks/*.json)     printf '200\n%s' "$TA_CARD" ;;
         "GET "*/tasks/*.json)       printf '200\n%s' "$TA_CARD" ;;
     esac
@@ -2528,7 +2532,10 @@ for _verb in create-card patch; do
     eq "$_L: …the command substitution rides as TEXT, unexpanded" "true" \
        "$(has '$(id -u)' "$(ta_wire "$_field")")"
     eq "$_L: …in exactly one write"                   "1" "$(kb_stub_count "$TA_METHOD" "$TA_PATH")"
-    eq "$_L: …and no other request at all"            "1" "$(kb_stub_total)"
+    # create-card also reads its board once for the twin check (tests/kbcard-twin-selftest.sh).
+    _reads=0; [[ "$_verb" == create-card ]] && _reads=1
+    eq "$_L: …the only other request is the twin check's board read" "$_reads" "$(kb_stub_count GET /tasks/search.json)"
+    eq "$_L: …and no other request at all"            "$((1 + _reads))" "$(kb_stub_total)"
 
     # The refusals. Every one is decided offline, so each carries its own "no traffic" assertion;
     # the write above is the positive control that makes those zeros a measurement.
@@ -3480,7 +3487,7 @@ kb_stub_route() {
                                     else
                                         printf '%s\n%s' "${U_DEL_HTTP:-204}" "${U_DEL_BODY:-}"
                                     fi ;;
-        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505}]}' ;;
+        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505,"name":"probe"}]}' ;;
         "GET "*/tasks/505.json)     if [[ "$route_n" == 1 ]]; then
                                         printf '%s\n%s' "${U_PRE_HTTP:-200}" "$U_FROM_PRE"
                                     else
@@ -4544,7 +4551,7 @@ export PF_CARD
 kb_stub_route() {
     case "$1 $2" in
         "POST "*/tasks.json)        printf '201\n%s' "$PF_CARD" ;;
-        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505}]}' ;;
+        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505,"name":"probe"}]}' ;;
         "PATCH "*/tasks/*.json)     printf '200\n%s' "$PF_CARD" ;;
         "GET "*/tasks/*.json)       printf '200\n%s' "${PF_READ_CARD:-$PF_CARD}" ;;
     esac
@@ -4928,7 +4935,7 @@ export TG_CARD
 kb_stub_route() {
     case "$1 $2" in
         "POST "*/tasks.json)        printf '201\n%s' "$TG_CARD" ;;
-        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505}]}' ;;
+        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505,"name":"probe"}]}' ;;
         "PATCH "*/tasks/*.json)     printf '200\n%s' "$TG_CARD" ;;
         "GET "*/tasks/*.json)       printf '200\n%s' "$TG_CARD" ;;
     esac
@@ -5032,7 +5039,7 @@ echo "-- a kanban that predates the delta keys refuses them LOUDLY: rc 1, nothin
 # answers `422 Unknown field 'add_tags'` before any write — it never silently drops the key.
 kb_stub_route() {
     case "$1 $2" in
-        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505}]}' ;;
+        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505,"name":"probe"}]}' ;;
         "PATCH "*/tasks/*.json)     printf '422\n%s' '{"message":"Unknown field '"'"'add_tags'"'"' is not accepted by this endpoint.","errors":{"add_tags":["Unknown field '"'"'add_tags'"'"' is not accepted by this endpoint."]}}' ;;
     esac
 }
@@ -5747,6 +5754,7 @@ kb_stub_install
 kb_stub_route() {
     local method="$1" url="$2" body="$3"
     case "$method $url" in
+        "GET "*/tasks/search.json*) printf '%s' "$KB_STUB_EMPTY_BOARD" ;;   # create-card's twin read
         "GET "*/tasks/505.json*)
             case "${KB_STUB_READ:-ok}" in
                 403)    printf '403\n{"message":"This action is unauthorized."}' ;;
@@ -7268,6 +7276,7 @@ printf 'export KB_STAGE_BACKLOG=100\n' > "$HOME/.kanban-noid-board.env"   # decl
 kb_stub_install
 kb_stub_route() {
     case "$1 $2" in
+        "GET "*/tasks/search.json*) printf '%s' "$KB_STUB_EMPTY_BOARD" ;;   # create-card's twin read
         "POST "*/tasks.json) printf '%s\n{"data":{"id":9001,"name":"probe","workflow_stage_id":100}}' "${CB_HTTP:-200}" ;;
     esac
 }
@@ -7647,6 +7656,7 @@ eq "control: the refusal body really carries the token" "true" "$(has "$SW_TOKEN
 export SW_CARD SW_REFUSAL
 kb_stub_route() {
     case "$1 $2" in
+        "GET "*/tasks/search.json*) printf '%s' "$KB_STUB_EMPTY_BOARD" ;;   # create-card's twin read
         "GET "*/tasks/505.json*)           printf '200\n%s' "$SW_CARD" ;;
         "PATCH "*/tasks/505.json)          printf '422\n%s' "$SW_REFUSAL" ;;
         "POST "*/tasks.json)               printf '422\n%s' "$SW_REFUSAL" ;;
@@ -7710,6 +7720,7 @@ MB_CARD='{"data":{"id":606,"name":"probe","workflow_stage_id":48,"board_id":42,"
 export MB_CARD
 kb_stub_route() {
     case "$1 $2" in
+        "GET "*/tasks/search.json*) printf '%s' "$KB_STUB_EMPTY_BOARD" ;;   # create-card's twin read
         "POST "*/tasks.json) printf '201\n%s' "$MB_CARD" ;;
     esac
 }
@@ -7783,7 +7794,7 @@ export KB_MINT_BAR=off
 mbar "an exported KB_MINT_BAR=off does not opt a board out" 2 "${MB[@]}" --description 'just a body'
 # …and that is kb_board_keys_unset's doing: with KB_MINT_BAR dropped from the lib's unset, the
 # exported value survives the board env (which declares none) and the same call is POSTed.
-_rmut mint-bar-leak '' MB_LEAK 's/^    unset KB_BOARD_ID KB_WORKFLOW_ID KB_TYPING_MODE KB_MINT_BAR KB_TITLE_BAR \\$/    unset KB_BOARD_ID KB_WORKFLOW_ID KB_TYPING_MODE KB_TITLE_BAR \\/'
+_rmut mint-bar-leak '' MB_LEAK 's/^    unset KB_BOARD_ID KB_WORKFLOW_ID KB_TYPING_MODE KB_MINT_BAR KB_TITLE_BAR KB_TWIN_BOARDS \\$/    unset KB_BOARD_ID KB_WORKFLOW_ID KB_TYPING_MODE KB_TITLE_BAR KB_TWIN_BOARDS \\/'
 kb_stub_reset; rc=0; "$MB_LEAK" "${MB[@]}" --description 'just a body' </dev/null >/dev/null 2>&1 || rc=$?
 eq "  control: WITHOUT the unset, the exported off leaks and the call is POSTed" "0|1" "$rc|$(kb_stub_count POST /tasks.json)"
 unset KB_MINT_BAR
@@ -8086,6 +8097,7 @@ PT_FIELDS='{"data":[{"id":122,"key":"component","label":"Component","type":"mult
 export PT_CARD PT_FIELDS
 kb_stub_route() {
     case "$1 $2" in
+        "GET "*/tasks/search.json*) printf '%s' "$KB_STUB_EMPTY_BOARD" ;;   # create-card's twin read
         "POST "*/tasks.json)                    printf '201\n%s' "$PT_CARD" ;;
         "PATCH "*/tasks/606.json)               printf '200\n%s' "$PT_CARD" ;;
         "GET "*/tasks/606.json*)                printf '200\n%s' "$PT_CARD" ;;
