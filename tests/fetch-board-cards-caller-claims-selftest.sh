@@ -163,6 +163,10 @@ is_rc 'board read failed (fetch rc=1)' && bad "a hardcoded rc must not satisfy t
 #   bin/kbcard             owner-migrate rc 1,2,3,4  (bare `||`, `list`'s arm and wording
 #                                        verbatim; NOT separately driven through this verb —
 #                                        the arm names no cause, so no rc can falsify it)
+#   bin/kbcard             twin check    rc 1,2,3,4  (`frc=$?` in a bare `||`; NOT separately
+#                                        driven per rc — the arm names no cause, so no rc can
+#                                        falsify it; tests/kbcard-twin-selftest.sh drives a
+#                                        page-1 HTTP 500 to it on both boards it reads)
 #   bin/kbcard             field census  rc 1,2,3,4  (`rc=$?` + `-ne 0`; measured by
 #                                        tests/kbcard-field-selftest.sh, which drives all
 #                                        four rcs through the census and asserts rc 1 on
@@ -195,6 +199,7 @@ is_rc 'board read failed (fetch rc=1)' && bad "a hardcoded rc must not satisfy t
 REGISTRY=$'bin/kbcard\tmany\tkbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$frc)
 bin/kbcard\tmany\tkbcard: board $KB_BOARD_ID did not return a complete card list for this search (fetch rc=$frc) — refusing to present a partial match set as a whole one
 bin/kbcard\tmany\tkbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$rc) — refusing to act on a truncated denominator
+bin/kbcard\tmany\tkbcard: create-card: board $label did not return a complete card list (fetch rc=$frc), so the twin check cannot say the title is new. Nothing was sent.
 bin/board-snapshot\tmany\tboard_unread "$label" "board read failed — fetch rc=$rc"
 bin/board-snapshot\tmany\t• ${label}: card list INCOMPLETE (fetch rc=$rc) — the in-flight count below is a FLOOR, not a total
 bin/board-snapshot\tmany\t⚠ ${label}: card list INCOMPLETE (fetch rc=$rc) — untriaged cards may be MISSING from the list below
@@ -211,7 +216,7 @@ bin/board-card-start\tmany\tboard $board did not return a complete card list (fe
 REGISTERED_FILES=$'bin/board-card-start\nbin/board-snapshot\nbin/board-stats\nbin/dl-a0-backfill-triaged\nbin/kbcard\nbin/next-dl'
 # Invocations per consumer file — so a NEW call added inside an already-registered bin
 # (the way kbcard grew its second one) cannot slip in behind a satisfied file set.
-REGISTERED_CALLS=$'bin/board-card-start\t1\nbin/board-snapshot\t1\nbin/board-stats\t1\nbin/dl-a0-backfill-triaged\t1\nbin/kbcard\t5\nbin/next-dl\t1'
+REGISTERED_CALLS=$'bin/board-card-start\t1\nbin/board-snapshot\t1\nbin/board-stats\t1\nbin/dl-a0-backfill-triaged\t1\nbin/kbcard\t6\nbin/next-dl\t1'
 # EMITTING lines the derivation finds in an arm window that are NOT paginator arms, each
 # ruled on here rather than filtered out by a cleverer predicate — the exemption is the
 # ruling, and a new one cannot appear without reding this file first. Tab-separated
@@ -233,7 +238,10 @@ REGISTERED_CALLS=$'bin/board-card-start\t1\nbin/board-snapshot\t1\nbin/board-sta
 #   that COMPLETE read returned: nothing matched, or the query's matches were all removed by
 #   the client-side filter flags. Neither names an rc or a cause, and neither could be
 #   reached by a failed read — the arm above exits 1 first.
-EXEMPT_EMITS=$'bin/kbcard\tprintf \'%s\\n\' "$out"\nbin/kbcard\techo "kbcard: board $KB_BOARD_ID read could not be projected for key \'$key\'" >&2\nbin/kbcard\techo "kbcard: no card on board $KB_BOARD_ID matched this search"\nbin/kbcard\techo "kbcard: the query matched $total card(s) on board $KB_BOARD_ID, none of which passed the filter flags"\nbin/next-dl\techo "next-dl: board $board answered, but this reader could not project dl_number out of the card list it returned (jq rc=$?) — refusing to mint from a scan that read NO stamp off this board (would drop this board\'s DL floor and could re-mint a used DL). A card whose payload is not a JSON object does this." >&2'
+#   bin/kbcard — the twin check's two lines after its read: the scoring failure (jq over a
+#   board the paginator returned rc 0 for, so not a paginator arm; it names jq, not an rc) and
+#   the printf of each candidate row, which is data, not a failure arm.
+EXEMPT_EMITS=$'bin/kbcard\t|| { echo "kbcard: create-card: the twin check could not score the cards of board $label against the twin section of $KBC_TEXT_RULES (jq failed above). Nothing was sent." >&2; return 2; }\nbin/kbcard\tprintf \'%s\\x1f%s\\x1f%s\\x1f%s\\n\' "$id" "$label" "$col" "$name"\nbin/kbcard\tprintf \'%s\\n\' "$out"\nbin/kbcard\techo "kbcard: board $KB_BOARD_ID read could not be projected for key \'$key\'" >&2\nbin/kbcard\techo "kbcard: no card on board $KB_BOARD_ID matched this search"\nbin/kbcard\techo "kbcard: the query matched $total card(s) on board $KB_BOARD_ID, none of which passed the filter flags"\nbin/next-dl\techo "next-dl: board $board answered, but this reader could not project dl_number out of the card list it returned (jq rc=$?) — refusing to mint from a scan that read NO stamp off this board (would drop this board\'s DL floor and could re-mint a used DL). A card whose payload is not a JSON object does this." >&2'
 
 # ---------------------------------------------------------------------------
 # THE DERIVATION — one primitive answering both questions, re-run here, never recalled.

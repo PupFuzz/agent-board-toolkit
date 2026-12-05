@@ -167,9 +167,29 @@ The table is a summary. The file is the rule, and its patterns are what decide.
   - A kind's `requires_line` is present when any line matches that label's pattern followed by `value_ere` (the first character of a non-empty value). `requires_text` is only the placeholder the refusal prints.
   - `rules[]` holds D1. It passes when the divider is present, a non-blank line sits above it, and the `IMPACT:` line sits below it. The first line that is a divider is the divider; a later one is an ordinary line, so the text above it and the `IMPACT:` line's place are judged against the first. The filing bar is checked first.
 - **Portability.** No pattern has a backslash inside a bracket expression, and none uses a construct whose meaning differs between POSIX ERE and PCRE, so a PCRE reader can use them as written. A PCRE reader that needs a delimiter (PHP's `preg_match`) uses `@`: patterns do contain `/`, `#`, `~` and `|`, and none contains `@`. Compile with ASCII-only character classes (`(?aa)` in Perl); in PHP, leave the `u` modifier off.
+- **`twin`** — the twin check's rule; § [The twin check](#the-twin-check) owns its keys and its matching.
 - **`tags`** — `refused_prefixes[]` applies on every board; `refused_on_native_type_boards[]` applies only where the board env maps a native card type. Each entry is `{prefix, use_instead}`.
 
 `tests/kbcard-selftest.sh` checks that the file parses, that every pattern compiles and does not match the empty string, and that `kbcard`'s refusals change when the file changes. It also checks the portability rules above over every pattern in the file (every string under a key `ere` or ending `_ere`): no backslash inside a bracket expression, no `@`, and literal labels and kinds. A Perl reader, written from this section, runs the title and description algorithms over a fixed set of titles and descriptions and must agree with `kbcard` on every finding, rewrite and verdict.
+
+### The twin check
+
+An old defect is re-filed when nobody finds the card that already holds it. So `kbcard create-card` compares the new title with the title of every live card on its board, and on each board the board env's `KB_TWIN_BOARDS` lists (comma-separated `--board` names, each read through its own `~/.kanban-<name>-board.env`). A card in a finished column counts; an archived card does not, because the board search does not return one. When some card's title is a **twin** of the new one, no card is created and the call is `rc 2`. The refusal lists each such card as `id · board · column · title`, then says what to decide: whether the new card is the same work as one of them. If it is, add to that card instead. If it is not, run the same command with `--not-duplicate-of <id,…>`, which must name **every** card listed; one left out is refused again, by name.
+
+The check runs last, after every check that needs no request, because it reads whole boards (one paginated read per board, the same read as `kbcard list`). A board that does not return a complete list is `rc 1` and a board in `KB_TWIN_BOARDS` with no usable env is `rc 2`: the check never passes a title it could not compare. `--not-duplicate-of` that is not a comma list of card ids is `rc 2` before any request. `KB_TWIN_BOARDS` is a board-env key, so a value exported in the calling shell does not reach a board ([`examples/kanban-board.env.example`](examples/kanban-board.env.example)). There is no opt-out. A card created another way (the board UI, a direct API call) is not checked.
+
+The rule is the `twin` section of [`bin/_card-text-rules.json`](bin/_card-text-rules.json). Its keys:
+
+- **`summary`** — the plain-language reason the refusal prints.
+- **`token_ere`** — the pattern that finds a title's words. It has no capture group. Keep it to bracket classes and quantifiers, which POSIX ERE, PCRE, Python `re` and jq (Oniguruma) read alike; the test below compares only the Perl and jq readings.
+- **`min_token_length`** — a word shorter than this, in Unicode code points, is dropped.
+- **`stop_words`** — words dropped as well: common words that say nothing about the work.
+- **`min_shared`** — the fewest words two titles must share to be twins.
+- **`min_share_of_union`** — the smallest share of all the words in the two titles together that the shared words must make up.
+
+**Matching.** A title's words are found by folding ASCII letters to lower case (nothing else changes), taking every non-overlapping match of `token_ere`, left to right, and keeping each match at least `min_token_length` long that is not in `stop_words`. Each title's words form a set, so a repeated word counts once. Two titles are twins when the number of words in both sets is at least `min_shared`, and that number divided by the number of words in either set is at least `min_share_of_union`. Twins are listed most shared words first, then by card id.
+
+What it cannot catch: a duplicate whose title was worded differently enough to fall under the thresholds. Those are still found only when someone reads the board. `tests/kbcard-twin-selftest.sh` checks the thresholds at and across each boundary with invented titles, and runs a Perl reader written from this section over the same pairs; it must agree with `kbcard` on every one. Measured against duplicates actually filed, titles alone catch only part of them; that measurement and its fixture are kept outside this public repo, because they hold real card titles.
 
 ## `kbcard field` — custom-field schema
 

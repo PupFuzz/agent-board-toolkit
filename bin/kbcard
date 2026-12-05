@@ -81,7 +81,7 @@
 #     rc 2 before any request.
 #                      [--swimlane NAME-OR-ID] [--description "..."|--description-file PATH] [--tags "tag1,tag2"] [--external-id 12345] \
 #                      [--dl "DL-093"] [--pr 178] [--pr-url URL] [--issue 42] [--issue-url URL] [--version "v0.9.2"] [--origin preemptive|consumer-driven|incident-triggered|user-requested] [--triaged] \
-#                      [--component a,b] [--risk x]
+#                      [--component a,b] [--risk x] [--not-duplicate-of ID[,ID...]]
 #     THE FILING BAR (default ON): the description must carry a line `IMPACT: <kind>`, and the
 #     extra line its kind requires, or the call is rc 2 before any request. The kinds and the
 #     extra lines are read from bin/_card-text-rules.json; the refusal prints them.
@@ -94,6 +94,12 @@
 #     request; a title refusal names the rule and the tokens and suggests a rewrite. The limits
 #     and lists are read from bin/_card-text-rules.json and are not restated here: README.md § Plain-language card text owns the rules, the
 #     KB_TITLE_BAR=off board-env opt-out (T1-T6 only; D1 follows KB_MINT_BAR) and the schema.
+#     THE TWIN CHECK (always ON): the title is compared with every live card's on this board and on
+#     each board the board env's KB_TWIN_BOARDS names; a card whose title shares enough distinctive
+#     words is a possible duplicate, and the call is rc 2 with no card created, listing each one.
+#     --not-duplicate-of must name every listed card to create it anyway. It runs after every
+#     offline check, and a board that cannot be read is rc 1. README.md § The twin check owns the
+#     rule; the thresholds and the stop list are the rule file's twin section.
 #     --component a,b / --risk x write the payload keys `component` / `risk`, each value checked
 #     against the option set the board defines for that field (ONE `field list` read, only when
 #     either flag is passed): a value outside it, or a board with no such field, is rc 2 with no
@@ -1817,6 +1823,97 @@ _kbc_title_bar() {
     return 2
 }
 
+# --- the twin check: a new title that looks like a live card's (README.md § The twin check) ----
+
+# _kbc_twin_score <title> <rule-json>: read one board's cards (the board search's JSON array) on
+# stdin and print a row for each card whose title is a twin of <title> under <rule-json>, the rule
+# file's `twin` section: `id<US>stage id<US>title`, most shared words first, then by id. Tabs and
+# line breaks in a title become spaces, so a row is one line. No request, no config read.
+_kbc_twin_score() {
+    jq -r --arg t "$1" --argjson r "$2" '
+        def toks: ascii_downcase | [scan($r.token_ere)]
+            | map(select(length >= $r.min_token_length)) | unique - $r.stop_words;
+        ($t | toks) as $mine
+        | [.[] | (.name | toks) as $theirs
+           | ([$mine[] | select(IN($theirs[]))] | length) as $shared
+           | (($mine + $theirs) | unique | length) as $union
+           | select($shared >= $r.min_shared and $shared / $union >= $r.min_share_of_union)
+           | {id, stage: .workflow_stage_id, name, shared: $shared}]
+        | sort_by(-.shared, .id) | .[]
+        | [(.id | tostring), (.stage | tostring), (.name | gsub("[\t\r\n]"; " "))] | join("\u001f")'
+}
+
+# _kbc_twin_board_rows <label> <title> <rule-json>: read the whole board the loaded config names
+# and print its twins of <title> as `id<US>label<US>column<US>title` rows. The read is the same
+# live, non-archived card list `kbcard list` prints, so a card in a finished column counts. rc 1
+# when the board did not return a complete list: the check cannot say the title is new, so it
+# refuses rather than passes. rc 2 when the scoring fails (a twin key of the wrong type, or a card
+# row with no title), for the same reason.
+_kbc_twin_board_rows() {
+    local label="$1" title="$2" rule="$3" cards frc scored id sid name col
+    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" \
+        || { frc=$?; echo "kbcard: create-card: board $label did not return a complete card list (fetch rc=$frc), so the twin check cannot say the title is new. Nothing was sent." >&2; return 1; }
+    scored="$(_kbc_twin_score "$title" "$rule" <<<"$cards")" \
+        || { echo "kbcard: create-card: the twin check could not score the cards of board $label against the twin section of $KBC_TEXT_RULES (jq failed above). Nothing was sent." >&2; return 2; }
+    [[ -n "$scored" ]] || return 0
+    while IFS=$'\x1f' read -r id sid name; do
+        col="$(stage_name "$sid")" || col="stage $sid"
+        printf '%s\x1f%s\x1f%s\x1f%s\n' "$id" "$label" "$col" "$name"
+    done <<<"$scored"
+}
+
+# _kbc_twin_check <title> <ruled-ids>: the twin check create-card makes before its POST. It scores
+# <title> against every live card on this board and on each board the board env's KB_TWIN_BOARDS
+# names (comma-separated --board names, each loaded through its own board env). rc 0 when no card
+# is a twin, or when <ruled-ids> (--not-duplicate-of, ids separated by commas) names every twin;
+# rc 2 with the candidates listed otherwise, or when the rule file has no twin section or a listed
+# board has no usable env; rc 1 when a board could not be read. The minting seat decides whether
+# the work is the same; the default is no card.
+_kbc_twin_check() {
+    local title="$1" given="$2" rule rows more name lrc env="$KB_BOARD_ENV"
+    _kbc_rules || return 2
+    rule="$(jq -c '.twin | select(type == "object")' <<<"$_KBC_RULES")"
+    if [[ -z "$rule" ]]; then
+        echo "kbcard: create-card: $KBC_TEXT_RULES has no twin section, which this kbcard reads to check the title against the board's live cards — install the rule file kbcard shipped with (docs/INSTALL.md §2). Nothing was sent." >&2
+        return 2
+    fi
+    rows="$(_kbc_twin_board_rows "${board_name:-$KB_BOARD_ID}" "$title" "$rule")" || return $?
+    local -a boards=()
+    IFS=, read -ra boards <<<"${KB_TWIN_BOARDS:-}"
+    for name in "${boards[@]}"; do
+        name="$(_kbc_trim_blank "$name")"
+        [[ -n "$name" ]] || continue
+        lrc=0
+        # A subshell: loading the other board's env replaces this board's ids, token and stages.
+        more="$(_KB_INHERITED_BOARD_ID=""
+                kb_load_config "$name" || {
+                    echo "kbcard: create-card: KB_TWIN_BOARDS in $env lists '$name', and that board's env could not be loaded (above). Nothing was sent." >&2
+                    exit 2
+                }
+                _kbc_twin_board_rows "$name" "$title" "$rule")" || lrc=$?
+        [[ "$lrc" -eq 0 ]] || return "$lrc"
+        [[ -z "$more" ]] || rows="${rows:+$rows$'\n'}$more"
+    done
+    [[ -n "$rows" ]] || return 0
+    local id board col t ids="" unruled="" listed=""
+    while IFS=$'\x1f' read -r id board col t; do
+        ids="${ids:+$ids,}$id"
+        listed+="  $id · $board · $col · $t"$'\n'
+        [[ ",$given," == *",$id,"* ]] || unruled="${unruled:+$unruled, }$id"
+    done <<<"$rows"
+    if [[ -z "$unruled" ]]; then
+        echo "kbcard: create-card: ruled not a duplicate of $ids (--not-duplicate-of)" >&2
+        return 0
+    fi
+    {
+        echo "kbcard: create-card: possible duplicate — $(jq -r '.summary' <<<"$rule"). No card was created:"
+        printf '%s' "$listed"
+        [[ -z "$given" ]] || echo "  --not-duplicate-of does not name $unruled; it must name every card listed."
+        echo "  Decide whether the new card is the same work as one above. If it is, add to that card instead. If it is not, run the same command with --not-duplicate-of $ids (README.md § The twin check)."
+    } >&2
+    return 2
+}
+
 # _kbc_tag_guard <flag> <csv>: rc 2 when a member of a --tags / --add-tags value is a tag the rule
 # file keeps out of the tag list — a data tag (tags are for filtering; the data has a field), or
 # `type:` on a board whose env maps a native card type. Members are compared after the blank trim,
@@ -2236,7 +2333,7 @@ _kbc_patch_tags() {
 
 cmd_create_card() {
     local type="" name="" name_file="" column="backlog" desc="" desc_file="" tags="" ext_id="" dl="" pr="" pr_url="" issue="" issue_url="" version="" origin="" triaged="" swimlane=""
-    local component="" risk=""
+    local component="" risk="" not_dup=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --type) kb_require_value "$1" "${2:-}" || return 2; type="$2"; shift 2 ;;
@@ -2257,10 +2354,15 @@ cmd_create_card() {
             --origin) kb_require_value "$1" "${2:-}" || return 2; origin="$2"; shift 2 ;;
             --component) kb_require_value "$1" "${2:-}" || return 2; component="$2"; shift 2 ;;
             --risk) kb_require_value "$1" "${2:-}" || return 2; risk="$2"; shift 2 ;;
+            --not-duplicate-of) kb_require_value "$1" "${2:-}" || return 2; not_dup="$2"; shift 2 ;;
             --triaged) triaged=1; shift ;;
             *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
         esac
     done
+    if [[ -n "$not_dup" ]] && ! kb_ere_match "$not_dup" '^[1-9][0-9]*(,[1-9][0-9]*)*$'; then
+        echo "kbcard: --not-duplicate-of takes card ids separated by commas, such as 701,802; got '$not_dup'. Nothing was sent." >&2
+        return 2
+    fi
     # Both text pairs resolve BEFORE any other check, and long before the POST: a `-`, an absent
     # or an unreadable file must cost no request at all, and --name's requirement below is a
     # question about the RESOLVED name, not about which of the two flags carried it.
@@ -2312,6 +2414,9 @@ cmd_create_card() {
         opt_json="$(_kbc_option_payload "$component" "$risk")" || return $?
         payload_json="$(jq -nc --argjson a "$payload_json" --argjson b "$opt_json" '$a + $b')"
     fi
+
+    # The twin check reads whole boards, so it runs last, once every offline check has passed.
+    _kbc_twin_check "$name" "$not_dup" || return $?
 
     # The whole tag list is known at birth, so a plain CSV→array split is all this needs
     # (patch has to read-merge-write instead — see _kbc_patch_tags).
