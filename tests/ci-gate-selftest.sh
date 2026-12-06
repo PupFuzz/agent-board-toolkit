@@ -126,6 +126,8 @@ REQUIRE_BESIDE_CI_GATE=(
     storage-cost-guard       # storage-cost-guard.yml — needs `edited`, for the same reason
     pr-body-lint             # pr-body-lint.yml — needs `edited`: the PR BODY and TITLE it judges are
                              #   not part of the diff, so their edits arrive only as `edited`
+    dl-traceability          # dl-traceability.yml — needs `edited`: the PR TITLE it judges is not
+                             #   part of the diff
 )
 NOT_A_PR_GATE=(
     auto-tag                 # auto-tag-version.yml    — push: main only, post-merge
