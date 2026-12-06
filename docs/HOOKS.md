@@ -220,6 +220,8 @@ The residual asymmetry is deliberate (the bridge never correlates a bare leading
 
 A bare `#<id>` (e.g. `(#2950)`) in a PR title does **not** match the bridge grammar — write `card-<id>` (or `card#<id>`). With this one habit, a card auto-moves Backlog → In Progress → In Review → Shipped → Released with no `kbcard move` and no manual stamp — the **In Progress** step in an armed repo (§ [Arm it per repo](#arm-it-per-repo--unset-means-off-card9845)); unarmed, the branch name still drives every later step, which the bridge owns. (A `board-card-branch` helper that mints the branch and emits the PR-title token is a possible future convenience; the convention above is the load-bearing part.)
 
+**In a repo that adopts the coord plugin's DL-traceability gate (`.github/workflows/dl-traceability.yml`; this repository has), the convention is enforced:** a code PR whose title and head branch both lack a card or DL token fails that check and cannot merge. Docs-only PRs, `dependabot[bot]` PRs and `sync/`, `release/` and `dependabot/` branches are exempt. The tokens it accepts are the workflow's own, and the coord plugin's `docs/DL-TRACEABILITY.md` owns the verdicts; neither is restated here.
+
 ## Install (per repo that you cut feature branches in)
 
 ```bash

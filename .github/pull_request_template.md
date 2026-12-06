@@ -22,6 +22,9 @@
 **Coordinated in:**
 
 ## Checklist
+- [ ] A code PR's title or head branch carries a card or DL token, or the `dl-traceability` check
+      fails it (docs/HOOKS.md § Correlation naming says which PRs are exempt and where the
+      accepted tokens are defined)
 - [ ] The shellcheck gate passes locally — run the `shellcheck` job's own `run:` line from
       `.github/workflows/ci.yml` (it goes through `bin/_shellcheck-pinned`, so your sweep uses the
       analyser version `.shellcheck-version` pins, which is the one CI runs)
