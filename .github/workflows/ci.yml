@@ -502,6 +502,26 @@ jobs:
             *) echo "::error::release-tag-check refused, but NOT on the unresolvable --after — this step's stated subject no longer holds (see the output above)"; exit 1;;
           esac
 
+  dl-traceability-selftest:
+    # Proves `dl-traceability.yml` blocks a token-less code PR and passes a docs-only one, by running
+    # that workflow's own shell over fixtures. The selftest is framework bytes vendored in
+    # `.github/dl-traceability/` and pinned by its `PIN`, which says why it is not in `tests/`. It is
+    # pointed at this repo's copy of the workflow, never at the template: a green against a file the
+    # repo does not run certifies nothing about the gate that blocks.
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: vendored selftest matches its pin
+        working-directory: .github/dl-traceability
+        run: |
+          set -euo pipefail
+          if ! awk '$1 == "sha256" { print $2 "  " $3 }' PIN | sha256sum --strict --check -; then
+            echo "::error title=dl-traceability not measured::the files in .github/dl-traceability/ do not match PIN; re-vendor them, never edit them in place"
+            exit 1
+          fi
+      - name: the gate blocks and passes as its selftest asserts
+        run: bash .github/dl-traceability/dl-traceability.selftest.sh .github/workflows/dl-traceability.yml
+
   ci-gate:
     # ⭐ THE REQUIRED STATUS CONTEXT THAT STANDS IN FRONT OF THIS WHOLE FILE (card#8261). Every
     # other job here is a leaf. It is one member of the required set and not the whole of it —
@@ -566,6 +586,7 @@ jobs:
       - promote-action-selftest
       - release-artifacts-action-selftest
       - release-tag-check-action-selftest
+      - dl-traceability-selftest
     if: always()
     runs-on: ubuntu-26.04
     steps:
