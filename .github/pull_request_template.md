@@ -21,6 +21,10 @@
      colon would be read as the answer and PASS an unfilled row. -->
 **Coordinated in:**
 
+<!-- Where this change came from: one kind from `ORIGIN_KINDS` in `.github/pr-body-lint/pr-body-lint.py`,
+     then its reference. Left EMPTY on purpose: the lint reports an empty row and prints every form. -->
+**Origin:**
+
 ## Checklist
 - [ ] A code PR's title or head branch carries a card or DL token, or the `dl-traceability` check
       fails it (docs/HOOKS.md § Correlation naming says which PRs are exempt and where the
