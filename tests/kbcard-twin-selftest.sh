@@ -268,6 +268,18 @@ done < <(jq -r '.twin | to_entries[] | [.key, (.value | type)] | @tsv' "$RULES")
 kbc_rules '.twin.min_shared |= tostring | .twin.min_token_length |= tostring'
 eq "two keys of the wrong type → both named in one refusal" "true|true" \
    "$(has 'min_shared must be' "$err")|$(has 'min_token_length must be' "$err")"
+# With a capture group, jq's scan returns the groups instead of the word, and the twin is missed.
+# The second pattern's group takes no part in most matches; the third names its group.
+for ere in '([a-z0-9]+)' '([0-9]+)|[a-z]+' '(?<word>[a-z0-9]+)'; do
+    kbc_rules ".twin.token_ere = \"$ere\""
+    eq "token_ere '$ere' has a capture group → rc 2, NO request, naming the key" "2|0|true" \
+       "$rc|$(kb_stub_total)|$(has 'token_ere must not have a capture group' "$err")"
+done
+for ere in '(?:[a-z0-9])+' '[a-z0-9(]+' '[a-z0-9]+|\\('; do
+    kbc_rules ".twin.token_ere = \"$ere\""
+    eq "  control: token_ere '$ere' has none → accepted, and the twin is found" "2|true" \
+       "$rc|$(has 'possible duplicate' "$err")"
+done
 # The right type, and still unusable: only the scoring itself can find this one.
 kbc_rules '.twin.token_ere = "[a-z"'
 eq "a token_ere jq cannot compile → rc 2, NO card created, naming the board" "2|0|true" \
