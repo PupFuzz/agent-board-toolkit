@@ -98,8 +98,8 @@
 #     each board the board env's KB_TWIN_BOARDS names; a card whose title shares enough distinctive
 #     words is a possible duplicate, and the call is rc 2 with no card created, listing each one.
 #     --not-duplicate-of must name every listed card to create it anyway. It runs after every
-#     offline check, and a board that cannot be read is rc 1. README.md § The twin check owns the
-#     rule; the thresholds and the stop list are the rule file's twin section.
+#     offline check, and a board that does not return its complete card list is rc 1. README.md
+#     § The twin check owns the rule; the thresholds and the stop list are the rule file's twin section.
 #     --component a,b / --risk x write the payload keys `component` / `risk`, each value checked
 #     against the option set the board defines for that field (ONE `field list` read, only when
 #     either flag is passed): a value outside it, or a board with no such field, is rc 2 with no
@@ -1825,6 +1825,29 @@ _kbc_title_bar() {
 
 # --- the twin check: a new title that looks like a live card's (README.md § The twin check) ----
 
+# _kbc_twin_rule: print the loaded rule file's `twin` section (the caller has run _kbc_rules). rc 2,
+# saying what is wrong, when the section is absent or a key is missing or of the wrong type. The
+# types are checked because jq orders every number before every string: a threshold written in
+# quotes is not an error to the scorer, it is a comparison no title can pass.
+_kbc_twin_rule() {
+    local rule wrong
+    rule="$(jq -c '.twin | select(type == "object")' <<<"$_KBC_RULES")"
+    if [[ -z "$rule" ]]; then
+        echo "kbcard: create-card: $KBC_TEXT_RULES has no twin section, which this kbcard reads to check the title against the board's live cards — install the rule file kbcard shipped with (docs/INSTALL.md §2). Nothing was sent." >&2
+        return 2
+    fi
+    wrong="$(jq -r '. as $r
+        | {summary: "string", token_ere: "string", min_token_length: "number", stop_words: "array",
+           min_shared: "number", min_share_of_union: "number"}
+        | [to_entries[] | ($r[.key] | type) as $got | select($got != .value)
+           | "\(.key) must be of type \(.value), not \($got)"] | join("; ")' <<<"$rule")"
+    if [[ -n "$wrong" ]]; then
+        echo "kbcard: create-card: the twin section of $KBC_TEXT_RULES cannot be used to check the title against the board's live cards: $wrong. Write a number without quotes, and add a key reported as null; or install the rule file kbcard shipped with (docs/INSTALL.md §2). Nothing was sent." >&2
+        return 2
+    fi
+    printf '%s' "$rule"
+}
+
 # _kbc_twin_score <title> <rule-json>: read one board's cards (the board search's JSON array) on
 # stdin and print a row for each card whose title is a twin of <title> under <rule-json>, the rule
 # file's `twin` section: `id<US>stage id<US>title`, most shared words first, then by id. Tabs and
@@ -1847,8 +1870,8 @@ _kbc_twin_score() {
 # and print its twins of <title> as `id<US>label<US>column<US>title` rows. The read is the same
 # live, non-archived card list `kbcard list` prints, so a card in a finished column counts. rc 1
 # when the board did not return a complete list: the check cannot say the title is new, so it
-# refuses rather than passes. rc 2 when the scoring fails (a twin key of the wrong type, or a card
-# row with no title), for the same reason.
+# refuses rather than passes. rc 2 when the scoring fails (a token_ere jq cannot compile, or a
+# card row with no title), for the same reason.
 _kbc_twin_board_rows() {
     local label="$1" title="$2" rule="$3" cards frc scored id sid name col
     cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" \
@@ -1866,17 +1889,13 @@ _kbc_twin_board_rows() {
 # <title> against every live card on this board and on each board the board env's KB_TWIN_BOARDS
 # names (comma-separated --board names, each loaded through its own board env). rc 0 when no card
 # is a twin, or when <ruled-ids> (--not-duplicate-of, ids separated by commas) names every twin;
-# rc 2 with the candidates listed otherwise, or when the rule file has no twin section or a listed
-# board has no usable env; rc 1 when a board could not be read. The minting seat decides whether
-# the work is the same; the default is no card.
+# rc 2 with the candidates listed otherwise, or when the rule file has no usable twin section or a
+# listed board has no usable env; rc 1 when a board did not return its complete card list. The
+# minting seat decides whether the work is the same; the default is no card.
 _kbc_twin_check() {
     local title="$1" given="$2" rule rows more name lrc env="$KB_BOARD_ENV" own_id="$KB_BOARD_ID"
     _kbc_rules || return 2
-    rule="$(jq -c '.twin | select(type == "object")' <<<"$_KBC_RULES")"
-    if [[ -z "$rule" ]]; then
-        echo "kbcard: create-card: $KBC_TEXT_RULES has no twin section, which this kbcard reads to check the title against the board's live cards — install the rule file kbcard shipped with (docs/INSTALL.md §2). Nothing was sent." >&2
-        return 2
-    fi
+    rule="$(_kbc_twin_rule)" || return $?
     rows="$(_kbc_twin_board_rows "${board_name:-$KB_BOARD_ID}" "$title" "$rule")" || return $?
     local -a boards=()
     IFS=, read -ra boards <<<"${KB_TWIN_BOARDS:-}"

@@ -11,7 +11,7 @@
 #   2. a second reader, in Perl, written from the README section, which must agree with kbcard on
 #      every pair of a fixed corpus; and README must name exactly the keys the twin section holds;
 #   3. create-card as a PROCESS against a faked kanban: the refusal, the override, the second board,
-#      the read failures, and a mutant control showing the refusal is the check's.
+#      the read failures, an unusable rule file, and a mutant control showing the refusal is the check's.
 # Every title here is invented. The toolkit is public; real board titles stay out of it.
 set -euo pipefail
 
@@ -77,10 +77,11 @@ eq "  control: min_share_of_union raised to 0.31 → the at-threshold pair is no
    "$(twin "$(jq -c '.min_share_of_union = 0.31' <<<"$TWIN_RULE")" "$AT_A" "$AT_B")"
 
 echo "-- the scorer's rows --"
-SCORE_IN="[$(card 7 48 "Weekly security scan fails on the sandbox host"),$(card 8 50 "alpha bravo"),$(card 9 51 "Sandbox weekly security scan, again")]"
+# Neither the input order nor the id order is the expected order: 9 shares the most words, 5 and 7 tie.
+SCORE_IN="[$(card 7 51 "Sandbox weekly security scan, again"),$(card 8 50 "alpha bravo"),$(card 9 48 "Weekly security scan fails on the sandbox host"),$(card 5 48 "Weekly sandbox security scan")]"
 rows="$(_kbc_twin_score "Sandbox host weekly security scan keeps failing" "$TWIN_RULE" <<<"$SCORE_IN")"
-eq "every twin is listed, most shared words first, each as id, stage, title" \
-   "7"$'\x1f'"48"$'\x1f'"Weekly security scan fails on the sandbox host"$'\n'"9"$'\x1f'"51"$'\x1f'"Sandbox weekly security scan, again" "$rows"
+eq "every twin is listed, most shared words first, then by id, each as id, stage, title" \
+   $'9\x1f48\x1fWeekly security scan fails on the sandbox host\n5\x1f48\x1fWeekly sandbox security scan\n7\x1f51\x1fSandbox weekly security scan, again' "$rows"
 eq "a title with a newline is listed on one row" "1" \
    "$(_kbc_twin_score "alpha bravo charlie" "$TWIN_RULE" <<<"[$(card 3 48 $'alpha bravo\ncharlie')]" | wc -l | tr -d ' ')"
 eq "an empty board lists nothing" "" "$(_kbc_twin_score "alpha bravo charlie" "$TWIN_RULE" <<<'[]')"
@@ -238,13 +239,39 @@ KB_TWIN_BOARDS=other kbc --board solo "${CC[@]}" --name "Export the nightly repo
 eq "an exported KB_TWIN_BOARDS does not reach a board env that declares none" "0|0" \
    "$rc|$(kb_stub_count GET 'board_id=43')"
 
-echo "-- the rule file must carry the section --"
-RF_DIR="$TMP/no-twin"; mkdir -p "$RF_DIR"
+echo "-- a rule file the check cannot use refuses; it never passes --"
+RF_DIR="$TMP/rule-file"; mkdir -p "$RF_DIR"
 cp "$(readlink -f "$BIN")" "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" "$RF_DIR/"
-jq 'del(.twin)' "$RULES" > "$RF_DIR/_card-text-rules.json"
-kb_stub_reset; rc=0; err="$("$RF_DIR/kbcard" --board solo "${CC[@]}" --name "Export the nightly report as a spreadsheet" 2>&1 >/dev/null </dev/null)" || rc=$?
-eq "a rule file with no twin section → rc 2, NO card created, naming the file" "2|0|true" \
-   "$rc|$(kb_stub_count POST /tasks.json)|$(has 'has no twin section' "$err")"
+# kbc_rules <jq filter> — create a card whose title HAS a twin on its board, under the shipped rule
+# file edited by the filter. A check that turned itself off would POST it.
+kbc_rules() {
+    jq "$1" "$RULES" > "$RF_DIR/_card-text-rules.json"
+    BIN="$RF_DIR/kbcard" kbc --board solo "${CC[@]}" --name "$NEW_TITLE"
+}
+kbc_rules .
+eq "control: the shipped rule file, unedited → the twin is found" "2|true" "$rc|$(has 'possible duplicate' "$err")"
+kbc_rules 'del(.twin)'
+eq "no twin section → rc 2, NO request, saying so" "2|0|true" "$rc|$(kb_stub_total)|$(has 'has no twin section' "$err")"
+# Every key the shipped section holds, so a key added to it is driven here too.
+while IFS=$'\t' read -r key type; do
+    if [[ "$type" == number ]]; then
+        edit="a number in quotes"; kbc_rules ".twin.$key |= tostring"; found=string
+    else
+        edit="a number"; kbc_rules ".twin.$key = 5"; found=number
+    fi
+    eq "$key written as $edit → rc 2, NO request, naming the key and both types" "2|0|true" \
+       "$rc|$(kb_stub_total)|$(has "$key must be of type $type, not $found" "$err")"
+    kbc_rules "del(.twin.$key)"
+    eq "$key missing → rc 2, NO request, naming the key" "2|0|true" \
+       "$rc|$(kb_stub_total)|$(has "$key must be of type $type, not null" "$err")"
+done < <(jq -r '.twin | to_entries[] | [.key, (.value | type)] | @tsv' "$RULES")
+kbc_rules '.twin.min_shared |= tostring | .twin.min_token_length |= tostring'
+eq "two keys of the wrong type → both named in one refusal" "true|true" \
+   "$(has 'min_shared must be' "$err")|$(has 'min_token_length must be' "$err")"
+# The right type, and still unusable: only the scoring itself can find this one.
+kbc_rules '.twin.token_ere = "[a-z"'
+eq "a token_ere jq cannot compile → rc 2, NO card created, naming the board" "2|0|true" \
+   "$rc|$(kb_stub_count POST /tasks.json)|$(has 'could not score the cards of board solo' "$err")"
 
 echo "-- the control: the refusal is the twin check's --"
 # With the check's return removed, the SAME twin title must reach the wire; otherwise the
@@ -257,6 +284,6 @@ cmp -s "$MUT_DIR/kbcard" "$(readlink -f "$BIN")" && bad "the mutation matched no
 kb_stub_reset; rc=0; "$MUT_DIR/kbcard" --board solo "${CC[@]}" --name "$NEW_TITLE" </dev/null >/dev/null 2>&1 || rc=$?
 eq "  control: WITHOUT the check's return, the same twin title is POSTed" "0|1" "$rc|$(kb_stub_count POST /tasks.json)"
 
-unset -f kb_stub_route kbc card twin
+unset -f kb_stub_route kbc kbc_rules card twin
 unset TW_OWN TW_OTHER
 _summary "kbcard-twin-selftest"
