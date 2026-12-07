@@ -242,11 +242,11 @@ eq "an exported KB_TWIN_BOARDS does not reach a board env that declares none" "0
 echo "-- a rule file the check cannot use refuses; it never passes --"
 RF_DIR="$TMP/rule-file"; mkdir -p "$RF_DIR"
 cp "$(readlink -f "$BIN")" "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" "$RF_DIR/"
-# kbc_rules <jq filter> — create a card whose title HAS a twin on its board, under the shipped rule
-# file edited by the filter. A check that turned itself off would POST it.
+# kbc_rules <jq filter> [title] — create a card under the shipped rule file edited by the filter. The
+# default title HAS a twin on its board, so a check that turned itself off would POST it.
 kbc_rules() {
     jq "$1" "$RULES" > "$RF_DIR/_card-text-rules.json"
-    BIN="$RF_DIR/kbcard" kbc --board solo "${CC[@]}" --name "$NEW_TITLE"
+    BIN="$RF_DIR/kbcard" kbc --board solo "${CC[@]}" --name "${2:-$NEW_TITLE}"
 }
 kbc_rules .
 eq "control: the shipped rule file, unedited → the twin is found" "2|true" "$rc|$(has 'possible duplicate' "$err")"
@@ -280,6 +280,19 @@ for ere in '(?:[a-z0-9])+' '[a-z0-9(]+' '[a-z0-9]+|\\('; do
     eq "  control: token_ere '$ere' has none → accepted, and the twin is found" "2|true" \
        "$rc|$(has 'possible duplicate' "$err")"
 done
+kbc_rules '.twin.token_ere = ""'
+eq "an empty token_ere → rc 2, NO request, naming the key" "2|0|true" \
+   "$rc|$(kb_stub_total)|$(has 'token_ere must not be empty' "$err")"
+# Shared words over all words is never above 1, so a percentage would let every title through.
+kbc_rules '.twin.min_share_of_union = 30'
+eq "min_share_of_union 30 → rc 2, NO request, naming the key" "2|0|true" \
+   "$rc|$(kb_stub_total)|$(has 'min_share_of_union must be a fraction no greater than 1' "$err")"
+kbc_rules '.twin.min_share_of_union = 1' "$OWN_TITLE"
+eq "  control: min_share_of_union 1 → accepted, and a title with the same words is found" "2|true" \
+   "$rc|$(has 'possible duplicate' "$err")"
+kbc_rules '.twin.min_share_of_union = "30"'
+eq "min_share_of_union \"30\" → refused for its type only" "2|true|false" \
+   "$rc|$(has 'min_share_of_union must be of type number' "$err")|$(has 'must be a fraction' "$err")"
 # The right type, and still unusable: only the scoring itself can find this one.
 kbc_rules '.twin.token_ere = "[a-z"'
 eq "a token_ere jq cannot compile → rc 2, NO card created, naming the board" "2|0|true" \
