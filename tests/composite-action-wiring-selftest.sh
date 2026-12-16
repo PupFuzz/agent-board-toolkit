@@ -165,7 +165,7 @@ for path in sorted(acts):
                 env_of.setdefault(n, k)
     # `inputs.<name> == '<literal>'` — a SECOND spelling of "is this input on", evaluated by
     # Actions before the shell ever runs, so the run body's own guard cannot cover it. Emitted
-    # so the leg below can hold the two accept-sets equal.
+    # so the leg below can refuse it.
     cmps = set()
     for e in envs:
         for v in e.values():
@@ -249,7 +249,7 @@ _drive() {
 # The probe set. `<empty>` stands for the empty string — an input left at a blank default, or one
 # a caller passes empty, which must mean OFF and never a refusal.
 BOOL_PROBES='true True TRUE false False yes no on off 1 0 <empty>'
-BOOL_POP=""; BOOL_DRIVEN=0; CMP_DRIVEN=0
+BOOL_POP=""; BOOL_DRIVEN=0
 for _bf in "$TMP"/run/*.bools; do
   [ -s "$_bf" ] || continue
   _slug="$(basename "$_bf" .bools)"
@@ -295,29 +295,15 @@ for _bf in "$TMP"/run/*.bools; do
   done < "$_bf"
 done
 
-# THE ACTIONS-EXPRESSION HALF. `GITHUB_TOKEN: ${{ inputs.require-complete == 'true' && … }}` is a
-# second accept-set, evaluated before the shell exists, so the run body's guard cannot hold it.
-# Drive each compared literal through the body: a literal the expression treats as ON that the
-# body does not is a token shipped to a step that dies, and the reverse is the gate running with
-# NO credential — every card UNMEASURED, i.e. a release that refuses every promotion.
-BOOL_CMP="$(cat "$TMP"/run/*.boolcmp 2>/dev/null || true)"
-eq "an inputs.X == '<literal>' comparison exists (control)" "false" \
-   "$([ -z "$BOOL_CMP" ] && echo true || echo false)"
-for _bf in "$TMP"/run/*.boolcmp; do
-  [ -s "$_bf" ] || continue
-  _slug="$(basename "$_bf" .boolcmp)"
-  _body="$TMP/run/$_slug.sh"
-  while IFS="$(printf '\t')" read -r _in _lit; do
-    [ -n "$_in" ] || continue
-    _var="$(awk -F'\t' -v i="$_in" '$1 == i { print $2 }' "$TMP/run/$_slug.bools")"
-    [ -n "$_var" ] || continue
-    CMP_DRIVEN=$((CMP_DRIVEN + 1))
-    _off_ref="$(_drive "$_body" "$_var" false)"
-    _r="$(_drive "$_body" "$_var" "$_lit")"
-    eq "$_slug: the env expression's '$_lit' for $_in is ON in the body too" "true" \
-       "$([ "${_r%%|*}" = 0 ] && [ "$_r" != "$_off_ref" ] && echo true || echo false)"
-  done < "$_bf"
-done
+# THE ACTIONS-EXPRESSION HALF. An env value like `${{ inputs.X == 'true' && … }}` is a second test of
+# "is this input on", evaluated before the shell exists, so the run body's guard cannot hold it and
+# the two can disagree. No action has one; an action that needs one has to hold the two equal.
+eq "no env expression compares an input to a literal: the run body is its one reader" "" \
+   "$(cat "$TMP"/run/*.boolcmp)"
+
+# Every range-derived promote asks GitHub, so the job token cannot depend on an input.
+eq "the promote action passes the job token on every run" "true" \
+   "$(has_line '        GITHUB_TOKEN: ${{ github.token }}' "$(cat "$ROOT/promote/action.yml")")"
 
 # ── PROVE IT CAN FAIL — EVERY code has a mutant, each one edit away from a clean action ───────
 # A predicate that cannot fail is a decoration, and the first cut of this block shipped two that
@@ -529,9 +515,8 @@ eq "…and the analyser says why"                  "true"  "$(has 'SC1' "$out")"
 # population the tree decides, so a literal total would red on any action that GAINS or DROPS a
 # boolean input — a number rotting on a change that is not a defect, which is how a leg count
 # stops being read. Its term is therefore computed from the population it drove: the two
-# population controls, FIVE legs per boolean input, and the comparison control plus one leg per
-# `inputs.X == '<literal>'` row. The per-member constants are what red on an `eq` deleted from
-# inside either loop — the same property the literal has, at the only grain that survives.
-eq "the whole battery ran (leg count)" "$(( 22 + 2 + 5 * BOOL_DRIVEN + 1 + CMP_DRIVEN ))" "$checks"
+# population controls, FIVE legs per boolean input, and the two job-token and env-expression legs. The per-member
+# constant is what reds on an `eq` deleted from inside the loop — the same property the literal has, at the only grain that survives.
+eq "the whole battery ran (leg count)" "$(( 22 + 2 + 5 * BOOL_DRIVEN + 2 ))" "$checks"
 
 _summary "composite-action-wiring-selftest"

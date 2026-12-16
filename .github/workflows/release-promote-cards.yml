@@ -40,7 +40,8 @@ on:
 
 permissions:
   contents: read
-  # The completeness gate (`require-complete` below) has `bin/card-completeness` ask this repo for
+  # `bin/release-pr-body` asks this repo which pull request each shipped commit is; without this the
+  # promote refuses at rc 2. The completeness gate (`require-complete` below) also has `bin/card-completeness` ask this repo for
   # its OPEN pull requests and for the PRs MERGED to `dev` that the release does not contain.
   # Remove this and the gate refuses every matched card as UNMEASURED.
   pull-requests: read

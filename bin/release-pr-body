@@ -3,7 +3,7 @@
 #
 # Generic across repos: reads `.release-pr.json` in the repo root for per-project
 # config. The MECHANICAL parts (the bundled-work list, the artifact checklist, the
-# version line, the range) are derived from git truth and are 100% deterministic —
+# version line, the range) are derived from git and GitHub's merge records and are 100% deterministic —
 # no AI, no hand-curation. The one genuinely non-deterministic part, the
 # human-readable "## Highlights", is left as a marked placeholder for the author
 # (human or AI) to fill. That split is the design: automate the mechanical, leave
@@ -29,8 +29,8 @@
 # configured) and the machine lines (the `<!-- release-manifest:... -->` footers).
 # No other H2 is ever emitted there. Builder diagnostics go to STDERR — kept, not dropped — one
 # line per finding, each carrying a fixed prefix so a reader can lift them by grep:
-#   release-pr-body: review: ...           a bundled change the Review: sentence counts as not
-#                                          measured, and why (card#11149)
+#   release-pr-body: review: ...           a bundled change the Review: sentence does not count as
+#                                          reviewed, and why (card#11149)
 #   release-pr-body: correlation gap: ...  an empty manifest over a non-empty range (card#8538)
 #   release-pr-body: card coverage: ...    the promote dry-run's verdict. Emitted ONLY when the
 #                                          check could run, so NO such line means it did not run;
@@ -124,14 +124,21 @@
 # ref. A stale local ref is wrong in both directions and silent in both: a stale
 # baseline reports already-shipped PRs as new, and a stale head DROPS PRs from the
 # bundled table and from the `shipped-cards` manifest footer (card#7517). Each leg's
-# explicit flag is that leg's override and skips that leg's fetch, so an offline run
-# passes BOTH: `--base <tag> --head <ref>`.
+# explicit flag is that leg's override and skips that leg's fetch, so `--manifest` and
+# `--card-manifest` run offline when given BOTH: `--base <tag> --head <ref>`.
 # AN EXPLICIT REF MUST STILL RESOLVE HERE (card#7525) — the flag says WHICH ref to
 # use, never that a ref this repo does not have should be read as an empty range;
 # skipping the fetch is precisely why nothing else would catch it.
 #
-# Exit non-zero on a config/usage error, when a required fetch from origin fails,
-# or when an explicit --base/--head names no commit in this repo. An empty range
+# A BODY AND `--classify-commits` ASK GITHUB which pull request each commit of the range is (THE PR
+# OF A COMMIT, below), so over a non-empty range both need the network, `curl`, and a token with
+# `pull-requests: read`: `$GITHUB_TOKEN`, else `$GH_TOKEN`, else what `gh auth token` prints. One
+# request covers 100 commits. The repo asked is `$GITHUB_REPOSITORY`, else the `origin` remote.
+#
+# Exit non-zero on a config/usage error, when a required fetch from origin fails, when an explicit
+# --base/--head names no commit in this repo, when GitHub does not answer which pull request a
+# commit is, when the resolved version is not a version number, when the review verifier does not
+# complete, or when the body would leave a code span open before a heading. An empty range
 # yields an empty (but valid) bundled section, not a failure — and neither is a
 # range that matches neither token spelling: that omits the optional manifest
 # footers, and still exits 0. It is no longer SILENT, though: over a NON-EMPTY
@@ -173,14 +180,12 @@ require_resolvable() { # <flag> <ref>
 # its own (the sibling-delegation shape `--tag` already has, for the same reason: one rule, one
 # implementation). A second subject parser anywhere is the defect this block exists to prevent.
 #
-# THE PR NUMBER IS THE TRAILING `(#N)` — ` (#N)` at the very end of the subject, trailing
-# whitespace allowed — which is the marker GitHub appends to a squash merge. A `(#N)` anywhere
-# else is a mention, not the commit's own number: `fix: a (#12) and b` carries none. Until
-# card#11602 this tool took the LAST `(#N)` anywhere and the promoter took only a trailing one, so
-# the two disagreed on that subject; the trailing rule is the narrower one, kept because the
-# promoter WRITES on it.
-pr_token() { printf '%s' "$1" | sed -nE 's/^.*\(#([0-9]+)\)[[:space:]]*$/\1/p'; }
-
+# A COMMIT IS PULL REQUEST #N ONLY WHEN GITHUB SAYS SO: #N is merged and its merge commit is that
+# commit. That is true of a squash merge and of a `Merge pull request` commit, and it is asked, never
+# read off the subject: a subject ending `(#N)` is text anyone can write, and a release-only commit,
+# a cherry-pick or a direct push can end in a number that belongs to another pull request. Any other
+# commit has NO pull request of its own, including every commit of a rebase merge but the last (the
+# one GitHub records as the merge commit), because nothing says which of them the review covered.
 # own_subject <subject>: the part of a subject that speaks for the commit itself. A subject starting
 # `Revert "` or `Reapply "` (git 2.43 and later writes `Reapply` for a revert of a revert) quotes
 # the original it reverts, so only the text AFTER its last `"` is its own; with no closing `"` the
@@ -197,8 +202,134 @@ own_subject() {
   printf '%s' "$s"
 }
 
-# pr_of_subject <subject>: the pull request a subject names, read from the subject alone, or nothing.
-pr_of_subject() { pr_token "$(own_subject "$1")"; }
+# repo_from_origin_url <url>: the `<owner>/<repo>` an origin remote URL names, or nothing.
+# `git@host:owner/repo(.git)`, `https://host/owner/repo(.git)`, `ssh://git@host/owner/repo`.
+# The answer is printed and handed on — card-completeness's request paths, release-pr-body's
+# verifier argument — so it must carry nothing else of the URL (card#12169). The parse is
+# POSITIONAL: the answer can only come from PATH bytes before the path's first `?` or `#`, which
+# cannot be userinfo, host, port, query or fragment. The path is, for `scheme://…`, what follows
+# the authority — after `//` up to its first `/`, `?` or `#`, discarded whole; for scp-like
+# `[user@]host:path` (no `/` before the first `:`), what follows that `:`; for an absolute local
+# path, all of it. Anything else (a relative path, an invalid scheme) is nothing, as is an origin
+# holding whitespace or a control character (a git config value can hold a newline). Then one
+# trailing `/` and a `.git` are dropped, and the last two segments are the answer only when they
+# are GitHub's charset: an owner of letters, digits, `-` and `_` (an Enterprise Managed User handle
+# is `mona-cat_octo`) starting with a letter or digit, a repo of letters, digits, `.`, `_` and `-`
+# other than `.` or `..`. The sets are spelled out, never a
+# range, because a bash bracket range is a collation range under a UTF-8 locale.
+# `bin/card-completeness` carries its own copy of this function for the same question;
+# tests/mirror-pair-parity-selftest.sh § 10 keeps the copies in step by requiring the same answer
+# over one corpus of origin URLs.
+repo_from_origin_url() {
+  local url="$1" owner repo
+  local al='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ' dg='0123456789'
+  case "$url" in *[[:space:][:cntrl:]]*) return 0 ;; esac
+  case "$url" in
+    *://*)
+      case "${url%%://*}" in ''|[!$al]*|*[!$al$dg+.-]*) return 0 ;; esac
+      url="${url#*://}"
+      url="${url#"${url%%[/?#]*}"}"
+      ;;
+    /*) ;;
+    *:*)
+      case "${url%%:*}" in */*) return 0 ;; esac
+      url="${url#*:}"
+      ;;
+    *) return 0 ;;
+  esac
+  url="${url%%[?#]*}"; url="${url%/}"; url="${url%.git}"
+  case "$url" in */*) ;; *) return 0 ;; esac
+  repo="${url##*/}"; owner="${url%/*}"; owner="${owner##*/}"
+  case "$owner" in ''|[!$al$dg]*|*[!$al${dg}_-]*) return 0 ;; esac
+  case "$repo" in ''|.|..|*[!$al$dg._-]*) return 0 ;; esac
+  printf '%s/%s\n' "$owner" "$repo"
+}
+
+# gh_auth: set GH_AUTH_HEADER, or die when this run has no GitHub token. xtrace is suspended while the
+# token is read, so a `bash -x` run never prints it (tests/xtrace-token-selftest.sh).
+GH_AUTH_HEADER=""
+gh_auth() {
+  local t x=""
+  case $- in *x*) x=x; set +x ;; esac
+  t="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [ -z "$t" ]; then t="$(gh auth token 2>/dev/null || true)"; fi
+  if [ -n "$t" ]; then GH_AUTH_HEADER="$(printf 'Authorization: Bearer %s' "$t")"; fi
+  if [ -n "$x" ]; then set -x; fi
+  [ -n "${GH_AUTH_HEADER:+set}" ] \
+    || die "no GitHub token — which pull request a commit is has to be asked of GitHub, and is never guessed from its subject. Set GITHUB_TOKEN (or GH_TOKEN) to a token with \`pull-requests: read\` on this repo, or sign in with \`gh auth login\`; in a workflow, pass GITHUB_TOKEN: \${{ github.token }} and grant \`pull-requests: read\`"
+}
+
+# OWN_PRS: what GitHub answered, one `<sha> <pull request or ->` line per commit asked about.
+# load_own_prs <shas>: ask about the commits in <shas> (one per line), 100 to a request. EVERY
+# FAILURE IS FATAL: an unanswered question read as "no pull request" would call a reviewed change
+# unreviewed and leave its card unpromoted at rc 0.
+# Sets GH_SLUG, the <owner>/<repo> asked, which the review verifier is asked about too.
+OWN_PRS=$'\n'
+OWN_PR_BATCH=100
+GH_SLUG=""
+load_own_prs() {
+  local sha batch="" n=0
+  [ -n "$1" ] || return 0
+  command -v curl >/dev/null || die "curl is required: which pull request a commit is has to be asked of GitHub"
+  GH_SLUG="${GITHUB_REPOSITORY:-}"
+  if [ -z "$GH_SLUG" ]; then
+    GH_SLUG="$(repo_from_origin_url "$(git config --get remote.origin.url 2>/dev/null || true)")"
+  fi
+  [ -n "$GH_SLUG" ] \
+    || die "no <owner>/<repo> to ask GitHub about — \$GITHUB_REPOSITORY is unset and the origin remote names none; set GITHUB_REPOSITORY=<owner>/<repo>"
+  [ -n "${GH_AUTH_HEADER:+set}" ] || gh_auth
+  while IFS= read -r sha; do
+    batch="$batch$sha"$'\n'; n=$((n + 1))
+    if [ "$n" -eq "$OWN_PR_BATCH" ]; then _ask_own_prs "$GH_SLUG" "$batch"; batch=""; n=0; fi
+  done <<< "$1"
+  if [ "$n" -gt 0 ]; then _ask_own_prs "$GH_SLUG" "$batch"; fi
+}
+# _ask_own_prs <owner/repo> <shas>: one request; appends its answers to OWN_PRS. The jq program
+# answers `ERR <why>` in place of a line it cannot give: an `errors` entry, a repository or commit
+# GitHub does not show this token, or a pull request list that came back incomplete.
+_ask_own_prs() {
+  local repo="$1" shas="${2%$'\n'}" url="${GITHUB_GRAPHQL_URL:-https://api.github.com/graphql}" payload out code rows rc=0
+  case "$url" in https://*) ;; *) die "\$GITHUB_GRAPHQL_URL is not an https:// URL — refusing to send a credential over it" ;; esac
+  payload="$(jq -nc --arg o "${repo%%/*}" --arg r "${repo#*/}" --arg shas "$shas" '
+    ($shas | split("\n")) as $s
+    | { variables: { o: $o, r: $r },
+        query: ("query($o: String!, $r: String!) { repository(owner: $o, name: $r) {"
+          + ([ range(0; $s | length) | " c\(.): object(oid: \"\($s[.])\") { ...own }" ] | add)
+          + " } } fragment own on Commit { associatedPullRequests(first: 100) { totalCount nodes { number merged mergeCommit { oid } } } }") }')"
+  out="$(curl -sS -g --retry 3 --retry-max-time 60 --connect-timeout 10 --max-time 60 -w '\n%{http_code}' \
+           -H @- -H 'Content-Type: application/json' --data "$payload" "$url" <<<"$GH_AUTH_HEADER" 2>/dev/null)" || rc=$?
+  code="${out##*$'\n'}"
+  if [ "$rc" -ne 0 ]; then rows="ERR the request did not complete (curl exit $rc)"
+  elif [ "$code" != 200 ]; then rows="ERR HTTP $code"
+  else
+    rows="$(printf '%s' "${out%$'\n'*}" | jq -r --arg shas "$shas" '
+      ($shas | split("\n")) as $s
+      | if ((.errors // []) | length) > 0 then "ERR \(.errors[0].type // "an error with no type")"
+        elif (.data.repository | type) != "object" then "ERR the repository was not found"
+        else .data.repository as $repo | range(0; $s | length) as $i
+          | $repo["c\($i)"].associatedPullRequests as $p
+          | [ $p.nodes[]? | select(. != null and .merged == true and .mergeCommit.oid == $s[$i]) | .number ] as $own
+          | if $p == null then "ERR commit \($s[$i]) is not on GitHub; push the branch that holds it"
+            elif ($own | length) > 0 then "\($s[$i]) \($own[0])"
+            elif ([ $p.nodes[]? | select(. != null) ] | length) != $p.totalCount then "ERR the pull requests of \($s[$i]) came back incomplete"
+            else "\($s[$i]) -" end
+        end' 2>/dev/null)" || rows="ERR the answer could not be parsed"
+  fi
+  case "$rows" in
+    *"ERR "*) rows="${rows#*ERR }"; rows="${rows%%$'\n'*}"
+      die "GitHub did not say which pull request each commit of $repo is (${rows//[^[:alnum:] _.;()-]/}) — nothing was written, because a commit this could not ask about must not be reported as unreviewed or unshipped. Check the network and that the token can read pull requests of $repo (\`pull-requests: read\`); for a rate limit, wait; then re-run" ;;
+  esac
+  OWN_PRS="$OWN_PRS$rows"$'\n'
+}
+# own_pr <sha>: the pull request a commit is, or nothing. Dies on a commit load_own_prs was never
+# given, so a missed lookup cannot read as "no pull request".
+own_pr() {
+  local rest
+  case "$OWN_PRS" in
+    *$'\n'"$1 "*) rest="${OWN_PRS#*$'\n'"$1 "}"; rest="${rest%%$'\n'*}"; if [ "$rest" != - ]; then printf '%s' "$rest"; fi ;;
+    *) die "internal: GitHub was not asked which pull request $1 is" ;;
+  esac
+}
 
 # CHECKED GIT READS (card#11662). A classification is only as good as its reads: a `git` call whose
 # failure is swallowed — in `$(…)` passed as an argument, in `< <(…)`, in a pipeline stage, or in an
@@ -411,43 +542,15 @@ _rv_copies() {
   printf '%s' "$found" | awk '!seen[$0]++'
 }
 
-# _pr_of_scanned <subject>: pr_of_commit's answer for the commit revert_scan last scanned.
-# A revert's subject is built from the reverted commit's subject, so a trailing `(#N)` it shares
-# with that subject is inherited, not its own: it never takes the PR number of the commit it
-# reverts (card#11587). Its PR is its trailing `(#N)` unless that equals the trailing `(#N)` of a
-# commit it reverts. So a direct-push `Revert "x (#21)"`, and a direct-push `Reapply "x (#21)" (#25)`
-# of revert-PR #25, have none, while revert-PR #25's squash `Revert "x (#21)" (#25)` is #25. A
-# commit not measured credits NO PR. ONE PATH PER COMMIT: a commit that reverts nothing (every body
-# line ignored, or none — a hand-written or edited message) is read by pr_of_subject.
-_pr_of_scanned() {
-  local own t ts
-  own="$(pr_token "$1")"
-  [ -n "$own" ] && [ -z "$RV_UNMEASURED" ] || return 0
-  if [ -z "$RV_TARGETS" ]; then pr_of_subject "$1"; return 0; fi
-  while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    ts="$(_gl %s "$t")" || exit 2
-    [ "$(pr_token "$ts")" != "$own" ] || return 0
-  done <<< "$RV_TARGETS"
-  printf '%s' "$own"
-}
-
-# pr_of_commit <sha> <subject>: the pull request a NON-MERGE commit is, or nothing.
-pr_of_commit() {
-  local body
-  body="$(_gl %b "$1")" || exit 2
-  revert_scan "$1" "$body"
-  _pr_of_scanned "$2"
-}
-
 # commit_rows <range>: THE CLASSIFICATION — one line per non-merge commit in <range>, in
 # `git log --no-merges` order, fields separated by US (0x1f, so an empty field survives `read`):
 #     <class> US <full sha> US <shipped pr> US <related> US <shipped text>
 # A consumer reads a pull request ONLY from <shipped pr> and a card or DL token ONLY from
 # <shipped text>; both are empty whenever the commit ships nothing, so no consumer has to know the
-# classes to count right. The classes, which say WHY:
-#   shipped          an ordinary commit. <shipped pr> is pr_of_subject's answer and <shipped text>
-#                    its own_subject; <related> is empty.
+# classes to count right. Under `--manifest` / `--card-manifest` (WANT_PRS=0) <shipped pr> is always
+# empty: neither prints a pull request, so neither asks GitHub. The classes, which say WHY:
+#   shipped          an ordinary commit. <shipped pr> is own_pr's answer and <shipped text> its
+#                    own_subject; <related> is empty.
 #   revert           a live revert (by its body line). It ships its own PR number, if it has one,
 #                    and, as <shipped text>, its own_subject — exactly what a shipped commit ships.
 #                    A git-written `Revert "…"` / `Reapply "…"` subject has nothing of its own
@@ -502,7 +605,7 @@ pr_of_commit() {
 # reverted a commit a copy of which is in the range, and whose diff holds more than that revert,
 # ships that copy.
 commit_rows() {
-  local range="$1" sha subj body class rel t dead="" doubt="" kind="" out recs prs own
+  local range="$1" sha subj body class rel t dead="" doubt="" kind="" out recs prs
   # Both `git log` streams are captured by a checked command, never read through `< <(git log …)`:
   # a stream that dies partway would end its loop quietly and leave the commits after it with no row
   # (CHECKED GIT READS). A record is three US-separated fields ended by a 0x1e, so a body of any
@@ -553,14 +656,10 @@ commit_rows() {
     out="${kind#*$'\n'"$sha "}"; out="${out%%$'\n'*}"
     class="${out%% *}"; rel="${out#* }"; [ "$rel" != - ] || rel=""
     case "$class" in
-      shipped)
-        printf '%s\x1f%s\x1f%s\x1f\x1f%s\n' "$class" "$sha" "$(pr_of_subject "$subj")" "$(own_subject "$subj")" ;;
-      revert)
-        body="$(_gl %b "$sha")" || exit 2
-        revert_scan "$sha" "$body"
-        prs="$(_pr_of_scanned "$subj")" || exit 2
-        own="$(own_subject "$subj")"
-        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$class" "$sha" "$prs" "$rel" "$own" ;;
+      shipped|revert)
+        prs=""
+        if [ "$WANT_PRS" = 1 ]; then prs="$(own_pr "$sha")" || exit 2; fi
+        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$class" "$sha" "$prs" "$rel" "$(own_subject "$subj")" ;;
       *)
         printf '%s\x1f%s\x1f\x1f%s\x1f\n' "$class" "$sha" "$rel" ;;
     esac
@@ -622,16 +721,25 @@ fi
 command -v jq  >/dev/null || die "jq is required"
 command -v git >/dev/null || die "git is required"
 
-# `--classify-commits` answers from git alone, so it returns BEFORE the config read and the
-# version resolution: `bin/promote-released-cards` asks it with the range it has already resolved,
-# and must not need a version, a config key or the network to be told which commits ship. Both ends
-# are REQUIRED and are never fetched or defaulted — the caller owns the range.
+# range_prs <range>: ask GitHub about every commit in it, merges included.
+WANT_PRS=1
+range_prs() {
+  local shas
+  shas="$(git rev-list "$1")" || die "git rev-list $1 failed: the range cannot be read"
+  load_own_prs "$shas"
+}
+
+# `--classify-commits` needs git and GitHub's answer about each commit, and no version or config, so
+# it returns BEFORE the config read and the version resolution: `bin/promote-released-cards` asks it
+# with the range it has already resolved. Both ends are REQUIRED and are never fetched or
+# defaulted — the caller owns the range.
 if [ "$CLASSIFY_ONLY" = 1 ]; then
   [ -n "$BASE" ] && [ -n "$HEAD_REF" ] \
     || die "--classify-commits needs both --base <ref> and --head <ref>: it classifies the range it is given, and resolves no default end"
   require_resolvable --base "$BASE"
   require_resolvable --head "$HEAD_REF"
   RANGE="$BASE..$HEAD_REF"
+  range_prs "$RANGE"
   commit_rows "$RANGE"
   exit 0
 fi
@@ -768,13 +876,10 @@ fi
 #     anything a script can do. This is not a sandbox and cannot be one — the trust argument
 #     above is what carries the safety; the checks only make a typo refuse instead of surprise.
 #
-# THE COMMAND'S STDOUT **IS** THE VERSION — taken verbatim, with no pattern applied to it.
-# ⛔ DO NOT ADD A SHAPE CHECK HERE: that is precisely the "second, wider pattern" the ⛔ note
-# above records, one indirection out — a check in this position can only narrow what the repo
-# itself just told us, and the repo is the authority this key exists to defer to. Two answers
-# are still refused, because neither is a version at all and both would be rendered silently
-# into a one-line scope header, a tag name and the artifact checklist: EMPTY output, and output
-# spanning more than one line. The newline case is refused HERE for the same reason
+# THE COMMAND'S STDOUT **IS** THE VERSION — taken verbatim; nothing is cut out of it. Two answers
+# are refused here, where the extractor can be named: EMPTY output, and output spanning more than
+# one line. Whether what is left is a version number is asked once, of every source, below.
+# The newline case is refused HERE for the same reason
 # `release-tag-check` refuses a tag name carrying one — a version reaches a `::error::`
 # annotation through `tag_format`, where a newline is a workflow command — except that this end
 # can name the extractor that produced it, while that end sees only an impossible tag.
@@ -817,6 +922,15 @@ elif [ -z "$VERSION" ] && [ -n "$VERSION_FILE" ] && [ -n "$VERSION_REGEX" ] && [
   VERSION="$(grep -oiE "$VERSION_REGEX" "$VERSION_FILE" | head -1 || true)"
 fi
 [ -n "$VERSION" ] || die "could not resolve version (pass --version, or set version_extract_cmd, or set version_file+version_regex)"
+# A VERSION NUMBER, whichever source it came from: one to five dot-separated numbers, then an
+# optional `-` or `+` suffix (`1.2.0-rc.1`). It REFUSES what does not fit and never extracts, so it
+# is not the second pattern the note above forbids. It is what stops a version_regex that has to
+# match surrounding text from putting that text in the title, the tag and the artifact paths.
+version_ok() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+){0,4}([-+][0-9A-Za-z][0-9A-Za-z.+-]*)?$ ]]
+}
+version_ok "$VERSION" || die "the resolved version '$VERSION' is not a version number (like 1.2.3) — pass --version X.Y.Z, or, where version_regex has to match surrounding text to find the version, set version_extract_cmd in $CONFIG to a script in this repo that prints the version alone"
 
 # The actual tag name for this version, per tag_format. Drives BOTH the baseline
 # own-tag exclude (below) AND the body's display header — computed unconditionally
@@ -974,6 +1088,7 @@ RANGE="${BASE:+$BASE..}$HEAD_REF"
 
 # The range's commits as commit_rows classifies them, read ONCE: the manifests, the reverted lines
 # and the coverage report all read this one answer, so they cannot disagree about what ships.
+if [ "$MANIFEST_ONLY" = 1 ] || [ "$CARD_MANIFEST_ONLY" = 1 ]; then WANT_PRS=0; else range_prs "$RANGE"; fi
 COMMIT_ROWS="$(commit_rows "$RANGE")"
 
 # shipped_text: the <shipped text> of every commit in the range, one per line — the only text a
@@ -1029,40 +1144,33 @@ if [ "$CARD_MANIFEST_ONLY" = 1 ]; then
   exit 0
 fi
 
-# pr_of_merge <subject>: the pull request a MERGE commit names — GitHub's `Merge pull request #N
-# from …` subject, else a `(#N)` as pr_of_subject reads it — or nothing.
-pr_of_merge() {
-  local n
-  n="$(printf '%s' "$1" | sed -nE 's/^Merge pull request #([0-9]+)( .*)?$/\1/p')"
-  if [ -n "$n" ]; then printf '%s' "$n"; else pr_of_subject "$1"; fi
-}
-
 # --- bundle_units: THE ONE POPULATION of `## Bundled` — one unit per bundled change (card#11580) ---
 # The rows and the review sentence both read it, so they cannot disagree about what was bundled.
 # One line per unit, fields separated by US (0x1f, never whitespace, so an empty field survives
-# `read`): `<pr-number or empty><US><short sha><US><subject to render>`.
+# `read`): `<pr><US><short sha><US><subject to render>`, where <pr> is the number, empty for a
+# change with no PR of its own, or `?` for a commit revert_scan could not measure, which is credited
+# to no PR.
 #
 # A UNIT IS A PULL REQUEST, not a commit. Walked over the range's FIRST-PARENT history:
-#   * a non-merge commit is one unit, its PR read by pr_of_commit — a squash
-#     merge, or a direct push with no PR number. A range with no merge commit in it walks exactly
-#     the commits `git log --no-merges` lists, in the same order, so its body is unchanged.
-#   * a merge commit M has its PR read by pr_of_merge; its rendered subject is the PR title GitHub
-#     writes as the first body line under `Merge pull request #N from …`, else the subject. Its
-#     SIDE is walked the same way, recursively, at any depth: the first-parent
+#   * a non-merge commit is one unit — a squash merge, or a commit with no PR of its own. A range
+#     with no merge commit in it walks exactly the commits `git log --no-merges` lists, in the same
+#     order.
+#   * a merge commit M's rendered subject is the PR title GitHub writes as the first body line under
+#     `Merge pull request #N from …`, else the subject. Its SIDE is walked the same way, recursively, at any depth: the first-parent
 #     history of each later parent, minus everything reachable from M's first parent, from any
 #     enclosing walk's exclusions and from the base. In that side:
-#       - a PR it carries (a squash commit with `(#N)`, a nested `Merge pull request #N`) is a unit
-#         of its own — the merge-train case, where one merge carries many PRs;
+#       - a PR it carries (a squash merge, a nested merge of a PR) is a unit of its own — the
+#         merge-train case, where one merge carries many PRs;
 #       - a commit or merge with NO PR number is part of M's own change and is not listed
 #         separately: M's row stands for it. So M with no PR number is still a row of its own
-#         whenever its side holds such a change, named by short sha as not measured — the change
+#         whenever its side holds such a change, named by short sha as not reviewed — the change
 #         is never dropped for want of a number. M with no PR number whose side is ENTIRELY PRs
 #         (a local catch-up merge of PRs into a release branch) adds nothing they do not, and is
 #         not a row: its PRs are.
 #     M with a PR number is a row of its own. A merge whose side holds NO commit outside those
 #     exclusions brings nothing into the range (a main→dev back-merge of an already-tagged release
 #     is the usual one) and is not a row, numbered or not.
-# Pure git: no forge API is asked which PR a commit belongs to.
+# Every commit's PR is own_pr's answer.
 _units_walk() { # <tip> [<exclude>...]
   local tip="$1"; shift
   local log sha h parents subj pr side line title p prc out full
@@ -1073,7 +1181,9 @@ _units_walk() { # <tip> [<exclude>...]
     [ -n "$sha" ] || continue
     read -r -a ps <<< "$parents"
     if [ "${#ps[@]}" -lt 2 ]; then
-      prc="$(pr_of_commit "$sha" "$subj")" || exit 2
+      full="$(_gl %b "$sha")" || exit 2
+      revert_scan "$sha" "$full"
+      if [ -n "$RV_UNMEASURED" ]; then prc='?'; else prc="$(own_pr "$sha")" || exit 2; fi
       printf '%s\x1f%s\x1f%s\n' "$prc" "$h" "$subj"
       continue
     fi
@@ -1084,8 +1194,8 @@ _units_walk() { # <tip> [<exclude>...]
       side="$side$out"$'\n'
     done
     [ -n "${side//$'\n'/}" ] || continue
-    pr="$(pr_of_merge "$subj")"
-    if [ -n "$pr" ] || [[ $'\n'"$side" == *$'\n\x1f'* ]]; then
+    pr="$(own_pr "$sha")" || exit 2
+    if [ -n "$pr" ] || [[ $'\n'"$side" =~ $'\n'\??$'\x1f' ]]; then
       title="$subj"
       case "$subj" in
         "Merge pull request #"*)
@@ -1097,7 +1207,7 @@ _units_walk() { # <tip> [<exclude>...]
     fi
     while IFS= read -r line; do
       case "$line" in
-        ''|$'\x1f'*) ;;
+        ''|$'\x1f'*|'?'*) ;;
         *) printf '%s\n' "$line" ;;
       esac
     done <<< "$side"
@@ -1105,11 +1215,30 @@ _units_walk() { # <tip> [<exclude>...]
 }
 bundle_units() { _units_walk "$HEAD_REF"; }
 
+# open_span: the first line on stdin that opens an inline code span and does not close it, or nothing.
+# As CommonMark reads one: a run of backticks is closed by the next run of the same length, and a
+# backslash before a backtick outside a span makes it literal.
+open_span() {
+  awk '{
+    s = $0
+    while (!open && match(s, /\\`|`+/)) {
+      if (substr(s, RSTART, 1) == "\\") { s = substr(s, RSTART + 2); continue }
+      n = RLENGTH; s = substr(s, RSTART + n); open = 1
+      while (open && match(s, /`+/)) {
+        if (RLENGTH == n) open = 0
+        s = substr(s, RSTART + RLENGTH)
+      }
+    }
+    if (open && !named) { print; named = 1 }
+  }'
+}
+
 bundle_lines() {
   local found=0 units
   units="$BUNDLE_UNITS"
   while IFS=$'\x1f' read -r pr _ subj; do
     [ -n "$subj" ] || continue
+    if [ "$pr" = '?' ]; then pr=""; fi
     found=1
     local ref
     # The trailing `|| true` on each grep pipeline is load-bearing under `set -o
@@ -1134,55 +1263,15 @@ bundle_lines() {
     # the reverted PR's, and is part of the subject (card#11587).
     local clean="$subj"
     if [ -n "$pr" ]; then clean="$(printf '%s' "$subj" | sed -E "s/ *\(#$pr\)\$//")"; fi
+    # A merged subject cannot be edited, so one that leaves a code span open is written with its
+    # backticks escaped (they show as typed) rather than refused.
+    if [ -n "$(printf '%s\n' "$clean" | open_span)" ]; then clean="${clean//\`/\\\`}"; fi
     printf -- '- %s%s%s\n' \
       "${pr:+**#$pr** }" \
       "${ref:+(\`$ref\`) }" \
       "$clean"
   done <<< "$units"
   [ "$found" = 1 ] || echo "_(no non-merge commits in \`$RANGE\`)_"
-}
-
-# repo_from_origin_url <url>: the `<owner>/<repo>` an origin remote URL names, or nothing.
-# `git@host:owner/repo(.git)`, `https://host/owner/repo(.git)`, `ssh://git@host/owner/repo`.
-# The answer is printed and handed on — card-completeness's request paths, release-pr-body's
-# verifier argument — so it must carry nothing else of the URL (card#12169). The parse is
-# POSITIONAL: the answer can only come from PATH bytes before the path's first `?` or `#`, which
-# cannot be userinfo, host, port, query or fragment. The path is, for `scheme://…`, what follows
-# the authority — after `//` up to its first `/`, `?` or `#`, discarded whole; for scp-like
-# `[user@]host:path` (no `/` before the first `:`), what follows that `:`; for an absolute local
-# path, all of it. Anything else (a relative path, an invalid scheme) is nothing, as is an origin
-# holding whitespace or a control character (a git config value can hold a newline). Then one
-# trailing `/` and a `.git` are dropped, and the last two segments are the answer only when they
-# are GitHub's charset: an owner of letters, digits, `-` and `_` (an Enterprise Managed User handle
-# is `mona-cat_octo`) starting with a letter or digit, a repo of letters, digits, `.`, `_` and `-`
-# other than `.` or `..`. The sets are spelled out, never a
-# range, because a bash bracket range is a collation range under a UTF-8 locale.
-# `bin/card-completeness` carries its own copy of this function for the same question;
-# tests/mirror-pair-parity-selftest.sh § 10 keeps the copies in step by requiring the same answer
-# over one corpus of origin URLs.
-repo_from_origin_url() {
-  local url="$1" owner repo
-  local al='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ' dg='0123456789'
-  case "$url" in *[[:space:][:cntrl:]]*) return 0 ;; esac
-  case "$url" in
-    *://*)
-      case "${url%%://*}" in ''|[!$al]*|*[!$al$dg+.-]*) return 0 ;; esac
-      url="${url#*://}"
-      url="${url#"${url%%[/?#]*}"}"
-      ;;
-    /*) ;;
-    *:*)
-      case "${url%%:*}" in */*) return 0 ;; esac
-      url="${url#*:}"
-      ;;
-    *) return 0 ;;
-  esac
-  url="${url%%[?#]*}"; url="${url%/}"; url="${url%.git}"
-  case "$url" in */*) ;; *) return 0 ;; esac
-  repo="${url##*/}"; owner="${url%/*}"; owner="${owner##*/}"
-  case "$owner" in ''|[!$al$dg]*|*[!$al${dg}_-]*) return 0 ;; esac
-  case "$repo" in ''|.|..|*[!$al$dg._-]*) return 0 ;; esac
-  printf '%s/%s\n' "$owner" "$repo"
 }
 
 # --- the review sentence: one line, first under `## Bundled` (card#11149) ----------------------
@@ -1193,32 +1282,33 @@ repo_from_origin_url() {
 #
 # THE POPULATION, M, is the bundled PRs: each distinct PR number among the units `bundle_units`
 # derives (the rows' own population — a merge train counts each PR it carries, not each commit),
-# plus every unit with no PR number, which nothing can be asked about and which is therefore named,
-# by short sha, as not measured. The verifier is called once per distinct PR.
+# plus every unit with no PR of its own, which no review record can cover and which is therefore
+# named, by short sha, as not reviewed — or as not measured, when revert_scan could not measure it.
+# The verifier is called once per distinct PR.
 #
 # THE VERIFIER, and its contract, are the framework's; this end only consumes them, so it holds no
 # reading of the review-record grammar of its own. One call per PR, `<verifier> <owner>/<repo>#<N>`:
 #   exit 0  an independent review record exists
 #   exit 1  no independent review record                         → `not covered: #N`
 #   exit 2  the verifier could not tell                         → `not measured: #N`
-#   any other exit, a call killed at the time bound, no `timeout` to bound it with, no repo to ask
-#   about, a verifier that cannot be run, or a PR not asked because an earlier call
-#   timed out                                                   → `not measured: #N`
+#   any other exit, a call killed at the time bound, no `timeout` to bound it with, or a verifier
+#   that cannot be run: the verifier did not complete, so the run REFUSES (rc 2) and writes no body.
+#   A count over the PRs it did reach would read as a measurement of the release.
 # Unmeasured is NEVER folded into a record or a no: the sentence states its denominator, so a run
 # that measured nothing cannot read as a clean result. Each unmeasured PR gets one stderr line
 # saying why (`release-pr-body: review: …`). The verifier's stdout (an optional JSON line) is not
 # rendered.
 #   Which verifier: `RELEASE_PR_REVIEW_VERIFIER=<path>` if set; `=off` turns the check off; else
 #   `coord-review-verify` on PATH. With none, or turned off, the sentence says so with M in it.
-#   Which repo: `$GITHUB_REPOSITORY`, else the `origin` remote of the current directory.
+#   Which repo: GH_SLUG, the repo load_own_prs asked GitHub about.
 #   The time bound: `RELEASE_PR_REVIEW_VERIFIER_TIMEOUT` seconds per call, a positive integer
 #   (default 30; any other value is noted on stderr and replaced by 30 — `0` would switch GNU
 #   `timeout` off, and a non-number makes `timeout` itself fail).
 #   With zero bundled changes the sentence is `Review: no bundled changes.` and nothing is asked.
 #
-# IT REPORTS AND NEVER BLOCKS: nothing here changes the exit status. The wait is bounded, in total,
-# by ONE time bound (plus `timeout -k`'s 5s grace): the first call that times out ends the asking,
-# and every PR after it is not measured, so a hung verifier costs one bound, not M of them.
+# WHAT IT FINDS NEVER BLOCKS: a missing or unmeasured record is reported at rc 0. Only a verifier
+# that did not complete refuses, at the first such call, so a hung verifier costs one time bound
+# (plus `timeout -k`'s 5s grace), not M of them.
 # AN INTERRUPT STOPS IT AT ONCE. `timeout` runs the verifier in a process group of its own, so a
 # Ctrl-C at the terminal never reaches it, and a shell waiting on a foreground child does not run
 # its own trap until that child exits. So the call runs in the background and is waited for with
@@ -1228,16 +1318,19 @@ repo_from_origin_url() {
 # The verifier's output goes to /dev/null and is NEVER captured with `$(…)`: a killed verifier
 # can leave a child holding a captured pipe open, and the capture would then wait for that child,
 # which is the hang the bound exists to prevent.
-# This generator makes no network call of its own here; whatever the verifier does is the
-# verifier's.
+REVIEW_REFUSED="so how much of this release was reviewed is not known, and no body was written. Fix it and re-run, or set RELEASE_PR_REVIEW_VERIFIER=off to write a body that says the reviews were not measured."
 review_note() { printf 'release-pr-body: review: %s\n' "$1" >&2; }
 review_sentence() {
-  local units prs shas sha pr m
+  local units prs shas unm sha pr m
   units="$BUNDLE_UNITS"
-  prs=""; shas=""; m=0
+  prs=""; shas=""; unm=""; m=0
   while IFS=$'\x1f' read -r pr sha _; do
     [ -n "$sha" ] || continue
-    if [ -n "$pr" ]; then prs="$prs$pr"$'\n'; else shas="${shas:+$shas, }$sha"; m=$((m + 1)); fi
+    case "$pr" in
+      '')  shas="${shas:+$shas, }$sha"; m=$((m + 1)) ;;
+      '?') unm="${unm:+$unm, }$sha"; m=$((m + 1)) ;;
+      *)   prs="$prs$pr"$'\n' ;;
+    esac
   done <<< "$units"
   prs="$(printf '%s' "$prs" | sort -nu)"
   for pr in $prs; do m=$((m + 1)); done
@@ -1259,7 +1352,7 @@ review_sentence() {
     fi
   fi
 
-  local repo="${GITHUB_REPOSITORY:-}" budget="${RELEASE_PR_REVIEW_VERIFIER_TIMEOUT:-30}" why=""
+  local budget="${RELEASE_PR_REVIEW_VERIFIER_TIMEOUT:-30}" why=""
   case "$budget" in
     *[!0123456789]*) budget="" ;;
   esac
@@ -1267,27 +1360,21 @@ review_sentence() {
     review_note "RELEASE_PR_REVIEW_VERIFIER_TIMEOUT='${RELEASE_PR_REVIEW_VERIFIER_TIMEOUT}' is not a positive whole number of seconds; using 30"
     budget=30
   fi
-  if [ -z "$repo" ]; then
-    repo="$(repo_from_origin_url "$(git config --get remote.origin.url 2>/dev/null || true)")"
-  fi
   if [ ! -x "$verifier" ] || [ -d "$verifier" ]; then
-    why="the verifier '$verifier' is not an executable file"
-  elif [ -z "$repo" ]; then
-    why="no <owner>/<repo> to ask about: \$GITHUB_REPOSITORY is unset and the origin remote names none"
+    why="'$verifier' is not an executable file"
   elif ! command -v timeout >/dev/null 2>&1; then
-    why="no \`timeout\` on PATH (coreutils) to bound the verifier with, so it is not run"
+    why="there is no \`timeout\` on PATH (coreutils) to bound it with"
   fi
+  if [ -n "$prs" ] && [ -n "$why" ]; then die "the review verifier cannot run: $why — $REVIEW_REFUSED"; fi
 
-  local n=0 none="" unm="" rc pid sig=""
+  if [ -n "$unm" ]; then review_note "$unm not measured (what it reverts could not be read, so it is credited to no pull request)"; fi
+  local n=0 none="" unmpr="" rc pid sig=""
   trap 'sig=INT' INT
   trap 'sig=TERM' TERM
   for pr in $prs; do
-    if [ -n "$why" ]; then
-      review_note "#$pr not measured ($why)"; unm="${unm:+$unm, }#$pr"; continue
-    fi
     if [ -n "$sig" ]; then trap - INT TERM; kill -s "$sig" "$BASHPID"; fi
     rc=0
-    timeout -k 5 "$budget" "$verifier" "$repo#$pr" </dev/null >/dev/null 2>&1 &
+    timeout -k 5 "$budget" "$verifier" "$GH_SLUG#$pr" </dev/null >/dev/null 2>&1 &
     pid=$!
     wait "$pid" || rc=$?
     if [ -n "$sig" ]; then
@@ -1299,24 +1386,17 @@ review_sentence() {
     case "$rc" in
       0) n=$((n + 1)) ;;
       1) none="${none:+$none, }#$pr" ;;
-      *)
-        case "$rc" in
-          2)   review_note "#$pr not measured (the verifier answered unmeasured, exit 2)" ;;
-          124|137)
-            review_note "#$pr not measured (the verifier was killed after ${budget}s)"
-            why="not asked: the verifier timed out on #$pr" ;;
-          *)   review_note "#$pr not measured (the verifier exited $rc)" ;;
-        esac
-        unm="${unm:+$unm, }#$pr" ;;
+      2) review_note "#$pr not measured (the verifier answered unmeasured, exit 2)"; unmpr="${unmpr:+$unmpr, }#$pr" ;;
+      124|137) die "the review verifier did not finish on #$pr within ${budget}s — $REVIEW_REFUSED For a slow verifier, raise RELEASE_PR_REVIEW_VERIFIER_TIMEOUT." ;;
+      *) die "the review verifier failed on #$pr (exit $rc) — $REVIEW_REFUSED" ;;
     esac
   done
   trap - INT TERM
-  if [ -n "$shas" ]; then
-    review_note "$shas not measured (no pull request number of its own)"
-    unm="${unm:+$unm, }$shas"
-  fi
+  if [ -n "$shas" ]; then review_note "$shas not reviewed (no pull request of its own)"; fi
   local s="Review: $n of $m bundled changes have an independent review record"
   if [ -n "$none" ]; then s="$s; not covered: $none"; fi
+  if [ -n "$shas" ]; then s="$s; not reviewed (no pull request of its own): $shas"; fi
+  unm="$unmpr${unmpr:+${unm:+, }}$unm"
   if [ -n "$unm" ]; then s="$s; not measured: $unm"; fi
   printf '%s.\n' "$s"
 }
@@ -1331,7 +1411,7 @@ review_sentence() {
 #       a change a live revert in this range certainly takes back whose commit is OUTSIDE the
 #       range — it shipped in an earlier release, and whatever card it moved stays where it is. A
 #       reverted merge whose FIRST parent was kept (`-m 1`) is named by the merge's own PR
-#       (pr_of_merge), with the refs of the side it brought in: that side is what was taken back.
+#       (own_pr), with the refs of the side it brought in: that side is what was taken back.
 #       With another parent kept (`-m 2`) that PR's side is the part that stayed, so the merge is
 #       named by the commits it brought in relative to the kept parent (RV_TAKEN), one by one
 #   Not measured for a revert: <sha> (<why>); <change>, which <sha> may take back (<why>); …
@@ -1342,10 +1422,10 @@ review_sentence() {
 # subject names that NO bundled change ships — a ref another bundled change still ships is in the
 # manifest and is not called reverted. A revert that is itself taken back (a reapply) is not named:
 # what it reverted ships again. These are body lines, not an H2: the body's H2 set is fixed (header).
-# reverted_item <sha> <reverting-sha> [<commit>...]: one reverted change. <sha> is labelled by its PR
-# (a merge by pr_of_merge); its refs are read from its own subject, or, given, from those commits'.
+# reverted_item <sha> <reverting-sha> [<commit>...]: one reverted change. <sha> is labelled by its
+# PR; its refs are read from its own subject, or, given, from those commits'.
 reverted_item() {
-  local sha="$1" rev="$2" subj own="" label refs="" tok dl_shipped card_shipped c par cs rshort
+  local sha="$1" rev="$2" subj own="" label refs="" tok dl_shipped card_shipped c cs rshort
   shift 2
   subj="$(_gl %s "$sha")" || exit 2
   if [ "$#" -eq 0 ]; then own="$(own_subject "$subj")"; fi
@@ -1353,8 +1433,7 @@ reverted_item() {
     cs="$(_gl %s "$c")" || exit 2
     own="$own"$'\n'"$(own_subject "$cs")"
   done
-  par="$(_parents "$sha")" || exit 2
-  case "$par" in *" "*) label="$(pr_of_merge "$subj")" ;; *) label="$(pr_of_subject "$subj")" ;; esac
+  label="$(own_pr "$sha")" || exit 2
   if [ -n "$label" ]; then label="#$label"; else label="$(_short "$sha")" || exit 2; fi
   rshort="$(_short "$rev")" || exit 2
   dl_shipped=$'\n'"$(emit_manifest)"$'\n'; card_shipped=$'\n'"$(emit_card_ids)"$'\n'
@@ -1386,7 +1465,7 @@ _why_rewritten() {
 # item. With no second argument <sha> is a commit revert_scan could not measure: a shallow clone, or
 # a revert of a rewritten commit no commit of the range is a copy of (revert_scan, REWRITTEN).
 unmeasured_item() {
-  local subj label lost body one_short two_short one_full
+  local label lost body one_short two_short one_full
   one_short="$(_short "$1")" || exit 2
   if [ -z "${2:-}" ]; then
     body="$(_gl %b "$1")" || exit 2
@@ -1399,8 +1478,7 @@ unmeasured_item() {
     esac
     return 0
   fi
-  subj="$(_gl %s "$1")" || exit 2
-  label="$(pr_of_subject "$subj")"
+  label="$(own_pr "$1")" || exit 2
   if [ -n "$label" ]; then label="#$label"; else label="$one_short"; fi
   two_short="$(_short "$2")" || exit 2
   printf '%s%s, which %s may take back (' "$label" "${3:+, shipped before this range}" "$two_short"
@@ -1428,11 +1506,21 @@ unmeasured_item() {
   printf ')'
 }
 reverted_lines() {
-  local c sha _p rel _t x in="" before="" unm="" inrange taken doubted kept side skip body par xp item
+  local c sha _p rel _t x in="" before="" unm="" inrange taken doubted kept side skip body xp item outside=""
   # Every commit in the range, MERGES INCLUDED: commit_rows lists non-merge commits only, and a
   # reverted merge inside the range was not shipped before it.
   inrange="$(git rev-list "$RANGE")" || die "git rev-list $RANGE failed: the range cannot be read"
   inrange=$'\n'"$inrange"$'\n'
+  # The changes named below that shipped before the range: range_prs did not ask about them.
+  while IFS=$'\x1f' read -r c sha _p rel _t; do
+    [ "$c" = revert ] || continue
+    body="$(_gl %b "$sha")" || exit 2
+    revert_scan "$sha" "$body"
+    for x in $RV_TAKEN $RV_DOUBTED; do
+      case "$inrange$outside" in *$'\n'"$x"$'\n'*) ;; *) outside="$outside$x"$'\n' ;; esac
+    done
+  done <<< "$COMMIT_ROWS"
+  load_own_prs "${outside%$'\n'}"
   while IFS=$'\x1f' read -r c sha _p rel _t; do
     case "$c" in
       reverted) item="$(reverted_item "$sha" "$rel")" || exit 2; in="${in:+$in; }$item" ;;
@@ -1743,15 +1831,14 @@ announce_block() {
 
 
 # --- the body --------------------------------------------------------------
-# The three substitutions that read git are hoisted out of the here-document: inside it a `die` would
+# The substitutions that read git are hoisted out of the here-document: inside it a `die` would
 # end only the substitution and the body would print without those lines, which reads as "clean".
 # Here, at top level, a failed read ends the run at rc 2 before any of the body is written.
 BUNDLE_UNITS="$(bundle_units)"
-# The review sentence reports and never blocks (review_sentence): its status stays ignored, as it was
-# inside the here-document.
-REVIEW_SENTENCE="$(review_sentence)" || true
+REVIEW_SENTENCE="$(review_sentence)"
 REVERTED_LINES="$(reverted_lines)"
-cat <<EOF
+BUNDLE_LINES="$(bundle_lines)"
+BODY="$(cat <<EOF
 **\`${DEV_BRANCH} → ${MAIN_BRANCH}\` release PR — ${THIS_TAG}.** Bundles ${COUNT} commit(s) since ${BASE:-the start}.
 
 ## Highlights
@@ -1762,8 +1849,16 @@ cat <<EOF
 ${REVIEW_SENTENCE}${REVERTED_LINES:+
 ${REVERTED_LINES}}
 
-$(bundle_lines)
+$BUNDLE_LINES
 EOF
+)"
+# Every line of this text is written whole, so a code span must close on the line that opens it. A
+# bundled subject cannot leave one open (bundle_lines escapes it), so what is left is a ref or
+# config value with a backtick in it.
+SPAN_LINE="$(printf '%s\n' "$BODY" | open_span)"
+[ -z "$SPAN_LINE" ] \
+  || die "the body would open a code span before a heading and never close it, in this line: $SPAN_LINE — a branch, tag or ref name in it has a backtick; pass --base/--head as a name or sha without one, or fix main_branch, dev_branch or tag_format in $CONFIG"
+printf '%s\n' "$BODY"
 
 # Optional artifact checklist from config (each {{version}} expanded).
 if jq -e '.artifacts | type == "array"' "$CONFIG" >/dev/null 2>&1; then

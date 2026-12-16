@@ -20,7 +20,7 @@
 #     composite input. A `--input` that names an undeclared input is refused, so a typo cannot
 #     silently fall back to the default.
 #   * ANY other value containing an expression (e.g. promote's `GITHUB_TOKEN`, which is
-#     `inputs.require-complete == 'true' && github.token || ''`) must be supplied with
+#     `github.token`) must be supplied with
 #     `--env KEY=value`, or this refuses. It does not evaluate Actions expressions, and it
 #     says so rather than guessing one.
 #   * A literal value with no expression passes through as written.

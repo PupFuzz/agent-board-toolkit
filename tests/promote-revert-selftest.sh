@@ -299,4 +299,32 @@ run_in "$TMP/partial" "$PRC"
 eq "the mover exits 2, moves no card, and names the classification it could not get" \
    "2||true" "$rc|$patched|$(has "--classify-commits exited" "$err")"
 
+echo "== a card moves only for its pull request's own merge commit, asked of GitHub (card#15178) =="
+# #21 was merged before the range; `release: cut (#21)` is a direct push in it whose subject borrows
+# the number. #23 is a squash merge in the range: the control that the run promotes at all.
+OW="$TMP/own"; g init -q "$OW"
+echo 0 > "$OW/f"; g -C "$OW" add f; g -C "$OW" commit -qm "feat: x (#21)"; g -C "$OW" tag v0.1.0
+echo 1 > "$OW/f"; g -C "$OW" commit -qam "release: cut (#21)"
+echo 2 > "$OW/f"; g -C "$OW" commit -qam "fix: keep (#23)"
+cat > "$BOARD_FILE" <<'JSON'
+{"data":[
+  {"id":1,"workflow_stage_id":51,"payload":{"pr_number":"21","pr_url":"https://github.com/acme/widget/pull/21"}},
+  {"id":2,"workflow_stage_id":51,"payload":{"pr_number":"23","pr_url":"https://github.com/acme/widget/pull/23"}}
+],"meta":{"last_page":1,"total":2}}
+JSON
+export GH_STUB_LOG="$TMP/gh.log"; : > "$GH_STUB_LOG"
+run_in "$OW" "$PRC"
+eq "#23's card moves, and #21's does not" "0|true|false" "$rc|$(moved 2)|$(moved 1)"
+g -C "$OW" remote add origin https://github.com/other/place.git; : > "$GH_STUB_LOG"
+( cd "$OW" && env -u GITHUB_REPOSITORY "$PRC" --config "$CFG" --base v0.1.0 --dry-run ) >/dev/null 2>&1 || true
+eq "run by hand, GitHub is asked about the repo whose cards the run matches, not the origin remote" "2 acme/widget" "$(cat "$GH_STUB_LOG")"
+GH_STUB_STATUS=403 run_in "$OW" "$PRC"
+eq "GitHub refusing the question: rc 2, no card moved, and the mover names why" "2||true|true" \
+   "$rc|$patched|$(has "(HTTP 403)" "$err")|$(has "its reason is above" "$err")"
+GITHUB_TOKEN="" GH_TOKEN="" GH_CONFIG_DIR="$TMP/no-gh" run_in "$OW" "$PRC"
+eq "no GitHub token: rc 2, no card moved, and what to grant" "2||true" "$rc|$patched|$(has "grant \`pull-requests: read\`" "$err")"
+: > "$GH_STUB_LOG"
+GITHUB_TOKEN="" GH_TOKEN="" run_in "$OW" "$PRC" --cards 2
+eq "a --cards run asks GitHub nothing and needs no GitHub token" "0|true|" "$rc|$(moved 2)|$(cat "$GH_STUB_LOG")"
+
 _summary "promote-revert-selftest"

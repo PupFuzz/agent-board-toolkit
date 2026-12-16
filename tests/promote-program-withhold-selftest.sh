@@ -83,6 +83,7 @@ _mktmp_scratch --home
 # shellcheck source=/dev/null
 source "$HERE/_promote-curl-stub.sh"
 promote_install_curl_stub "$TMP/bin"
+export GITHUB_REPOSITORY=acme/widget   # as on a runner: a range-derived run asks GitHub about it
 
 # The cross-repo spelling. See the header for why it is a literal.
 TAG='program'

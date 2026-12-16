@@ -114,12 +114,14 @@
 # else from `git log <base>..<head>`:
 #   - DL tokens via `ref_token_regex` (default DL-[0-9]+), matched on the numeric part
 #     against a card's `payload.dl_number`;
-#   - PR numbers from each commit's trailing `(#NNN)` (the squash-merge marker GitHub appends),
-#     matched against the `(repo, number)` a card's `payload.pr_url` names (THE PR LEG below);
+#   - the PR number of each commit that GitHub records as a merged pull request's merge commit —
+#     never a `(#NNN)` read off a subject — matched against the `(repo, number)` a card's `payload.pr_url` names (THE PR LEG below);
 #   both read through `release-pr-body --classify-commits`, the sibling in this bin/ that owns
 #   which pull request a commit is and whether it ships (card#11602): a revert — known by git's
-#   `This reverts commit` line — ships no DL from the original it quotes and never its original's
-#   `(#N)`, and a change a revert in the range takes back ships nothing. That sibling must be vendored beside
+#   `This reverts commit` line — ships no DL from the original it quotes, and a change a revert in the
+#   range takes back ships nothing. It asks GitHub about the range, so a range-derived run needs
+#   $GITHUB_TOKEN (or $GH_TOKEN) with `pull-requests: read`, and refuses (rc 2) when GitHub does not
+#   answer. That sibling must be vendored beside
 #   this file for a range-derived run (it also names a defaulted <base>, through
 #   `--last-release-tag`); without it the run refuses (rc 2). An explicit
 #   --dls/--cards run does not read the range and does not need it;
@@ -196,30 +198,12 @@
 #
 #   WHAT NEITHER END CAN VERIFY — the two conditions this leg rests on that live across the repo
 #   boundary, where no check here can reach them:
-#   (a) EVERY `(#N)` MARKER IN THE RELEASE RANGE IS THE RELEASED REPO'S PULL REQUEST. The number
-#       comes from a commit subject, which says nothing of the repo that minted it. On the FIRST
+#   (a) EVERY PULL REQUEST THE RELEASE RANGE SHIPS IS THE RELEASED REPO'S. The number is the one the
+#       released repo's GitHub records for the commit. On the FIRST
 #       release after a move to a fresh-history repo that kept its git history, the range
-#       (last old-repo tag..head) still holds old-repo squash commits: their cards carry the old
-#       repo's pr_url and are refused `other-repo`. Promote them by hand, by id —
-#       `--cards <id>[,<id>...]` (a card id is exempt from repo qualification). And
-#       the converse is live too: a NEW-repo card whose number equals an old marker in that range
-#       IS promoted. The automatic run (the promote action on the release's main push) passes
-#       neither `--base` nor a hand-picked `--dry-run`, so for THAT release take it off the
-#       automatic path: before merging the release PR, set the calling workflow's `dry-run` input
-#       to 'true' for that one merge (or disable the workflow), read every `→` line it prints,
-#       then run this tool by hand with `--base <the last old-repo commit>` — the range then holds
-#       only new-repo markers — and promote the old-repo cards in a separate `--cards` run (an
-#       explicit id set derives no range at all). Then REVERT the `dry-run` edit in the next dev
-#       PR: under a release-branch flow the back-merge carries it into dev, and every later
-#       release would otherwise run as a dry run. ⚠ A TAG AT THE LAST OLD-REPO COMMIT IS NOT A
-#       SUBSTITUTE in general: the derived base is the newest RELEASE tag (one `tag_format` can
-#       produce; `release-pr-body --last-release-tag`) reachable from the release head's FIRST
-#       PARENT, and under a release-branch flow that is the previous main tip, from which a tag on
-#       a later dev commit is unreachable — it still answers the last release tag (measured).
-#       It works only where that commit is an ancestor of the first parent (a trunk flow; check
-#       with `git merge-base --is-ancestor`), and only for a tag name `tag_format` can produce. `--shipped-stages` limits the damage either way: a
-#       colliding new-repo card whose pull request has not merged is not in a Shipped-class stage
-#       and is skipped (one that HAS merged is still promoted).
+#       (last old-repo tag..head) still holds old-repo squash commits, which are no pull request of
+#       the new repo: their cards are not matched. Promote them by hand, by id —
+#       `--cards <id>[,<id>...]` (a card id is exempt from repo qualification).
 #   (b) A GitHub TRANSFER KEEPS NUMBERS. Unlike a fresh-history move, a transferred repo's #N is
 #       the same pull request, and its old URL still resolves — yet this leg compares the repo
 #       the URL NAMES, so `oldorg/<repo>/pull/N` is refused `other-repo` by a `neworg/<repo>`
@@ -1149,8 +1133,8 @@ echo "promote-released-cards: api_base resolved from $API_SRC, host-guarded agai
 #   * DIVERGENT BY DESIGN on a value carrying SEVERAL digit runs. numlist SPLITS it — each run
 #     becomes its own candidate ref. `norm` REFUSES it — the card correlates to nothing. The
 #     asymmetry is the point: this side's value names what SHIPPED and every feed into it is
-#     already single-run (`--cards` is uint_csv_ok-validated; a PR number is the digit run
-#     release-pr-body's pr_token returns;
+#     already single-run (`--cards` is uint_csv_ok-validated; a PR number is the one
+#     release-pr-body prints;
 #     DL tokens are whatever `ref_token_regex` matched), while the CARD side's value has
 #     arbitrary provenance and decides a PATCH on a card, so it fails safe. They agree
 #     byte-for-byte on every single-run value, which is the only shape either side is
@@ -1233,17 +1217,20 @@ else
   # and whether it ships what its subject names, has ONE implementation: `release-pr-body
   # --classify-commits`, the sibling in this same bin/ (not a PATH lookup, so the two cannot be
   # different toolkit versions disagreeing on the rule — the shape bin/release-tag-check uses for
-  # `--tag`). It reads git's `This reverts commit` line, so a revert ships no DL from the original it quotes, a change
-  # a revert in the range takes back ships nothing, and a revert's inherited `(#N)` is not its own;
-  # its contract is commit_rows' header in that file. A PR number is read ONLY from a row's
-  # <shipped pr> and a DL token ONLY from its <shipped text>, both empty whenever a commit ships
+  # `--tag`). It reads git's `This reverts commit` line, so a revert ships no DL from
+  # the original it quotes and a change a revert in the range takes back ships nothing, and it asks
+  # GitHub which pull request each commit is, about the repo whose cards this run matches ($PR_REPO,
+  # when one is named); its contract is commit_rows' header in that file. A PR number is read ONLY
+  # from a row's <shipped pr> and a DL token ONLY from its <shipped text>, both empty whenever a commit ships
   # nothing — so this end holds no subject rule at all.
   # ⛔ A MISSING OR FAILING SIBLING IS FATAL (rc 2), never a fall-back to reading subjects: that
   # fall-back is the second parser this replaced, and it promotes reverted cards. ($RPB is
   # resolved and checked above, before the base derivation.)
+  NO_REPO_HINT=""
+  if [ -z "$PR_REPO" ]; then NO_REPO_HINT=". If it had no repo to ask GitHub about: pass --source <owner/repo>, or set GITHUB_REPOSITORY=<owner>/<repo>"; fi
   ROWS_RC=0
-  ROWS="$(env -u KANBAN_WRITEBACK_TOKEN "$RPB" --classify-commits --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
-  [ "$ROWS_RC" -eq 0 ] || die "$RPB --classify-commits exited $ROWS_RC over $RANGE — refusing to promote from a range nothing classified. A release-pr-body older than this mover has no --classify-commits (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER"
+  ROWS="$(env -u KANBAN_WRITEBACK_TOKEN ${PR_REPO:+"GITHUB_REPOSITORY=$PR_REPO"} "$RPB" --classify-commits --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
+  [ "$ROWS_RC" -eq 0 ] || die "$RPB --classify-commits exited $ROWS_RC over $RANGE (its reason is above) — refusing to promote from a range nothing classified. A release-pr-body older than this mover has no --classify-commits (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER${NO_REPO_HINT}"
   SHIPPED_TEXT=""; PR_NUMS=""; UNMEASURED_N=0
   while IFS=$'\x1f' read -r rc_class rc_sha rc_pr rc_rel rc_text; do
     [ -n "$rc_sha" ] || continue
