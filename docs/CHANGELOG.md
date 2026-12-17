@@ -20,7 +20,8 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **A code span left open before a heading.** A branch, tag or ref name with a backtick in the scope line is refused. A merged subject with an odd backtick is written with its backticks escaped, since it cannot be edited.
   - **Upgrade — ⚠ BREAKING for a promote workflow that does not grant `pull-requests: read`:** add it to the job that runs the `promote/` action or `bin/promote-released-cards`, or every range-derived run stops at `rc 2`. The action passes the job's own token. A vendored copy also needs `curl` and `GITHUB_TOKEN` set in the step's `env:`, and `bin/release-pr-body` and `bin/promote-released-cards` re-vendored together. `--dls` and `--cards` runs ask GitHub nothing.
   - **Upgrade, at release prep:** sign in with `gh auth login` or set `GITHUB_TOKEN`, push the branch first, and set `version_extract_cmd` if `version_regex` has to match surrounding text.
-  - **⚠ A release cut by cherry-pick, or a pull request merged by rebase:** the copies are not the pull request's merge commit, so they are listed as not reviewed, and a card tracked only by `pr_number` is not promoted from them. Promote those with `--cards <id>,…`.
+  - **⚠ A release cut by cherry-pick, or a pull request merged by rebase:** the copies are not the pull request's merge commit, so they are listed as not reviewed, and a card tracked only by `pr_number` is not promoted from them. `promote-released-cards` names each commit whose subject ends `(#N)` and which is no pull request's merge commit, and counts them as `<n> commits-uncredited` on its summary line. Promote those with `--cards <id>,…`.
+  - **`examples/release-pr.json.example` is a config the tool accepts.** It carried the `version_regex` that is now refused; it reads a `VERSION` file instead.
 
 ### Fixed
 

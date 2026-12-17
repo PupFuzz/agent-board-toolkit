@@ -516,6 +516,13 @@ done
 for _v in 7 1.2 1.2.3 1.2.3.4 1.2.3.4.5 1.2.0-rc.1 2026-11-16 1.2.3+build.5; do
   eq "--version '$_v' is a version number" "v$_v" "$( (cd "$W" && "$BIN" --tag --version "$_v") 2>&1)"
 done
+# The example config INSTALL.md §4 tells an adopter to copy, run as shipped. The version sits in a
+# line of its own context, so a version_regex that has to match that context is refused here.
+EX="$T/example"; g init -q "$EX"; cp "$HERE/../examples/release-pr.json.example" "$EX/.release-pr.json"
+_exvf="$(jq -r '.version_file' "$EX/.release-pr.json")"; mkdir -p "$(dirname "$EX/$_exvf")"
+printf "    'version' => '1.2.3',\n" > "$EX/$_exvf"
+eq "the shipped examples/release-pr.json.example resolves a version the tool accepts" "0|v1.2.3" \
+   "$( o="$( (cd "$EX" && "$BIN" --tag) 2>&1 )" && rc=0 || rc=$?; printf '%s|%s' "$rc" "$o")"
 _xscript xbin/context.sh "printf \"%s\\n\" \"version 1.2.3\""
 _xcfg xbin/context.sh
 contains "version_extract_cmd's answer is held to the same rule" "$(_xerr)" "rc=2|release-pr-body: the resolved version 'version 1.2.3' is not a version number"

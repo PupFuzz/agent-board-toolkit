@@ -298,8 +298,8 @@ done
 # THE ACTIONS-EXPRESSION HALF. An env value like `${{ inputs.X == 'true' && … }}` is a second test of
 # "is this input on", evaluated before the shell exists, so the run body's guard cannot hold it and
 # the two can disagree. No action has one; an action that needs one has to hold the two equal.
-eq "no env expression compares an input to a literal: the run body is its one reader" "" \
-   "$(cat "$TMP"/run/*.boolcmp)"
+_env_compares() { cat "$TMP"/run/*.boolcmp; }
+eq "no env expression compares an input to a literal: the run body is its one reader" "" "$(_env_compares)"
 
 # Every range-derived promote asks GitHub, so the job token cannot depend on an input.
 eq "the promote action passes the job token on every run" "true" \
@@ -439,6 +439,20 @@ runs:
       run: |
 $CLEAN_RUN"
 
+# THE SECOND READER. An env expression that tests the input itself — what `_env_compares` refuses.
+_mutant env-compare "name: 'm'
+description: 'd'
+inputs:
+  gate: {description: 'compared by the env expression', required: false, default: ''}
+runs:
+  using: 'composite'
+  steps:
+    - shell: bash
+      env:
+        T: \${{ inputs.gate == 'true' && 'x' || '' }}
+      run: |
+$CLEAN_RUN"
+
 # THE OTHER SPELLING. Same defect, same one edit, `action.yaml` — a walk keyed on `action.yml`
 # alone finds nothing here and reports clean.
 _mutant yaml-spelled "name: 'm'
@@ -457,6 +471,8 @@ _code() { printf '%s\n' "$MUT" | awk -F'\t' -v d="$1/${2:-action.yml}" '$1 == d 
 # predicate left the other one catching both fixtures and the whole block still passed — the
 # decoration this block exists to forbid, in the block itself.
 _detail() { printf '%s\n' "$MUT" | awk -F'\t' -v d="$1/${2:-action.yml}" '$1 == d { print $3 }' ; }
+eq "an env expression comparing an input to a literal is named, and no other fixture is" \
+   "$(printf 'gate\ttrue')" "$(_env_compares)"
 eq "a clean fixture yields NO finding (control)" ""                "$(_code clean)"
 eq "a non-composite action is named"             "NOT-COMPOSITE,"  "$(_code not-composite)"
 eq "a non-bash run step is named"                "BAD-SHELL,"      "$(_code bad-shell)"
@@ -510,13 +526,13 @@ eq "…and the analyser says why"                  "true"  "$(has 'SC1' "$out")"
 # add or remove an assertion here, move this number by the same amount; a mismatch means the
 # battery changed, and the only question is whether you meant it.
 #
-# ⚠ TWO TERMS, because one of the blocks above is DATA-DRIVEN. `22` is the HAND-WRITTEN legs, and
+# ⚠ TWO TERMS, because one of the blocks above is DATA-DRIVEN. `23` is the HAND-WRITTEN legs, and
 # is what the paragraph above is about. The boolean-input block runs its legs per member of a
 # population the tree decides, so a literal total would red on any action that GAINS or DROPS a
 # boolean input — a number rotting on a change that is not a defect, which is how a leg count
 # stops being read. Its term is therefore computed from the population it drove: the two
 # population controls, FIVE legs per boolean input, and the two job-token and env-expression legs. The per-member
 # constant is what reds on an `eq` deleted from inside the loop — the same property the literal has, at the only grain that survives.
-eq "the whole battery ran (leg count)" "$(( 22 + 2 + 5 * BOOL_DRIVEN + 2 ))" "$checks"
+eq "the whole battery ran (leg count)" "$(( 23 + 2 + 5 * BOOL_DRIVEN + 2 ))" "$checks"
 
 _summary "composite-action-wiring-selftest"

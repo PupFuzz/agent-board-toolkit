@@ -441,8 +441,9 @@ The stage would have made `promote-released-cards` source `_kb-board-lib.sh` and
 It is recommended **dropped**, and the reasoning is worth keeping because it is the strongest
 argument in the program *against* consolidation:
 
-- **`release-pr-body` was already dropped from it.** It makes no kanban call, only one GitHub
-  GraphQL request the lib has no function for; only `require_value` overlaps
+- **`release-pr-body` was already dropped from it.** It makes no kanban call. Its GitHub
+  GraphQL requests (one per 100 commits of the range, and the same again for any commits from before
+  the range that a revert in it takes back) are ones the lib has no function for; only `require_value` overlaps
   the lib. Giving a self-contained tool a hard dependency on a large lib —
   plus a co-vendoring obligation — to dedup **one line** is the wrong trade.
   ⚑ **Not the same trade as card#11602, which is recorded here so it is not read as a revival.**

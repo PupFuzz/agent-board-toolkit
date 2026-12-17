@@ -327,4 +327,36 @@ eq "no GitHub token: rc 2, no card moved, and what to grant" "2||true" "$rc|$pat
 GITHUB_TOKEN="" GH_TOKEN="" run_in "$OW" "$PRC" --cards 2
 eq "a --cards run asks GitHub nothing and needs no GitHub token" "0|true|" "$rc|$(moved 2)|$(cat "$GH_STUB_LOG")"
 
+echo "== a commit that ends \`(#N)\` but is no pull request is named and counted, never matched (card#15178) =="
+# The range holds copies of #21, #22 and revert-PR #25, beside #23, merged in the range. The originals
+# sit before the tag, so the stub gives them the numbers and the copies none, as GitHub does.
+CP="$TMP/copies"; g init -q "$CP"
+_cp() { echo "$RANDOM" > "$CP/$1"; g -C "$CP" add "$1"; g -C "$CP" commit -qm "$2"; }
+_cp f "chore: init"; _cp a "feat: a (#21)"; _cp b "feat: b DL-6 (#22)"; _cp c 'Revert "feat: z (#11)" (#25)'
+g -C "$CP" rm -q a b c; g -C "$CP" commit -qm "chore: a release line without them"; g -C "$CP" tag v0.1.0
+_cp a "feat: a (#21)";                  CP_A="$(g -C "$CP" rev-parse --short HEAD)"
+_cp b "feat: b DL-6 (#22)";             CP_B="$(g -C "$CP" rev-parse --short HEAD)"
+_cp c 'Revert "feat: z (#11)" (#25)';   CP_C="$(g -C "$CP" rev-parse --short HEAD)"
+_cp d "chore: no number";               _cp e 'fix: a (#12) and b'
+g -C "$CP" tag copies-only;             _cp h "fix: keep (#23)"
+cat > "$BOARD_FILE" <<'JSON'
+{"data":[
+  {"id":1,"workflow_stage_id":51,"payload":{"pr_number":"21","pr_url":"https://github.com/acme/widget/pull/21"}},
+  {"id":2,"workflow_stage_id":51,"payload":{"pr_number":"23","pr_url":"https://github.com/acme/widget/pull/23"}},
+  {"id":3,"workflow_stage_id":51,"payload":{"dl_number":"DL-6","repo":"acme/widget"}}
+],"meta":{"last_page":1,"total":3}}
+JSON
+_cpline() { printf "  ⚠ %s: subject ends (#%s) but GitHub records it as no pull request's merge commit (cherry-pick, rebased copy or direct push) — no card promoted from it by that number; if #%s shipped here, promote it with --cards" "$1" "$2" "$2"; }
+run_in "$CP" "$PRC"
+eq "each copy is named on its own line, a copy of a revert PR included" "true|true|true" \
+   "$(has_line "$(_cpline "$CP_A" 21)" "$err")|$(has_line "$(_cpline "$CP_B" 22)" "$err")|$(has_line "$(_cpline "$CP_C" 25)" "$err")"
+eq "…and nothing else is: not #23, not a commit with no number, not a \`(#12)\` mid-subject" "3" "$(grep -c 'subject ends (#' <<<"$err" || true)"
+eq "…the summary line counts them" "true" "$(has " 3 commits-uncredited, " "$out")"
+eq "…#21's card stays, and #23's and the DL card move, at rc 0" "0|false|true|true" "$rc|$(moved 1)|$(moved 2)|$(moved 3)"
+run_in "$CP" "$PRC" --head "$CP_A"
+eq "a range of copies alone says so on its \`nothing to do\` line" "0||true" \
+   "$rc|$patched|$(has "nothing to do (1 commits-uncredited: " "$out")"
+run_in "$OW" "$PRC" --base HEAD~1
+eq "a range with no such commit keeps the summary line it had" "0|false" "$rc|$(has 'commits-uncredited' "$out")"
+
 _summary "promote-revert-selftest"
