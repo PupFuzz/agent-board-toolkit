@@ -6,6 +6,20 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-16
+
+**Minor — `release-pr-body` refuses a release body it cannot get right, and a commit counts as a pull request only when GitHub records it as that pull request's merge commit (card#15178); `kbcard create-card` refuses a malformed `twin` rule file (card#14137); the toolkit's own CI gains the `dl-traceability` check (card#14172), and its pull request template an `Origin:` line (card#14158).** The PRs in `v0.55.0..v0.56.0` that carry a change are #530, #528, #527 and #526 (with #529, a `setup-node` bump, and #525, a re-sync of the vendored `pr-body-lint`, which have no entry of their own), enumerated below and in the release PR's generated `## Bundled` table; `git log --oneline v0.55.0..v0.56.0` re-prints the range. Per `VERSIONING.md` § Bump sizing this is a **minor** on acceptance narrowings: card#15178 makes `release-pr-body` and `promote-released-cards` refuse at `rc 2` what completed at `rc 0` (and changes which pull request a commit is credited to), and card#14137 makes `kbcard create-card` refuse an edited rule file it used to accept. No new `bin/` tool is added.
+
+> **⚠ Upgrade warnings**
+>
+> 1. **Adopters whose workflows use the `promote/` composite action must grant `pull-requests: read` to that job** (beside `contents: read`). Without it, a run that derives its cards from the git range stops at `rc 2` and moves nothing. The same holds for a job that runs `bin/promote-released-cards` directly. The action passes the job's own token; `--dls` and `--cards` runs ask GitHub nothing.
+> 2. **A vendored copy of `bin/release-pr-body` or `bin/promote-released-cards`** also needs `GITHUB_TOKEN` set in the step's `env:` and `curl` on the runner, and the two re-vendored together.
+> 3. **`release-pr-body` now refuses at `rc 2`:** a resolved version that is not a version number; a review verifier that times out, exits unexpectedly or cannot run; a body with an open code span before a heading; and a run that cannot ask GitHub which pull request a commit is.
+> 4. **A cherry-picked or rebased copy of a pull request's commit** is listed as not reviewed, and its card moves only through `--cards` or a DL token. `promote-released-cards` names such commits as `commits-uncredited`.
+> 5. **`kbcard create-card`** refuses an edited `twin` rule file whose keys are missing or mistyped; see card#14137 below.
+>
+> `docs/UPGRADE.md` §6 v0.56.0 has the full entry.
+
 ### Added
 
 - **card#14172** — **A new pull-request check, `dl-traceability`, blocks a code PR whose title and head branch both name no card or DL token, so the board can follow every code change.** The workflow is coord v0.81.0's `templates/traceability/workflows/dl-traceability.yml`, copied unchanged: its exemption lists already match this repo (Dependabot, and the `dependabot/`, `sync/` and `release/` branches this repo's PR history uses). Docs-only PRs are exempt, and a CVE or GHSA id is accepted. There is no warn-only mode. The framework's selftest is vendored in `.github/dl-traceability/`, pinned by sha256 in its `PIN`, and run against this repo's copy of the workflow by the new `dl-traceability-selftest` job under `ci-gate`. `dl-traceability` is declared required beside `ci-gate` in `tests/ci-gate-selftest.sh`; branch protection is a repository setting the operator changes. The coord plugin's `docs/DL-TRACEABILITY.md` owns the verdicts and the failure semantics. `docs/HOOKS.md` § Correlation naming and the PR template now say the convention is enforced here.
