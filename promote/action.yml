@@ -8,7 +8,10 @@ description: >-
   PRECONDITIONS in the calling job: the consumer repo must already be checked
   out with fetch-depth: 0 + fetch-tags (the script derives the shipped-ref
   range from the CONSUMER's git history; it fail-closes on a tagless/shallow
-  clone), and a .release-pr.json with a .promote block must exist at the
+  clone), the job must grant `pull-requests: read` beside `contents: read`
+  (unless `dls` is given, the script asks GitHub which pull request each
+  shipped commit is, with this job's token, and refuses at rc 2 when it is not
+  answered), and a .release-pr.json with a .promote block must exist at the
   workspace root — including .promote.source, which is REQUIRED and has no
   default: the script refuses before any read without it (see the `source`
   input below, and INSTALL.md §4). The top-level .tag_format is REQUIRED
@@ -121,16 +124,9 @@ runs:
         INPUT_SOURCE: ${{ inputs.source }}
         SHIPPED_STAGE_IDS: ${{ inputs.shipped-stage-ids }}
         REQUIRE_COMPLETE: ${{ inputs.require-complete }}
-        # The job token reaches the step only when the gate is on — the oracle is its one reader.
-        # ⛔ THIS TEST'S ACCEPT-SET AND THE `bool` GUARD IN THE run: BODY MUST STAY EQUAL. An
-        # Actions expression cannot call a shell function, so this is a SECOND spelling of "is
-        # this input on" and the two can only be held level from outside: any spelling this
-        # accepts and `bool` refuses would ship a token to a step that then dies, and any
-        # spelling `bool` accepts and this refuses would run the gate WITHOUT a credential —
-        # every card UNMEASURED, i.e. a release that refuses every promotion. `bool` refuses
-        # everything but 'true'/'false'/'', which is what makes this literal test sufficient;
-        # `tests/composite-action-wiring-selftest.sh` reds if either side moves alone.
-        GITHUB_TOKEN: ${{ inputs.require-complete == 'true' && github.token || '' }}
+        # Read by `release-pr-body`, which asks GitHub which pull request each commit is, and by the
+        # completeness gate.
+        GITHUB_TOKEN: ${{ github.token }}
         DRY_RUN: ${{ inputs.dry-run }}
       run: |
         # api-base reaches the script as $KANBAN_API_BASE (env above), which the script reads

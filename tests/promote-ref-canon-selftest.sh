@@ -199,6 +199,8 @@ eq "mint site: '4<U+0663>' is accepted (control)"    "true" "$(kbc_accepts "4$AI
 # ⚠ IT HONOURS `-o` AND `-w` because api()'s WIRE SHAPE changed at card#9301 — the response
 # body now goes to curl's `-o` target and the HTTP status is returned through `-w`, so a stub
 # writing the body to stdout hands the tool an empty board and a status made of JSON.
+# shellcheck source=/dev/null
+source "$HERE/_gh-own-pr-stub.sh"; export GITHUB_TOKEN=stub-token
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -219,6 +221,7 @@ emit() { # <status> <body>
   [ -n "$wfmt" ] && printf '%s' "${wfmt//'%{http_code}'/$1}"
   exit 0
 }
+case "$url" in */graphql) exec bash "$GH_OWN_PR_STUB" "$@" ;; esac
 if [ "$method" = PATCH ]; then printf '%s\n' "$url" >> "$PATCH_LOG"; emit 200 '{"data":{"id":0}}'; fi
 # The single-card read (card#9938): the mover re-reads every card it PATCHes and reports the move
 # from THAT, so a stub answering this url with the whole board array says "no stage could be read"

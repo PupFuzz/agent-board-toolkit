@@ -132,10 +132,14 @@
 # The retry claim is a fact about curl: measured against a real 503-then-200 server, with the
 # reproduction recorded in tests/promote-refusal-detail-selftest.sh § 4.
 
-# promote_install_curl_stub <dir> — write the stub to <dir>/curl and prepend <dir> to $PATH.
+# promote_install_curl_stub <dir> — write the stub to <dir>/curl and prepend <dir> to $PATH. The
+# GraphQL url is answered by tests/_gh-own-pr-stub.sh, for which this exports a GitHub token.
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_gh-own-pr-stub.sh"
 promote_install_curl_stub() {
     local dir="$1"
     mkdir -p "$dir"
+    export GITHUB_TOKEN=stub-token
     cat > "$dir/curl" <<'STUB'
 #!/usr/bin/env bash
 # Minimal curl stand-in for promote-released-cards' api(): a PATCH (via `-X PATCH`) is a card
@@ -166,6 +170,9 @@ emit() {
   if [ -n "$wfmt" ]; then printf '%s' "${wfmt//'%{http_code}'/$status}"; fi
   exit 0
 }
+
+# release-pr-body's question to GitHub, which a range-derived run asks through its sibling.
+case "$url" in */graphql) exec bash "$GH_OWN_PR_STUB" "$@" ;; esac
 
 [ -n "${ATTEMPT_LOG:-}" ] && printf '%s %s\n' "$method" "$url" >> "$ATTEMPT_LOG"
 

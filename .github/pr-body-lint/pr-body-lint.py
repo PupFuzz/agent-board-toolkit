@@ -38,9 +38,16 @@ their reasoning (canon #16: point, do not copy). What lives here is the executab
                         this paragraph names the rule and not its membership, for the reason the
                         row above gives: a prose list here is a copy nothing guards.
     built-missing       the IN table's machine-read row + the coord plugin's
-                        `docs/built-line.md`. A BOT-AUTHORED PR is exempt from this row, the
-                        next, `origin-missing` and `design-approved-missing`, and from nothing
-                        else — the ⛔ block below owns that exemption and its discriminator.
+                        `docs/built-line.md`. A BOT-AUTHORED PR is exempt from this row,
+                        `coordinated-missing`, `origin-missing` and `design-approved-missing`,
+                        and from nothing else — the ⛔ block below owns that exemption and its
+                        discriminator.
+    built-value-forms   the same row's VALUE: a present `Built:` line whose value is none of the
+                        forms `docs/built-line.md` § The `Built:` line declares. `BUILT_FORMS`
+                        below is that set, held equal to the doc by the framework repo's own
+                        `lint-value-sets-doc-drift` guard (not shipped). It applies to every
+                        author, a bot included: the exemption covers an ABSENT line, not a wrong
+                        one. `review-prep.py` renders its `Built:` verdict from this rule.
     coordinated-missing the IN table's machine-read row.
     origin-missing, origin-malformed, design-approved-missing, design-approved-malformed,
     tier-malformed
@@ -110,7 +117,7 @@ PAT and come back `user.type: "User"`, so no agent-authored PR is exempted by th
 
 AND IT FAILS CLOSED, WHICH IS THE ONLY DIRECTION AVAILABLE TO A PROVENANCE CHECK. Nothing but the
 exact string `Bot` is a bot: no author at all (a `--body-file` run from a terminal, and every
-caller that passes none — `review-prep.py` is one), a variable that is unset, an empty or
+caller that passes none), a variable that is unset, an empty or
 whitespace value, any other account type, any other casing. An exemption that fired when it could
 not PROVE the author is a bot would let any body shed its audit rows by naming a variable the
 lint cannot read. The residue is therefore deliberate and is not a degradation to hide: a
@@ -1015,6 +1022,106 @@ def audit_fields(body):
     return {name: _audit_field(body, name) for name in ("Built", "Coordinated in")}
 
 
+# ── The `Built:` value set and its matcher — ONE READER FOR THE LINT AND THE REVIEW DIGEST ────
+# `docs/built-line.md` § The `Built:` line owns the set and what each value means. This file
+# deploys as ONE file into an adopting repo's CI, where that doc does not exist, so the set is
+# restated here: a declared restatement with a guard. The framework repo's own
+# `lint-value-sets-doc-drift` guard (not shipped) reds unless this tuple equals the doc's
+# `- `Built: …`` bullets, in order. `review-prep.py` judges
+# a `Built:` value through `rule_audit_rows` and holds no copy of the set or the matcher.
+#
+# A form's placeholders are the doc's own: `<…>` is free text, `×N` / `×M` / `×D` a count.
+BUILT_FORMS = (
+    "dispatched (coder ×N / mechanic ×M)",
+    "dispatched (coder ×N / mechanic ×M) — <r1 coder ×a; r2 coder ×b; …>",
+    "dispatched (coder ×N / mechanic ×M / designer ×D)",
+    "inline (trivial-tier: <one-line reason>)",
+    "inline (dispatch-prohibited: <one-line reason>)",
+    "in-session (docs/coordination)",
+    "external (<human>: <one-line reason>)",
+    "owed by <party>",
+    "unattestable — <work>; <reason>",
+)
+
+# A counting term inside a `Built:` value or a declared form — `coder ×1`, `mechanic ×M`.
+#
+# ⛔ ITS COUNT-LETTER ALPHABET (`N`, `M`, `D`) IS `_form_to_regex`'s, AND THE TWO MOVE TOGETHER. A
+# letter accepted there and not here yields a form whose term this pattern cannot see, so
+# `count_terms` drops it from the declared set and `undeclared_count_terms` names a term the
+# grammar does count. `review-prep.selftest.py`'s `count_term_boundary_leg` holds the pair.
+#
+# ⛔ A CAPTURED TERM IS A WHOLE AUTHOR TOKEN. What this pattern captures is the name
+# `undeclared_count_terms` puts in front of an author, so a capture that is a proper substring of
+# what they wrote names a word that is not in their body. `(?<![\w-])` stops the capture starting
+# inside a token (`2nd-pass ×3` must not name `nd-pass`) and `(?![\w-])` stops it ending inside one
+# (`gpt-x2` must not name `gpt-`). The same leg sweeps this invariant over a class-representative
+# alphabet.
+#
+# The ASCII multiplier needs its word boundary (`x` is a letter, so `linux2` must not read as
+# `linu ×2`); `×` is not a letter and needs none, so `coder×2` stays readable. Both glyphs are read
+# because `_form_to_regex` accepts both.
+_COUNT_TERM = re.compile(r"(?<![\w-])([A-Za-z][\w-]*)(?![\w-])\s*(?:×|\bx)\s*(?:\d+|[NMD])\b")
+
+
+def count_terms(forms):
+    """The set of terms the declared forms count, lower-cased — derived from `forms`, never
+    listed, so a form that gains or loses a term needs no edit here."""
+    return {t.lower() for f in forms for t in _COUNT_TERM.findall(f)}
+
+
+def undeclared_count_terms(value, forms):
+    """Terms `value` counts that no declared form counts — `['impl-reviewer']` for a review count.
+
+    It exists so a refusal NAMES what is outside the set. The value that provokes it is usually a
+    real dispatch the seat really made — a review dispatch, which the line deliberately does not
+    count — and from a bare "outside the set" the cheapest next move is to fold it into `coder`,
+    a false attestation on the audit-trail field. Naming the term sends the author to the doc
+    section that says why it is not counted."""
+    declared = count_terms(forms)
+    seen, out = set(), []
+    for term in _COUNT_TERM.findall(value):
+        if term.lower() in declared or term.lower() in seen:
+            continue
+        seen.add(term.lower())
+        out.append(term)
+    return out
+
+
+def _form_to_regex(form):
+    """A declared form (`dispatched (coder ×N / mechanic ×M)`) → a matcher for a real value.
+
+    `<…>` matches any text and `×N` / `×M` / `×D` (or `xN` …) any count; everything else matches
+    LITERALLY, so a value that merely resembles a declared form does not pass. The count-letter
+    alphabet is `_COUNT_TERM`'s too, and the comment above it says why they move together.
+
+    Every form also admits a trailing ` — <clause>` (` — attested by <party> at <ref>`,
+    ` — unaccounted: <work>; <reason>`, a round breakdown): `docs/built-line.md` § The rule
+    composes those from facts no program sees, so the clause is unchecked free text. What this
+    refuses is a value whose HEAD is outside the set."""
+    out, i = [], 0
+    while i < len(form):
+        if form[i] == "<":
+            end = form.find(">", i)
+            if end == -1:
+                out.append(re.escape(form[i]))
+                i += 1
+                continue
+            out.append(r".+")
+            i = end + 1
+        elif form[i] in "×x" and i + 1 < len(form) and form[i + 1] in "NMD":
+            out.append(re.escape(form[i]) + r"\d+")
+            i += 2
+        else:
+            out.append(re.escape(form[i]))
+            i += 1
+    return re.compile(r"\A" + "".join(out) + r"(\s+[—-]\s+.*)?\Z", re.DOTALL)
+
+
+def built_value_in_set(value):
+    """Whether a `Built:` value's head is one of `BUILT_FORMS`."""
+    return any(_form_to_regex(f).match(value) for f in BUILT_FORMS)
+
+
 # ── The provenance declarations — ONE READER FOR THE LINT AND THE MERGE GATE (card#11037) ────────
 # Where a PR's change came from (`Origin:`), the operator's design approval it rests on
 # (`Design-approved:`), and the tier its author declares (`Tier:`). They are read HERE, once, by
@@ -1024,10 +1131,10 @@ def audit_fields(body):
 # lint passes gets read differently by the gate (canon #5). `USER-GATING.md` § 2g owns what each
 # origin means and which one needs a design approval; `skills/release-pr/SKILL.md § PR body`'s IN
 # table owns the lines as part of the PR-body standard.
-ORIGIN_KINDS = ("operator-directive", "bug-fix", "test-only", "agent-originated", "bundle",
-                "reconcile")
+ORIGIN_KINDS = ("operator-directive", "bug-fix", "test-only", "refactor", "agent-originated",
+                "bundle", "reconcile")
 # The kinds whose reference must be a card, written `card#<n>`.
-_ORIGIN_CARD_KINDS = ("bug-fix", "test-only", "agent-originated")
+_ORIGIN_CARD_KINDS = ("bug-fix", "test-only", "refactor", "agent-originated")
 _CARD_REF_RE = re.compile(r"card#[0-9]+")
 # ⚠ A DECLARED RESTATEMENT, WITH A GUARD. The operator registry's item id is minted by
 # `coord-ask-operator` (`ITEM_ID_RE`), and this file cannot import it: it deploys as ONE file into
@@ -1054,6 +1161,50 @@ def _declared(body, name):
     return v, None
 
 
+def _read_origin(value):
+    """`Origin:`'s value read as `({"kind", "ref"}, None)`, or `(None, why)` when it cannot be."""
+    kind, _, ref = value.partition(" ")
+    ref = ref.strip()
+    if kind == BOT_ORIGIN:
+        return None, ("`%s` is not declared: the merge gate derives it from a PR GitHub reports as "
+                      "bot-authored, and no body may claim it" % BOT_ORIGIN)
+    if kind not in ORIGIN_KINDS:
+        return None, ("`%s` is not an origin; the line is `Origin: <kind> <ref>` with <kind> one of "
+                      "%s" % (kind, ", ".join("`%s`" % k for k in ORIGIN_KINDS)))
+    if kind in _ORIGIN_CARD_KINDS and not _CARD_REF_RE.fullmatch(ref):
+        return None, ("`Origin: %s` names its card as `card#<n>`, and the rest of the line is %r"
+                      % (kind, ref))
+    if kind == "operator-directive" and not (_CARD_REF_RE.fullmatch(ref)
+                                             or DESIGN_APPROVED_ID_RE.fullmatch(ref)):
+        return None, ("`Origin: operator-directive` names the directive as an operator register "
+                      "item (`opq-<digits>-<4 hex>`) or a card (`card#<n>`) — the two refs the "
+                      "merge gate can check — and the rest of the line is %r" % ref)
+    return {"kind": kind, "ref": ref}, None
+
+
+def _read_design_approved(value):
+    """`Design-approved:`'s value as `(item id, None)`, or `(None, why)` when it is not one."""
+    if DESIGN_APPROVED_ID_RE.fullmatch(value):
+        return value, None
+    return None, "%r is not an operator registry item id (`opq-<digits>-<4 hex>`)" % value
+
+
+def _read_tier(value):
+    """`Tier:`'s opening word as `(tier, None)`, or `(None, why)` when it is neither tier."""
+    word = value.split()[0].strip("*`_.,;:").upper() if value.split() else ""
+    if word in TIER_VALUES:
+        return word, None
+    return None, "`Tier: %s` opens with neither %s" % (
+        value, " nor ".join("`%s`" % t for t in TIER_VALUES))
+
+
+# `declarations`' key, the body line it reads, and the reader of that line's value — in the order
+# `faults` lists them.
+_DECLARATION_READERS = (("origin", "Origin", _read_origin),
+                        ("design_approved", "Design-approved", _read_design_approved),
+                        ("tier", "Tier", _read_tier))
+
+
 def declarations(body):
     """The body's provenance declarations: `{"origin", "design_approved", "tier", "faults"}`.
 
@@ -1064,50 +1215,12 @@ def declarations(body):
     an absent one, and never as a guess at what it meant. Read outside the body's fences, by the
     same grammar as every other machine-read line (`field_values`)."""
     out = {"origin": None, "design_approved": None, "tier": None, "faults": []}
-    value, why = _declared(body, "Origin")
-    if why:
-        out["faults"].append(("Origin", why))
-    elif value is not None:
-        kind, _, ref = value.partition(" ")
-        ref = ref.strip()
-        if kind == BOT_ORIGIN:
-            out["faults"].append(("Origin", "`%s` is not declared: the merge gate derives it from a "
-                                  "PR GitHub reports as bot-authored, and no body may claim it"
-                                  % BOT_ORIGIN))
-        elif kind not in ORIGIN_KINDS:
-            out["faults"].append(("Origin", "`%s` is not an origin; the line is `Origin: <kind> "
-                                  "<ref>` with <kind> one of %s"
-                                  % (kind, ", ".join("`%s`" % k for k in ORIGIN_KINDS))))
-        elif kind in _ORIGIN_CARD_KINDS and not _CARD_REF_RE.fullmatch(ref):
-            out["faults"].append(("Origin", "`Origin: %s` names its card as `card#<n>`, and the "
-                                  "rest of the line is %r" % (kind, ref)))
-        elif kind == "operator-directive" and not (_CARD_REF_RE.fullmatch(ref)
-                                                   or DESIGN_APPROVED_ID_RE.fullmatch(ref)):
-            out["faults"].append(("Origin", "`Origin: operator-directive` names the directive as an "
-                                  "operator register item (`opq-<digits>-<4 hex>`) or a card "
-                                  "(`card#<n>`) — the two refs the merge gate can check — and the "
-                                  "rest of the line is %r" % ref))
-        else:
-            out["origin"] = {"kind": kind, "ref": ref}
-    value, why = _declared(body, "Design-approved")
-    if why:
-        out["faults"].append(("Design-approved", why))
-    elif value is not None:
-        if DESIGN_APPROVED_ID_RE.fullmatch(value):
-            out["design_approved"] = value
-        else:
-            out["faults"].append(("Design-approved", "%r is not an operator registry item id "
-                                  "(`opq-<digits>-<4 hex>`)" % value))
-    value, why = _declared(body, "Tier")
-    if why:
-        out["faults"].append(("Tier", why))
-    elif value is not None:
-        word = value.split()[0].strip("*`_.,;:").upper() if value.split() else ""
-        if word in TIER_VALUES:
-            out["tier"] = word
-        else:
-            out["faults"].append(("Tier", "`Tier: %s` opens with neither %s" % (
-                value, " nor ".join("`%s`" % t for t in TIER_VALUES))))
+    for key, field, read in _DECLARATION_READERS:
+        value, why = _declared(body, field)
+        if why is None and value is not None:
+            out[key], why = read(value)
+        if why:
+            out["faults"].append((field, why))
     return out
 
 
@@ -1353,25 +1466,43 @@ def rule_audit_rows(body, author_type=None):
     is what makes "only these two rows are excused" a property of the code rather than a promise.
     A filter over `findings`' output would have to name the two rules by string and would silently
     widen the day a third finding of this family is added. `author_type=None` — every caller that
-    does not pass one, `review-prep.py` included — is not a bot, so nothing changes for them.
+    does not pass one — is not a bot, so nothing changes for them. `review-prep.py` reads this
+    rule's output for its audit-trail verdicts, so its digest and CI agree on a bot's PR.
+
+    `built-value-forms` is judged before the exemption: it is about a line the body CARRIES, and
+    the exemption is for lines a bot cannot write.
     """
-    if author_is_bot(author_type):
-        return []
     out = []
     fields = audit_fields(body)
+    built = fields["Built"]
+    if built and not built_value_in_set(built):
+        stray = undeclared_count_terms(built, BUILT_FORMS)
+        named = ""
+        if stray:
+            named = ("It counts %s, which the grammar has no slot for (it counts %s). Do NOT "
+                     "re-spell that as a term it does count: a count naming a dispatch the seat "
+                     "did not make is a false attestation. "
+                     % (", ".join("`%s`" % t for t in stray),
+                        ", ".join("`%s`" % t for t in sorted(count_terms(BUILT_FORMS)))))
+        out.append(Finding("built-value-forms", 0, "",
+                           "`Built: %s` is OUTSIDE the canonical set. %sThe value is one of %s, "
+                           "optionally followed by ` — <clause>`. The coord plugin's "
+                           "`docs/built-line.md` § The `Built:` line owns the set, says which "
+                           "value applies and which dispatches the line counts."
+                           % (built, named, ", ".join("`%s`" % f for f in BUILT_FORMS))))
+    if author_is_bot(author_type):
+        return out
     if not fields["Coordinated in"]:
         out.append(Finding("coordinated-missing", 0, "",
                            "`**Coordinated in:**` is ABSENT from the body — in EITHER spelling, "
                            "and outside a fence. It is the PR ↔ coord-thread audit anchor; a "
                            "user-direct feature with no pre-existing thread is the one exemption "
                            "and the author states it."))
-    if not fields["Built"]:
+    if not built:
         out.append(Finding("built-missing", 0, "",
                            "`Built:` is ABSENT from the body — in EITHER spelling, and outside a "
                            "fence. The coord plugin's `docs/built-line.md` owns the value set; a "
-                           "missing line is a finding. This program checks PRESENCE only — the "
-                           "VALUE's shape is checked against that doc by `review-prep.py`, which "
-                           "owns that read."))
+                           "missing line is a finding."))
     return out
 
 
@@ -1402,7 +1533,8 @@ def rule_declarations(body, author_type=None):
                            "`Origin:` is ABSENT from the body. Every PR declares where its change "
                            "came from — `Origin: operator-directive <opq-id | card#<n>>`, `Origin: "
                            "bug-fix card#<n>`, `Origin: test-only card#<n>` (a change to tests "
-                           "alone), `Origin: agent-originated card#<n>`, `Origin: bundle` on a "
+                           "alone), `Origin: refactor card#<n>` (a refactor or docs change with "
+                           "no behaviour change), `Origin: agent-originated card#<n>`, `Origin: bundle` on a "
                            "release or back-merge sync PR, or `Origin: reconcile` on a "
                            "`/coord:update` reconcile PR — and `coord-approve` refuses a PR without "
                            "one. %s" % _DECLARATION_OWNER))
@@ -1507,6 +1639,19 @@ VERSION_CLASSIFICATION = {
         "note": "`review-prep` checked this field's PRESENCE before this file existed; the rule "
                 "moved the read, not the standard",
     },
+    # CASE 1, HARD FLIP: the set has not only ever been added to. v0.62.0 replaced the form
+    # `unattestable — <reason>` with `unattestable — <work>; <reason>`, so a value of the older
+    # form with no `;` in it is accepted by v0.61.0's doc and refused from v0.62.0 — a standard
+    # the repo's own installed doc required, not a wrong value. A later form REMOVAL or narrowing
+    # moves `since` to the version that made it, in the same change. (`review-prep.py` judged the
+    # value before this file did, against the same doc; the rule moved the read, so `since` is
+    # the narrowing's version, not this row's.)
+    "built-value-forms": {
+        "case": 1, "direction": "hard-flip", "since": "0.62.0",
+        "note": "v0.62.0 narrowed `unattestable — <reason>` to `unattestable — <work>; <reason>`, "
+                "so an `unattestable — <reason>` value with no `;` separator is accepted at v0.61 "
+                "and refused at v0.62. A later form removal moves `since` with it.",
+    },
     # CASE 1 (an operator policy, card#10673 — not a defect fixed), ONE-DIRECTIONAL: no earlier
     # standard REQUIRED a model name, session link or co-author trailer in a PR body, so a body
     # carrying none of them satisfies both versions and the finding is true at either. Same shape
@@ -1525,16 +1670,16 @@ VERSION_CLASSIFICATION = {
         "note": "a body carrying an `Origin:` line satisfies both versions",
     },
     # Still ONE-DIRECTIONAL when a kind is ADDED (card#12757 `test-only`, card#12618
-    # `reconcile`): a body declaring a kind in the OLDER set satisfies both versions. A new kind is
-    # well-formed only from the release that carries it — the earliest tag containing the commit
+    # `reconcile`, card#13487 `refactor`): a body declaring a kind in the OLDER set satisfies both
+    # versions. A new kind is well-formed only from the release that carries it — the earliest tag containing the commit
     # that adds it to `ORIGIN_KINDS` (`git tag --contains`), never a recalled version — so a
     # reviewer behind that release reads it as malformed. REMOVING a kind would make this a hard
     # flip, and this row must move with it.
     "origin-malformed": {
         "case": 1, "direction": "one-directional",
         "note": "a body whose `Origin:` kind is in the OLDER version's set satisfies both; a kind "
-                "added later (`test-only`, `reconcile`) is well-formed only from the release that "
-                "carries it",
+                "added later (`test-only`, `reconcile`, `refactor`) is well-formed only from the "
+                "release that carries it",
     },
     "design-approved-missing": {
         "case": 1, "direction": "one-directional",
@@ -1561,11 +1706,14 @@ VERSION_CLASSIFICATION = {
 
 
 def findings(body, author_type=None, title=None, release_headings=()):
-    """Every finding in `body`, ordered by line. THE ONE ENTRY POINT — every consumer calls this.
+    """Every finding in `body`, ordered by line. THE ONE ENTRY POINT for a body's verdict — every
+    consumer of that calls this. (`review-prep.py`'s per-field audit-trail verdicts read
+    `rule_audit_rows` alone, the rule that owns those two rows.)
 
     `author_type` is the PR author's ACCOUNT TYPE as the event payload reports it, or `None` when
-    the caller has none to give — a terminal run over a file, and `review-prep.py`, which builds a
-    reviewer's digest rather than a gate. `None` is not a bot.
+    the caller has none to give — a terminal run over a file, or `coord_protocol.pr_body_findings`
+    pre-flighting a body a seat is about to post. `review-prep.py` passes the reviewed PR's
+    `user.type`. `None` is not a bot.
 
     `title` is the PR's title, or `None` when the caller has none. It decides which rules run —
     `judged_as_release` is the predicate and the header's ⛔ RELEASE-SCOPE block owns the split.
@@ -1686,76 +1834,24 @@ def read_release_headings(path=RELEASE_HEADINGS_FILE):
     return parse_release_headings(raw, path)
 
 
-def main(argv):
-    ap = argparse.ArgumentParser(
-        prog="pr-body-lint",
-        description="Red on a PR body that does not meet `release-pr` SKILL.md § PR body — write "
-                    "it for the software installer. The PR's title decides how much of it: one "
-                    "opening `release:` gets the full standard, any other title everything but the "
-                    "release-only section set, scope line and merge-instruction rule (the "
-                    "header's RELEASE-SCOPE block owns the split), and no title at all the full "
-                    "standard.",
-        epilog="exit: 0 = meets the standard | 1 = at least one finding | 2 = a fault (usage, "
-               "input, or a crash): no verdict", allow_abbrev=False)
-    src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("--body-file", help="read the body from this path (`-` for stdin)")
-    src.add_argument("--env", help="read the body from this ENVIRONMENT VARIABLE (CI: pass "
-                                   "${{ github.event.pull_request.body }} through `env:`)")
-    ap.add_argument("--author-type-env",
-                    help="read the PR AUTHOR'S ACCOUNT TYPE from this ENVIRONMENT VARIABLE (CI: "
-                         "pass ${{ github.event.pull_request.user.type }} through `env:`). The "
-                         "exact value `Bot` exempts the body from `Built:`, "
-                         "`**Coordinated in:**` and `Origin:` (with the `Design-approved:` an "
-                         "agent-originated origin needs), and from NOTHING else. Every other value "
-                         "— including an unset variable — is not a bot and those rows are required, "
-                         "which is also what happens when this flag is absent")
-    ttl = ap.add_mutually_exclusive_group()
-    ttl.add_argument("--title",
-                     help="the PR's TITLE, literally — what an author passes before `gh pr "
-                          "create --title`. A title opening `release:` is a release PR")
-    ttl.add_argument("--title-env",
-                     help="read the PR's TITLE from this ENVIRONMENT VARIABLE (CI: pass "
-                          "${{ github.event.pull_request.title }} through `env:`, for the "
-                          "injection reason `--env` states). With neither flag, or with an unset "
-                          "variable, the body is judged as a RELEASE PR body — the full standard")
-    ap.add_argument("--label", default="PR body",
-                    help="what to call the body in the output (default: %(default)s)")
-    ap.add_argument("--json", action="store_true",
-                    help="emit the result as JSON on stdout (the review path's transport)")
-    args = ap.parse_args(argv)
+def _write_json(label, body, author_type, title, release_headings, found):
+    """The `--json` result on stdout — the review path's transport."""
+    # `author_type` is emitted RAW — the value as read, `null` when none was given — and the
+    # exemption itself is NOT emitted beside it. A consumer that wants to know whether the
+    # audit rows were waived reads this field against the one rule (`author_is_bot`); a second
+    # boolean here would be that rule restated in the output, free to disagree with it. The
+    # TITLE is emitted RAW for the same reason, and the release scope is `judged_as_release`'s.
+    json.dump({"tool": "pr-body-lint", "label": label, "clean": not found,
+               "author_type": author_type, "title": title,
+               "release_headings": list(release_headings),
+               "fields": audit_fields(body),
+               "findings": [f.as_dict() for f in found]},
+              sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
 
-    try:
-        body = read_body(args)
-    except ValueError as exc:
-        sys.stderr.write("pr-body-lint: %s\n" % exc)
-        return 2
 
-    author_type = read_author_type(args)
-    title = read_title(args)
-    release = judged_as_release(title)
-    # Read only for a release PR — the one run whose verdict it can change — so a non-release PR's
-    # outcome does not depend on the file at all, a malformed one included.
-    try:
-        release_headings = read_release_headings() if release else ()
-    except ValueError as exc:
-        sys.stderr.write("pr-body-lint: %s\n" % exc)
-        return 2
-    found = findings(body, author_type, title, release_headings)
-    if args.json:
-        # `author_type` is emitted RAW — the value as read, `null` when none was given — and the
-        # exemption itself is NOT emitted beside it. A consumer that wants to know whether the
-        # audit rows were waived reads this field against the one rule (`author_is_bot`); a second
-        # boolean here would be that rule restated in the output, free to disagree with it. The
-        # TITLE is emitted RAW for the same reason, and the release scope is `judged_as_release`'s.
-        json.dump({"tool": "pr-body-lint", "label": args.label, "clean": not found,
-                   "author_type": author_type, "title": title,
-                   "release_headings": list(release_headings),
-                   "fields": audit_fields(body),
-                   "findings": [f.as_dict() for f in found]},
-                  sys.stdout, ensure_ascii=False, indent=2)
-        sys.stdout.write("\n")
-        return 1 if found else 0
-
+def _write_scope_notes(author_type, title, release, release_headings):
+    """The text run's statements of how this body was scoped — printed on pass and fail alike."""
     # ⛔ AN EXEMPTION THAT FIRES SILENTLY IS THE ONE A LATER READER MIS-READS AS A CLEAN BODY. When
     # the two audit rows were waived, the run SAYS SO — on the pass path and the fail path alike,
     # because a bot PR that reds on some other rule must not look like a bot PR that was never
@@ -1791,20 +1887,23 @@ def main(argv):
                          "admitted by its exact text: %s.\n"
                          % (RELEASE_HEADINGS_FILE, ", ".join("`## %s`" % h for h in release_headings)))
 
+
+def _write_verdict(label, release, found):
+    """The text run's verdict and each finding; returns the exit status (0 clean, 1 findings)."""
     if not found:
         if release:
             sys.stdout.write("pr-body-lint: %s meets `release-pr` SKILL.md § PR body.\n"
-                             % args.label)
+                             % label)
         else:
             sys.stdout.write("pr-body-lint: %s meets every rule a non-release PR body is held "
-                             "to.\n" % args.label)
+                             "to.\n" % label)
         return 0
     if release:
         sys.stdout.write("pr-body-lint: %s does NOT meet `release-pr` SKILL.md § PR body — write "
-                         "it for the software installer.\n" % args.label)
+                         "it for the software installer.\n" % label)
     else:
         sys.stdout.write("pr-body-lint: %s does NOT meet the rules every PR body is held to.\n"
-                         % args.label)
+                         % label)
     for f in found:
         where = "line %d" % f.line if f.line else "the body"
         sys.stdout.write("\n  %s · %s\n    %s\n" % (where, f.rule, f.message))
@@ -1819,6 +1918,75 @@ def main(argv):
                          "is `skills/release-pr/SKILL.md § PR body`'s, in your coord install; every "
                          "other finding names the document that owns its rule.\n")
     return 1
+
+
+def _parser():
+    """The CLI's argument parser."""
+    ap = argparse.ArgumentParser(
+        prog="pr-body-lint",
+        description="Red on a PR body that does not meet `release-pr` SKILL.md § PR body — write "
+                    "it for the software installer. The PR's title decides how much of it: one "
+                    "opening `release:` gets the full standard, any other title everything but the "
+                    "release-only section set, scope line and merge-instruction rule (the "
+                    "header's RELEASE-SCOPE block owns the split), and no title at all the full "
+                    "standard.",
+        epilog="exit: 0 = meets the standard | 1 = at least one finding | 2 = a fault (usage, "
+               "input, or a crash): no verdict", allow_abbrev=False)
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--body-file", help="read the body from this path (`-` for stdin)")
+    src.add_argument("--env", help="read the body from this ENVIRONMENT VARIABLE (CI: pass "
+                                   "${{ github.event.pull_request.body }} through `env:`)")
+    ap.add_argument("--author-type-env",
+                    help="read the PR AUTHOR'S ACCOUNT TYPE from this ENVIRONMENT VARIABLE (CI: "
+                         "pass ${{ github.event.pull_request.user.type }} through `env:`). The "
+                         "exact value `Bot` exempts the body from an ABSENT `Built:`, "
+                         "`**Coordinated in:**` and `Origin:` line (with the `Design-approved:` an "
+                         "agent-originated origin needs), and from NOTHING else: a `Built:` line "
+                         "it does carry is still held to the canonical set. Every other value "
+                         "— including an unset variable — is not a bot and those rows are required, "
+                         "which is also what happens when this flag is absent")
+    ttl = ap.add_mutually_exclusive_group()
+    ttl.add_argument("--title",
+                     help="the PR's TITLE, literally — what an author passes before `gh pr "
+                          "create --title`. A title opening `release:` is a release PR")
+    ttl.add_argument("--title-env",
+                     help="read the PR's TITLE from this ENVIRONMENT VARIABLE (CI: pass "
+                          "${{ github.event.pull_request.title }} through `env:`, for the "
+                          "injection reason `--env` states). With neither flag, or with an unset "
+                          "variable, the body is judged as a RELEASE PR body — the full standard")
+    ap.add_argument("--label", default="PR body",
+                    help="what to call the body in the output (default: %(default)s)")
+    ap.add_argument("--json", action="store_true",
+                    help="emit the result as JSON on stdout (the review path's transport)")
+    return ap
+
+
+def main(argv):
+    args = _parser().parse_args(argv)
+
+    try:
+        body = read_body(args)
+    except ValueError as exc:
+        sys.stderr.write("pr-body-lint: %s\n" % exc)
+        return 2
+
+    author_type = read_author_type(args)
+    title = read_title(args)
+    release = judged_as_release(title)
+    # Read only for a release PR — the one run whose verdict it can change — so a non-release PR's
+    # outcome does not depend on the file at all, a malformed one included.
+    try:
+        release_headings = read_release_headings() if release else ()
+    except ValueError as exc:
+        sys.stderr.write("pr-body-lint: %s\n" % exc)
+        return 2
+    found = findings(body, author_type, title, release_headings)
+    if args.json:
+        _write_json(args.label, body, author_type, title, release_headings, found)
+        return 1 if found else 0
+
+    _write_scope_notes(author_type, title, release, release_headings)
+    return _write_verdict(args.label, release, found)
 
 
 if __name__ == "__main__":

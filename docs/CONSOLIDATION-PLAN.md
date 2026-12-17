@@ -441,14 +441,16 @@ The stage would have made `promote-released-cards` source `_kb-board-lib.sh` and
 It is recommended **dropped**, and the reasoning is worth keeping because it is the strongest
 argument in the program *against* consolidation:
 
-- **`release-pr-body` was already dropped from it.** Zero HTTP calls; only `require_value` overlaps
-  the lib. Giving a self-contained, network-free, git-only tool a hard dependency on a large lib —
+- **`release-pr-body` was already dropped from it.** It makes no kanban call. Its GitHub
+  GraphQL requests (one per 100 commits of the range, and the same again for any commits from before
+  the range that a revert in it takes back) are ones the lib has no function for; only `require_value` overlaps
+  the lib. Giving a self-contained tool a hard dependency on a large lib —
   plus a co-vendoring obligation — to dedup **one line** is the wrong trade.
   ⚑ **Not the same trade as card#11602, which is recorded here so it is not read as a revival.**
   `promote-released-cards` still sources nothing. It now asks its sibling `release-pr-body
   --classify-commits` which commits in a range ship — the sibling-delegation shape
   `release-tag-check` already uses for `--tag` — because "which PR is this commit, and did a revert
-  take it back" is a git-only rule whose two copies had already diverged (promote read trailing
+  take it back" is one rule whose two copies had already diverged (promote read trailing
   `(#N)` only and no revert at all; the generator read the last `(#N)` and git's revert line), and
   the mover is the copy that writes. The cost is one co-vendored file on the range-derived path,
   stated in `docs/INSTALL.md` §6b. The framework's `templates/release/` mirror does NOT yet meet
@@ -513,7 +515,7 @@ a recommendation — a recommendation is a thing a later session re-opens from t
 **Dropped on the reasoning already recorded above, unchanged.** Nothing new was measured to reach this;
 the four arguments were already sufficient and are restated here only as the decision's basis:
 the trade buys **one deduplicated line** and sells a hard lib dependency plus a co-vendoring obligation
-onto a network-free, git-only tool; the retry is a **restructure, not a knob**; a knob honored only by
+onto a tool that makes no kanban call; the retry is a **restructure, not a knob**; a knob honored only by
 `kb_api` leaves two other fetchers unprotected; and dropping promote's 0-visible-cards refusal would
 turn a lost-membership token into `0 moved` and **exit 0** — trading a live guard for tidiness.
 

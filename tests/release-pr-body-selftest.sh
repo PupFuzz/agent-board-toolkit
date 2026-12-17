@@ -34,6 +34,11 @@ g() { git -c init.defaultBranch=main -c commit.gpgsign=false -c tag.gpgsign=fals
 
 _mktmp_scratch; T="$TMP"   # T keeps the fixture's short name; the prelude owns cleanup
 
+# GitHub's answer to "which pull request is this commit", from the fixture repo each case runs in.
+# shellcheck source=/dev/null
+source "$HERE/_gh-own-pr-stub.sh"
+gh_own_pr_stub "$T/gh"
+
 # --- fixture: origin + seed (drives the "remote" side) -----------------------
 g init --bare -q "$T/origin.git"
 g -C "$T/origin.git" symbolic-ref HEAD refs/heads/main
@@ -498,12 +503,29 @@ _xerr() { # → "rc=N|<stderr+stdout>" for the refusal cases
   printf 'rc=%s|%s\n' "$rc" "$o"
 }
 
-# (1) CONTROL — with NO key, resolution is exactly what it always was, malformation included.
-# This asserts the defect's own output on purpose: it is what proves the fallback path was not
-# touched, and it is the line that would red if the fix had "helpfully" narrowed the regex path.
+# (1) With NO key the whole match is the version, and it is not a version number: refused, naming
+# the value and the key that fixes it, with no body written (card#15178).
 _xcfg
-contains "no key ⇒ the version_regex path is unchanged, whole match and all" \
-  "$(printf '%s\n' "$(_xbody)" | head -1)" "release PR — v'version' => '0.43.0'.**"
+eq "no key ⇒ a version_regex that matches surrounding text is refused" "rc=2" "$(_xbody)"
+xr="$(_xerr)"
+contains "…naming the value"           "$xr" "the resolved version ''version' => '0.43.0'' is not a version number"
+contains "…and the key that fixes it"  "$xr" "set version_extract_cmd in .release-pr.json"
+for _v in "v1.2.3" "1.2.3.4.5.6" "1..2" "1.2." "latest" "1.2.3 " "1.2.3-"; do
+  eq "--version '$_v' is refused" "rc=2" "$( (cd "$W" && "$BIN" --tag --version "$_v") >/dev/null 2>&1 || echo "rc=$?")"
+done
+for _v in 7 1.2 1.2.3 1.2.3.4 1.2.3.4.5 1.2.0-rc.1 2026-11-16 1.2.3+build.5; do
+  eq "--version '$_v' is a version number" "v$_v" "$( (cd "$W" && "$BIN" --tag --version "$_v") 2>&1)"
+done
+# The example config INSTALL.md §4 tells an adopter to copy, run as shipped. The version sits in a
+# line of its own context, so a version_regex that has to match that context is refused here.
+EX="$T/example"; g init -q "$EX"; cp "$HERE/../examples/release-pr.json.example" "$EX/.release-pr.json"
+_exvf="$(jq -r '.version_file' "$EX/.release-pr.json")"; mkdir -p "$(dirname "$EX/$_exvf")"
+printf "    'version' => '1.2.3',\n" > "$EX/$_exvf"
+eq "the shipped examples/release-pr.json.example resolves a version the tool accepts" "0|v1.2.3" \
+   "$( o="$( (cd "$EX" && "$BIN" --tag) 2>&1 )" && rc=0 || rc=$?; printf '%s|%s' "$rc" "$o")"
+_xscript xbin/context.sh "printf \"%s\\n\" \"version 1.2.3\""
+_xcfg xbin/context.sh
+contains "version_extract_cmd's answer is held to the same rule" "$(_xerr)" "rc=2|release-pr-body: the resolved version 'version 1.2.3' is not a version number"
 
 # (2) THE FIX — the config names the repo's own extractor and its stdout IS the version.
 _xcfg xbin/extract-version.sh
@@ -809,6 +831,7 @@ mkdir -p "$COV/bin"
 # whole section for a reason that has nothing to do with card coverage.
 cat > "$COV/bin/curl" <<'STUB'
 #!/usr/bin/env bash
+case "$*" in *api.github.com/graphql) exec bash "$GH_OWN_PR_STUB" "$@" ;; esac
 ofile=""; wfmt=""; want=""
 for a in "$@"; do
   case "$want" in ofile) ofile="$a"; want=""; continue ;; wfmt) wfmt="$a"; want=""; continue ;; esac
@@ -1632,15 +1655,15 @@ eq "…named"                                        "true" "$(has '--base requi
 echo "== --help lists --tool-version =="
 eq "usage names the flag"                          "true" "$(has_line '#   release-pr-body --tool-version    # print the agent-board-toolkit version THIS FILE is, and exit' "$("$BIN" --help)")"
 
-echo "== the Review: sentence reports each bundled change's review record, and never blocks (card#11149) =="
-# THE CONTRACT (rt#557): one verifier call per bundled PR, `<verifier> <owner>/<repo>#<pr>`; exit 0
-# is a record, 1 is none, 2 is unmeasured, and any other exit, a timeout or a missing verifier is
-# unmeasured too. The sentence states its denominator and never folds unmeasured into either of the
-# other two. Every case asserts the EXACT sentence and rc 0: the result is reported, never gated.
+echo "== the Review: sentence reports each bundled change's review record (card#11149, card#15178) =="
+# THE CONTRACT: one verifier call per bundled PR, `<verifier> <owner>/<repo>#<pr>`; exit 0 is a
+# record, 1 is none, 2 is unmeasured. With no verifier, or one turned off, nothing is measured and
+# the sentence says so. Any other exit, a timeout, or a verifier that cannot run refuses: rc 2, no
+# body. The sentence states its denominator and never folds unmeasured into either of the other two.
 #
-# THE FIXTURE. v0.1.0 → #11, #12, #13 (RV_MID) → a commit with no PR number → a second #11 commit.
-# `v0.1.0..RV_MID` is three PRs; `v0.1.0..HEAD` adds the PR-less line (named by its short sha) and
-# a repeated PR number, which must count once — M is the bundled PRs, not the commits.
+# THE FIXTURE. v0.1.0 → #11, #12, #13 (RV_MID) → a commit with no PR number → a direct push whose
+# subject ends `(#11)`, which is not #11's merge commit. `v0.1.0..RV_MID` is three PRs;
+# `v0.1.0..HEAD` adds two changes with no pull request of their own, named by short sha.
 RV="$T/rv"; RVR="$RV/repo"; RVB="$RV/bin"; mkdir -p "$RVB"
 g init -q "$RVR"
 echo 0 > "$RVR/f"; g -C "$RVR" add f; g -C "$RVR" commit -qm "chore: init"; g -C "$RVR" tag v0.1.0
@@ -1651,6 +1674,7 @@ RV_MID="$(g -C "$RVR" rev-parse HEAD)"
 echo 4 > "$RVR/f"; g -C "$RVR" commit -qam "chore: a direct push with no pull request"
 RV_NOPR="$(g -C "$RVR" log -1 --format=%h)"
 echo 5 > "$RVR/f"; g -C "$RVR" commit -qam "fix: eleven again (#11)"
+RV_BORROW="$(g -C "$RVR" log -1 --format=%h)"
 echo '{"tag_format": "v{{version}}"}' > "$RVR/.release-pr.json"
 
 # The stub verifier: exit code per PR from RV_MAP ("11=0 12=1"), RV_DEFAULT otherwise; it sleeps
@@ -1717,17 +1741,15 @@ eq "…1 is not covered and 2 is not measured, each by name" "Review: 1 of 3 bun
 eq "…the exit-2 PR is named on stderr"                  "true" "$(has 'release-pr-body: review: #13 not measured' "$RV_ERR")"
 
 _rv "$RV_MID" RV_MAP="12=7"
-eq "unexpected exit code → rc 0"                         "0" "$RV_RC"
-eq "…exit 7 is not measured, never a record or a no"   "Review: 2 of 3 bundled changes have an independent review record; not measured: #12." "$RV_LINE"
-eq "…and stderr names the exit code"                    "true" "$(has 'release-pr-body: review: #12 not measured (the verifier exited 7)' "$RV_ERR")"
+eq "unexpected exit code → rc 2, and no body"            "2|" "$RV_RC|$RV_OUT"
+eq "…and stderr names the PR and the exit code"         "true" "$(has 'release-pr-body: the review verifier failed on #12 (exit 7)' "$RV_ERR")"
 
 RV_T0="$(date +%s)"
 _rv "$RV_MID" RV_SLOW=13 RV_SLEEP=20 RELEASE_PR_REVIEW_VERIFIER_TIMEOUT=1
 RV_SECS=$(( $(date +%s) - RV_T0 ))
-eq "a hanging verifier → rc 0"                           "0" "$RV_RC"
-eq "…the hung call is not measured"                     "Review: 2 of 3 bundled changes have an independent review record; not measured: #13." "$RV_LINE"
+eq "a verifier that times out on one PR → rc 2, and no body with a partial count" "2|" "$RV_RC|$RV_OUT"
 eq "…the generator did not wait it out (<10s of a 20s hang)" "true" "$([[ "$RV_SECS" -lt 10 ]] && echo true || echo false)"
-eq "…and stderr says it was killed"                     "true" "$(has 'release-pr-body: review: #13 not measured (the verifier was killed after 1s)' "$RV_ERR")"
+eq "…and stderr names the PR, the bound and the way out" "true|true" "$(has 'release-pr-body: the review verifier did not finish on #13 within 1s' "$RV_ERR")|$(has 'RELEASE_PR_REVIEW_VERIFIER=off' "$RV_ERR")"
 
 _rv "$RV_MID" PATH="$RV_PATH"
 eq "no verifier on PATH → rc 0"                          "0" "$RV_RC"
@@ -1739,10 +1761,8 @@ eq "…the turned-off sentence, with its denominator"     "Review: not measured 
 eq "…and the verifier on PATH was never called"        "" "$RV_CALLS"
 
 _rv "$RV_MID" RV_SLOW=all RV_SLEEP=20 RELEASE_PR_REVIEW_VERIFIER_TIMEOUT=1
-eq "a verifier that hangs on EVERY PR → rc 0"            "0" "$RV_RC"
+eq "a verifier that hangs on EVERY PR → rc 2, and no body" "2|" "$RV_RC|$RV_OUT"
 eq "…the first timeout ends the asking: only the first PR was asked, so the wait is one bound, not M" "acme/widget#11" "$RV_CALLS"
-eq "…and every PR is not measured"                      "Review: 0 of 3 bundled changes have an independent review record; not measured: #11, #12, #13." "$RV_LINE"
-eq "…the rest are named on stderr as not asked"         "true" "$(has 'release-pr-body: review: #12 not measured (not asked: the verifier timed out on #11)' "$RV_ERR")"
 
 for _bad in 0 abc; do
   _rv "$RV_MID" RELEASE_PR_REVIEW_VERIFIER_TIMEOUT="$_bad"
@@ -1791,21 +1811,22 @@ eq "…and it prints no body"                              "" "$(cat "$RV/out")"
 
 _rv HEAD
 eq "a bundled line with no PR number → rc 0"             "0" "$RV_RC"
-eq "…it is not measured, named by its short sha; a repeated PR counts once" "Review: 3 of 4 bundled changes have an independent review record; not measured: $RV_NOPR." "$RV_LINE"
-eq "…and the repeated PR is asked about once"           "$(printf 'acme/widget#%s\n' 11 12 13)" "$(printf '%s\n' "$RV_CALLS" | sort)"
+eq "…it is not reviewed, named by its short sha, and so is the commit whose subject borrows #11" "Review: 3 of 5 bundled changes have an independent review record; not reviewed (no pull request of its own): $RV_BORROW, $RV_NOPR." "$RV_LINE"
+eq "…the borrowing commit's row carries no number"      "true" "$(has_line '- fix: eleven again (#11)' "$RV_OUT")"
+eq "…and #11 is asked about once"           "$(printf 'acme/widget#%s\n' 11 12 13)" "$(printf '%s\n' "$RV_CALLS" | sort)"
 
 cp "$RVB/coord-review-verify" "$RV/override"
 _rv "$RV_MID" PATH="$RV_PATH" RELEASE_PR_REVIEW_VERIFIER="$RV/override" RV_MAP="11=1"
 eq "RELEASE_PR_REVIEW_VERIFIER=<path> is the verifier"   "Review: 2 of 3 bundled changes have an independent review record; not covered: #11." "$RV_LINE"
 
 _rv "$RV_MID" RELEASE_PR_REVIEW_VERIFIER="$RV/not-executable"
-eq "an override that is not executable → rc 0"           "0" "$RV_RC"
-eq "…every PR is not measured, and the PATH verifier is not used instead" "Review: 0 of 3 bundled changes have an independent review record; not measured: #11, #12, #13." "$RV_LINE"
+eq "an override that is not executable → rc 2, and no body" "2|" "$RV_RC|$RV_OUT"
+eq "…naming it"                                          "true" "$(has "the review verifier cannot run: '$RV/not-executable' is not an executable file" "$RV_ERR")"
 eq "…the stub on PATH was never called"                "" "$RV_CALLS"
 
 _rv "$RV_MID" GITHUB_REPOSITORY=
-eq "an empty GITHUB_REPOSITORY and no origin → rc 0"           "0" "$RV_RC"
-eq "…nothing can be asked, so nothing is measured"     "Review: 0 of 3 bundled changes have an independent review record; not measured: #11, #12, #13." "$RV_LINE"
+eq "an empty GITHUB_REPOSITORY and no origin → rc 2, and no body" "2|" "$RV_RC|$RV_OUT"
+eq "…there is no repo to ask GitHub about"               "true" "$(has 'no <owner>/<repo> to ask GitHub about' "$RV_ERR")"
 eq "…and the verifier was never called"                "" "$RV_CALLS"
 
 g -C "$RVR" remote add origin git@github.com:acme/gadget.git
@@ -1839,7 +1860,7 @@ for _u in "https://u:$RV_SECRET@git.example.com/gizmo" "https://user:$RV_SECRET@
           "https://github.com/acme/gizmo"$'\n'"/$RV_SECRET/x" "https://u:x/$RV_SECRET"$'\n''@github.com/acme/gizmo'; do
   g -C "$RVR" config remote.origin.url "$_u"
   _rv "$RV_MID" GITHUB_REPOSITORY=
-  eq "origin [$_u] names no repo" "Review: 0 of 3 bundled changes have an independent review record; not measured: #11, #12, #13." "$RV_LINE"
+  eq "origin [$_u] names no repo → rc 2" "2|true" "$RV_RC|$(has 'no <owner>/<repo> to ask GitHub about' "$RV_ERR")"
   eq "…the verifier was never called"                     "" "$RV_CALLS"
   eq "…and the credential is in no output"                "false" "$(has "$RV_SECRET" "$RV_OUT$RV_ERR$RV_CALLS")"
 done
@@ -1856,9 +1877,9 @@ echo "== a merge-train range is bundled and reviewed per PR, not per commit (car
 # listed the train's PRs as raw branch-commit subjects with no PR number, and the Review: sentence's
 # denominator counted commits. Rows and sentence are now both one unit per bundled PR.
 #
-# (a) A range with NO merge commit is byte-identical to the per-commit generator: the GOLDEN body
-# below is that generator's output over the card#11149 fixture's `v0.1.0..HEAD` (squash commits, a
-# direct push with no PR number, a repeated PR number), verifier turned off.
+# (a) A range with NO merge commit has one row per commit: the GOLDEN body below is the card#11149
+# fixture's `v0.1.0..HEAD` (squash commits, a direct push with no PR number, a direct push whose
+# subject borrows one), verifier turned off.
 _rv HEAD RELEASE_PR_REVIEW_VERIFIER=off
 RV_GOLDEN="$(cat <<EOF
 **\`dev → main\` release PR — v0.2.0.** Bundles 5 commit(s) since v0.1.0.
@@ -1868,16 +1889,16 @@ RV_GOLDEN="$(cat <<EOF
      the ONLY non-deterministic section — everything below is generated from git. -->
 
 ## Bundled (generated — do not hand-edit)
-Review: not measured for any of the 4 bundled changes (the review-record verifier is turned off on this machine).
+Review: not measured for any of the 5 bundled changes (the review-record verifier is turned off on this machine).
 
-- **#11** fix: eleven again
+- fix: eleven again (#11)
 - chore: a direct push with no pull request
 - **#13** docs: thirteen
 - **#12** fix: twelve
 - **#11** feat: eleven
 EOF
 )"
-eq "(a) squash-only range: the body is byte-identical to the per-commit generator's" "$RV_GOLDEN" "$RV_OUT"
+eq "(a) squash-only range: the whole body" "$RV_GOLDEN" "$RV_OUT"
 
 # (b)/(c) THE TRAIN FIXTURE, built on `main` from v0.1.0, first-parent oldest → newest:
 #   #21 squash · #22 squash · `Merge pull request #30` (the train) · #23 squash ·
@@ -1960,11 +1981,11 @@ eq "(b) …no raw branch commit of a numbered PR is a row of its own" "false" "$
 eq "(b) …nor the train's own raw commit, which #30 stands for" "false" "$(has 'bookkeeping' "$TR_ROWS")"
 eq "(b) …the back-merge into the train brings nothing new and is not a row; #22 is listed once" "1" "$(printf '%s\n' "$TR_ROWS" | grep -c '#22')"
 eq "(b) the Review: denominator is the bundled PRs, plus the one unit with no PR number" \
-   "Review: 11 of 12 bundled changes have an independent review record; not measured: $TR_HOT." "$RV_LINE"
+   "Review: 11 of 12 bundled changes have an independent review record; not reviewed (no pull request of its own): $TR_HOT." "$RV_LINE"
 eq "(b) …and the verifier is asked once per bundled PR" \
    "$(printf 'acme/widget#%s\n' 21 22 23 30 31 32 33 34 35 40 41)" "$(printf '%s\n' "$RV_CALLS" | sort)"
 eq "(c) a merge with no PR number that carries unnumbered commits is a row, not dropped" "true" "$(has_line "- Merge branch 'hotfix'" "$TR_ROWS")"
-eq "(c) …and stderr names it as not measured, by short sha" "true" "$(has "release-pr-body: review: $TR_HOT not measured" "$RV_ERR")"
+eq "(c) …and stderr names it as not reviewed, by short sha" "true" "$(has "release-pr-body: review: $TR_HOT not reviewed" "$RV_ERR")"
 eq "(c) a merge with no PR number whose side is only PRs is not a row: its PR is" "false" "$(has "catchup" "$TR_ROWS")"
 
 echo "== a direct-push revert is not credited to the PR it reverts (card#11587) =="
@@ -2068,8 +2089,8 @@ eq "a direct-push revert, of any depth, carries no PR number; a revert made thro
    _rvt_row "$RVT_B2" 26; _rvt_row "$RVT_B1" 25; _rvt_row "$RVT_A3"; _rvt_row "$RVT_A2"; _rvt_row "$RVT_A1"
    _rvt_row "$RVT_24" 24; _rvt_row "$RVT_23" 23; _rvt_row "$RVT_22" 22; _rvt_row "$RVT_21" 21)" "$RVT_ROWS"
 eq "…a direct-push reapply of revert-PR #29 is not credited to #29" "false" "$(has "**#29** $(g -C "$RVT" log -1 --format=%s "$RVT_E2" | sed 's/ (#29)$//')" "$RVT_ROWS")"
-eq "…the direct-push reverts and reapplies, and only those, are not measured" \
-   "Review: 14 of 21 bundled changes have an independent review record; not measured: $(_rvt_h "$RVT_M"), $(_rvt_h "$RVT_U"), $(_rvt_h "$RVT_E2"), $(_rvt_h "$RVT_C1"), $(_rvt_h "$RVT_A3"), $(_rvt_h "$RVT_A2"), $(_rvt_h "$RVT_A1")." "$RV_LINE"
+eq "…the direct-push reverts and reapplies, and only those, are not reviewed" \
+   "Review: 14 of 21 bundled changes have an independent review record; not reviewed (no pull request of its own): $(_rvt_h "$RVT_M"), $(_rvt_h "$RVT_U"), $(_rvt_h "$RVT_E2"), $(_rvt_h "$RVT_C1"), $(_rvt_h "$RVT_A3"), $(_rvt_h "$RVT_A2"), $(_rvt_h "$RVT_A1")." "$RV_LINE"
 eq "…and the verifier is asked about each bundled PR once" \
    "$(printf 'acme/widget#%s\n' 21 22 23 24 25 26 27 28 29 30 31 40 50 51)" "$(printf '%s\n' "$RV_CALLS" | sort)"
 RVT_CC="$(cd "$RVT" && "$BIN" --classify-commits --base v0.1.0 --head HEAD | awk 'BEGIN { FS = "\037" } { print $1 "|" $2 "|" $3 "|" $4 }')"
@@ -2419,10 +2440,10 @@ eq "…card#5 is withheld" "8" "$(cd "$T/rw-rebase-shal" && "$BIN" --version 0.2
 
 # A CLASSIFICATION THAT CANNOT SEARCH FAILS, IT DOES NOT SHIP: with the range the copies are searched
 # in unset, the run must stop rather than read "no copy" and ship the copy. Driven on a copy of the
-# tool whose --classify-commits path classifies `$BASE..$HEAD_REF` without setting RANGE.
+# tool whose --classify-commits path asks about and classifies `$BASE..$HEAD_REF` without setting RANGE.
 mkdir -p "$T/rw-norange"
-sed -e '/^  RANGE="\$BASE\.\.\$HEAD_REF"$/d' -e 's/^  commit_rows "\$RANGE"$/  commit_rows "$BASE..$HEAD_REF"/' "$BIN" > "$T/rw-norange/release-pr-body"; chmod +x "$T/rw-norange/release-pr-body"
-eq "fixture: the copy differs from the tool by exactly those two lines" "2|1" "$(diff "$BIN" "$T/rw-norange/release-pr-body" | grep -c '^<')|$(grep -c '^  commit_rows "\$BASE\.\.\$HEAD_REF"$' "$T/rw-norange/release-pr-body")"
+sed -e '/^  RANGE="\$BASE\.\.\$HEAD_REF"$/d' -e 's/^  \(range_prs\|commit_rows\) "\$RANGE"$/  \1 "$BASE..$HEAD_REF"/' "$BIN" > "$T/rw-norange/release-pr-body"; chmod +x "$T/rw-norange/release-pr-body"
+eq "fixture: the copy differs from the tool by exactly those three lines" "3|1" "$(diff "$BIN" "$T/rw-norange/release-pr-body" | grep -c '^<')|$(grep -c '^  commit_rows "\$BASE\.\.\$HEAD_REF"$' "$T/rw-norange/release-pr-body")"
 RW_NR_RC=0; RW_NR_OUT="$(cd "$RB" && "$T/rw-norange/release-pr-body" --classify-commits --base v0.1.0 --head HEAD 2>&1)" || RW_NR_RC=$?
 eq "RANGE unset: --classify-commits exits 2, naming why, and classifies nothing as shipped" \
    "2|true|false" "$RW_NR_RC|$(has "revert_scan needs RANGE" "$RW_NR_OUT")|$(has "shipped"$'\037'"$RB_A" "$RW_NR_OUT")"
@@ -2632,12 +2653,12 @@ _fault "fault: the row stream of commit_rows (git log --format=%H%x1f%s <range>)
 _fault "fault: merge-base --is-ancestor (a target would stop being one)"           "$RB" classify "merge-base --is-ancestor"
 _fault "fault: rev-list --parents (a merge would read as a plain commit)"          "$RB" classify "rev-list --parents"
 _fault "fault: the subject read of the scanned commit"                             "$RB" classify "log -1 --format=%s"
-_fault "fault: the body read of a revert in the row loop"                          "$RB" classify "log -1 --format=%b"
 _fault "fault: git diff of the change a revert undoes"                             "$RR" classify "diff --no-color"
 _fault "fault: git patch-id"                                                       "$RR" classify "patch-id"
 _fault "fault: git log -p over the range (the copies' changes)"                    "$RR" classify "log --no-merges --no-color --no-ext-diff --no-renames -p"
 _fault "fault: rev-list of a reverted merge's side"                                "$MX" classify "rev-list --no-merges"
 _fault "fault: the body path's range listing (reverted_lines)"                     "$RB" body     "rev-list v0.1.0..HEAD"
+_fault "fault: the body path's read of a commit's body"                            "$RB" body     "log -1 --format=%b"
 _fault "fault: the body path's short sha"                                          "$RB" body     "--short"
 _fault "fault: the body path's first-parent walk"                                  "$RB" body     "--first-parent"
 _fault "fault: the body path's reverted-merge side from before the range"          "$M1" body     "--no-merges --reverse"
@@ -2751,5 +2772,111 @@ eq "…and its header names the declared tag"                    "true"  "$(has 
 tfrun --version 0.3.0 --manifest --head main
 eq "--manifest with the base defaulted reads the same range"   "0|DL-3
 DL-2" "$rc|$TFOUT"
+
+echo "== a commit is a pull request only when GitHub records it as the merge commit (card#15178) =="
+# THE DEFECT: a release-only commit whose subject ended `(#N)` was credited to #N, so the body
+# counted it as reviewed. THE FIXTURE, oldest → newest: #11 (squash) · #12 (a merge commit whose
+# side commits carry no number) · `release: cut (#12)`, a direct push · `fix: copied (#13)`, whose
+# number no commit GitHub knows as #13's merge commit holds; #13 was never merged here.
+OP="$T/own-pr"; g init -q "$OP"
+_opc() { echo "$RANDOM" >> "$OP/$1"; g -C "$OP" add "$1"; g -C "$OP" commit -qm "$2"; }
+_opc f "chore: init"; g -C "$OP" tag v0.1.0
+_opc a "feat: eleven card#1 (#11)"; OP_11="$(g -C "$OP" rev-parse HEAD)"
+g -C "$OP" checkout -qb side; _opc b "wip: one"; _opc b "wip: two"; g -C "$OP" checkout -q main
+g -C "$OP" merge -q --no-ff side -m "Merge pull request #12 from acme/side" -m "feat: twelve"
+OP_GOOD="$(g -C "$OP" rev-parse HEAD)"
+_opc c "release: cut (#12)"; OP_REL="$(g -C "$OP" rev-parse HEAD)"
+echo '{"tag_format": "v{{version}}","card_token_regex":"card#[0-9]+","artifacts":["CHANGELOG.md → {{version}}"]}' > "$OP/.release-pr.json"
+# _op <head> [VAR=value ...] — a body run over v0.1.0..<head>. Sets OP_RC, OP_OUT, OP_ERR.
+_op() {
+  local head="$1"; shift; OP_RC=0
+  ( cd "$OP" && env -u RELEASE_PR_REVIEW_VERIFIER PATH="$RVB:$RV_PATH" RV_LOG="$T/op.log" "$@" \
+      "$BIN" --version 0.2.0 --base v0.1.0 --head "$head" ) >"$T/op.out" 2>"$T/op.err" || OP_RC=$?
+  OP_OUT="$(cat "$T/op.out")"; OP_ERR="$(cat "$T/op.err")"
+}
+_op "$OP_GOOD"
+eq "a correct release, a squash merge and a merge-commit PR: the whole body, rc 0" "0|$(cat <<'EOF'
+**`dev → main` release PR — v0.2.0.** Bundles 3 commit(s) since v0.1.0.
+
+## Highlights
+<!-- AUTHOR: write the 1–3 human-readable highlights of this release here. This is
+     the ONLY non-deterministic section — everything below is generated from git. -->
+
+## Bundled (generated — do not hand-edit)
+Review: 2 of 2 bundled changes have an independent review record.
+
+- **#12** feat: twelve
+- **#11** (`card#1`) feat: eleven card#1
+
+## Release artifacts
+- [ ] CHANGELOG.md → 0.2.0
+
+<!-- release-manifest:shipped-cards=1 -->
+EOF
+)" "$OP_RC|$OP_OUT"
+_op "$OP_REL"
+eq "a release-only commit whose subject ends in a merged PR's number is not credited to it" \
+   "Review: 2 of 3 bundled changes have an independent review record; not reviewed (no pull request of its own): $(g -C "$OP" rev-parse --short "$OP_REL")." \
+   "$(printf '%s\n' "$OP_OUT" | grep '^Review:')"
+eq "…and its row carries no number" "true" "$(has_line '- release: cut (#12)' "$OP_OUT")"
+_opcc() { (cd "$OP" && env "$@" "$BIN" --classify-commits --base v0.1.0 --head "$OP_REL" 2>"$T/op.err"); }
+eq "--classify-commits gives it no pull request either, and still credits the squash" "shipped|+shipped|11" \
+   "$(_opcc A=b | awk -v r="$OP_REL" -v s="$OP_11" 'BEGIN { FS = "\037" } $2 == r { a = $1 "|" $3 } $2 == s { b = $1 "|" $3 } END { print a "+" b }')"
+
+echo "== GitHub not answering is a refusal, never \"no pull request\" (card#15178) =="
+# _opref <label> <needle> [VAR=value ...] — both modes refuse at rc 2 with nothing on stdout, in one line.
+_opref() {
+  local lab="$1" needle="$2" o rc=0; shift 2
+  _op "$OP_GOOD" "$@"
+  eq "$lab: no body, rc 2, one line that says why" "2||1|true" "$OP_RC|$OP_OUT|$(grep -c . <<<"$OP_ERR")|$(has "$needle" "$OP_ERR")"
+  o="$(_opcc "$@")" || rc=$?
+  eq "…and --classify-commits the same" "2||true" "$rc|$o|$(has "$needle" "$(cat "$T/op.err")")"
+}
+_opref "no network"            "the request did not complete (curl exit 6)" GH_STUB_TRANSPORT=6
+_opref "HTTP 401"              "(HTTP 401)" GH_STUB_STATUS=401
+_opref "HTTP 404"              "(HTTP 404)" GH_STUB_STATUS=404
+_opref "a rate limit"          "(RATE_LIMITED)" 'GH_STUB_BODY={"errors":[{"type":"RATE_LIMITED","message":"x"}]}'
+_opref "a token that may not read pull requests" "(FORBIDDEN)" \
+       'GH_STUB_BODY={"data":{"repository":{"c0":null}},"errors":[{"type":"FORBIDDEN"}]}'
+_opref "a repository it cannot see" "the repository was not found" 'GH_STUB_BODY={"data":{"repository":null}}'
+_opref "an unreadable answer"  "the answer could not be parsed" 'GH_STUB_BODY=<html>'
+_opref "an empty answer"       "commit" 'GH_STUB_BODY={"data":{"repository":{}}}'
+_opref "a commit not pushed"   "commit $OP_11 is not on GitHub; push the branch that holds it" "GH_STUB_UNKNOWN=$OP_11"
+_opref "an incomplete list"    "came back incomplete" \
+       "GH_STUB_BODY=$(jq -nc '{data:{repository:([range(0;9)|{("c\(.)"):{associatedPullRequests:{totalCount:101,nodes:[]}}}]|add)}}')"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/gh/gh"; chmod +x "$T/gh/gh"
+_opref "no token anywhere"     "no GitHub token" GITHUB_TOKEN= GH_TOKEN=
+printf '#!/usr/bin/env bash\n[ "$*" = "auth token" ] && echo from-gh-login\n' > "$T/gh/gh"
+_op "$OP_GOOD" GITHUB_TOKEN= GH_TOKEN= GH_STUB_AUTH="$T/op.auth"
+eq "with neither variable set, the token is the one \`gh\` is signed in with" "0|Authorization: Bearer from-gh-login" "$OP_RC|$(cat "$T/op.auth")"
+rm -f "$T/gh/gh"
+OP_TOK='gh_SENTINEL-T0KEN-do-not-leak'
+( cd "$OP" && GITHUB_TOKEN="$OP_TOK" GH_STUB_AUTH="$T/op.auth" GH_STUB_ARGV="$T/op.argv" \
+    bash -x "$BIN" --classify-commits --base v0.1.0 --head "$OP_GOOD" ) >"$T/op.out" 2>"$T/op.err" || true
+eq "the token reaches curl on stdin, and is in no argument and no \`bash -x\` trace" "true|false|false" \
+   "$(has "$OP_TOK" "$(cat "$T/op.auth")")|$(has "$OP_TOK" "$(cat "$T/op.argv")")|$(has "$OP_TOK" "$(cat "$T/op.out" "$T/op.err")")"
+eq "--manifest and --card-manifest print no pull request, so they run with no network and no token" "0|1" \
+   "$( (cd "$OP" && GITHUB_TOKEN= GH_STUB_TRANSPORT=6 "$BIN" --version 0.2.0 --card-manifest --base v0.1.0 --head "$OP_GOOD" >"$T/op.out" 2>/dev/null; echo "$?|$(cat "$T/op.out")") )"
+
+# The cost of a long range: one request per 100 commits.
+LR="$T/long"; g init -q "$LR"
+{ printf 'commit refs/heads/main\nmark :1\ncommitter t <t@example.invalid> 1 +0000\ndata 4\ninit\n'
+  for _i in $(seq 1 201); do printf 'commit refs/heads/main\ncommitter t <t@example.invalid> %s +0000\ndata <<M\nfeat: n (#%s)\nM\n' "$((_i + 1))" "$_i"; done
+} | g -C "$LR" fast-import --quiet
+g -C "$LR" tag v0.1.0 main~201
+LR_N="$(cd "$LR" && GH_STUB_LOG="$T/long.log" "$BIN" --classify-commits --base v0.1.0 --head main | awk 'BEGIN { FS = "\037" } $3 != "" { n++ } END { print n }')"
+eq "201 commits: three requests, and every commit answered" "100 100 1|201" "$(awk '{ print $1 }' "$T/long.log" | paste -sd' ' -)|$LR_N"
+
+echo "== no code span is left open before a heading (card#15178) =="
+# WHAT THIS SHOWS AND DOES NOT. A CommonMark renderer ends a paragraph at a heading line, so the
+# swallow reported on card#14363 was not reproduced; these cells hold the shape out of the body.
+g -C "$OP" tag 'v0`1' v0.1.0
+SPAN_RC=0; SPAN_ERR="$( (cd "$OP" && "$BIN" --version 0.2.0 --base 'v0`1' --head "$OP_GOOD") 2>&1 >"$T/op.out")" || SPAN_RC=$?
+eq "a ref name with a backtick leaves a span open in the scope line: rc 2, no body" "2|" "$SPAN_RC|$(cat "$T/op.out")"
+eq "…naming the line and what to pass" "true|true" "$(has 'Bundles 3 commit(s) since v0`1.' "$SPAN_ERR")|$(has 'pass --base/--head as a name or sha without one' "$SPAN_ERR")"
+_opc d 'fix: the `half-open title (#14)'; _opc d 'fix: a `closed` one (#15)'
+_op HEAD
+eq "a merged subject with an odd backtick does not block the release: it is written escaped" \
+   "0|true|true" "$OP_RC|$(has_line '- **#14** fix: the \`half-open title' "$OP_OUT")|$(has_line '- **#15** fix: a `closed` one' "$OP_OUT")"
 
 _summary "release-pr-body-selftest"

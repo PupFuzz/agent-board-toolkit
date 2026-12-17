@@ -130,8 +130,9 @@ jobs:
         # ⛔ AND THE AUTHOR'S ACCOUNT TYPE COMES THROUGH THE SAME DOOR — IT IS A PASS-THROUGH,
         # NEVER A RULE. `user.type` is GitHub's own `User` | `Bot` | `Organization`, set from the
         # account kind and not choosable by the PR's author; the lint compares it to `Bot` and
-        # waives `Built:` / `**Coordinated in:**`, and a missing `Origin:` / `Design-approved:`,
-        # for a bot PR, because a dependency bot can declare none of them truthfully. The RULE
+        # waives a missing `Built:` / `**Coordinated in:**` / `Origin:` / `Design-approved:` line
+        # for a bot PR, because a dependency bot can declare none of them truthfully; a `Built:`
+        # line a bot PR does carry is still judged against the canonical set. The RULE
         # deliberately does NOT live here as an `if:` on this job: every adopter's copy of the lint
         # is byte-identical and needs no local fork, and the review path reads the same program.
         # If you drop this `env:` line the lint simply requires all of those rows of everyone — it
