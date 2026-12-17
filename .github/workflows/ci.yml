@@ -372,8 +372,7 @@ jobs:
         # token guard. It is exempt for THIS repo (`.promote.source` is `"*"`), which is exactly
         # why a status-only assertion would go on passing after it stopped being exempt, and why a
         # consumer copying this job would inherit a green tick for the wrong failure.
-        # `GITHUB_TOKEN` is passed empty because `require-complete` is left at its default
-        # 'false', which is what the action's own expression yields for it.
+        # `GITHUB_TOKEN` is passed empty: the run refuses before anything reads it.
         run: |
           rc=0
           out="$(tests/_composite-step-run.sh promote \

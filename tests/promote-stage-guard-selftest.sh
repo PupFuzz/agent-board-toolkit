@@ -45,6 +45,7 @@ _mktmp_scratch --home
 # shellcheck source=/dev/null
 source "$HERE/_promote-curl-stub.sh"
 promote_install_curl_stub "$TMP/bin"
+export GITHUB_REPOSITORY=acme/widget   # as on a runner: a range-derived run asks GitHub about it
 
 # --- config + board fixture -------------------------------------------------------------
 # `source: "*"` is REQUIRED as of card#8421 and is the DECLARATION that this fixture's board
