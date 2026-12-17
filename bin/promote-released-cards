@@ -353,8 +353,8 @@
 #      absent. ⛔ A GATE THAT MUST CATCH IT READS THE `<n> commits-unmeasured` SEGMENT OF THE
 #      SUMMARY LINE (present only when n > 0; also on the `nothing to do` line), NOT THE RC.
 #      A shipped commit whose subject ends `(#N)` but which GitHub records as no pull request's merge
-#      commit (a cherry-pick, a rebased copy, a direct push) is named on stderr, matched to no card by
-#      that number, and is also at 0: read the `<n> commits-uncredited` segment, on the same terms.
+#      commit (a cherry-pick, a rebased copy, a direct push) is named on stderr, unless #N's own merge
+#      is in the range too. It is matched to no card by that number, and is also at 0: read the `<n> commits-uncredited` segment, on the same terms.
 #   1  a KNOWN failure. TWO ROUTES REACH IT AND THEY ARE NOT CONDITIONAL ON THE SAME THING —
 #      the difference is the whole of what round 2 changed, so it is stated rather than implied:
 #        · a MEASURED un-applied move (`✗ … move NOT APPLIED`) — UNCONDITIONAL. Whatever else
@@ -1237,14 +1237,13 @@ else
   ROWS_RC=0
   ROWS="$(env -u KANBAN_WRITEBACK_TOKEN ${PR_REPO:+"GITHUB_REPOSITORY=$PR_REPO"} "$RPB" --classify-commits --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
   [ "$ROWS_RC" -eq 0 ] || die "$RPB --classify-commits exited $ROWS_RC over $RANGE (its reason is above) — refusing to promote from a range nothing classified. A release-pr-body older than this mover has no --classify-commits (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER${NO_REPO_HINT}"
-  SHIPPED_TEXT=""; PR_NUMS=""; UNMEASURED_N=0; UNCREDITED_N=0
+  SHIPPED_TEXT=""; PR_NUMS=""; UNMEASURED_N=0; UNCREDITED=""; UNCREDITED_N=0
   while IFS=$'\x1f' read -r rc_class rc_sha rc_pr rc_rel rc_text; do
     [ -n "$rc_sha" ] || continue
     if [ -n "$rc_text" ]; then SHIPPED_TEXT="$SHIPPED_TEXT$rc_text"$'\n'; fi
     if [ -n "$rc_pr" ]; then PR_NUMS="$PR_NUMS$rc_pr"$'\n'
     elif [[ "$rc_text" =~ \(#([0123456789]+)\)[[:space:]]*$ ]]; then
-      UNCREDITED_N=$((UNCREDITED_N + 1))
-      echo "  ⚠ $(git rev-parse --short "$rc_sha"): subject ends (#${BASH_REMATCH[1]}) but GitHub records it as no pull request's merge commit (cherry-pick, rebased copy or direct push) — no card promoted from it by that number; if #${BASH_REMATCH[1]} shipped here, promote it with --cards" >&2
+      UNCREDITED="$UNCREDITED$rc_sha $(numlist <<<"${BASH_REMATCH[1]}")"$'\n'
     fi
     case "$rc_class" in
       reverted|revert-reverted)
@@ -1260,6 +1259,13 @@ else
   done <<< "$ROWS"
   DL_NUMS="$(printf '%s' "$SHIPPED_TEXT" | grep -oiE "$REF_RE" | numlist || true)"
   PR_NUMS="$(printf '%s' "$PR_NUMS" | numlist || true)"
+  # After the loop, because #N's own merge may be a later row: then #N ships and nothing is owed.
+  while read -r rc_sha rc_pr; do
+    [ -n "$rc_sha" ] || continue
+    case $'\n'"$PR_NUMS"$'\n' in *$'\n'"$rc_pr"$'\n'*) continue ;; esac
+    UNCREDITED_N=$((UNCREDITED_N + 1))
+    echo "  ⚠ $(git rev-parse --short "$rc_sha"): subject ends (#$rc_pr) but GitHub records it as no pull request's merge commit (cherry-pick, rebased copy or direct push) — no card promoted from it by that number; if #$rc_pr shipped here, promote it with --cards" >&2
+  done <<< "$UNCREDITED"
 fi
 # An unmeasured commit is COUNTED wherever the run ends, because it exits 0 (EXIT CODES) and its refs
 # are simply absent — a gate that must catch it reads this count, not the rc.

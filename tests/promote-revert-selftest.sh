@@ -356,6 +356,10 @@ eq "…#21's card stays, and #23's and the DL card move, at rc 0" "0|false|true|
 run_in "$CP" "$PRC" --head "$CP_A"
 eq "a range of copies alone says so on its \`nothing to do\` line" "0||true" \
    "$rc|$patched|$(has "nothing to do (1 commits-uncredited: " "$out")"
+_cp i "release: cut (#23)"
+run_in "$CP" "$PRC" --base copies-only
+eq "a commit that borrows #23 beside #23's own merge is not named or counted, and #23's card moves" "0|true||false" \
+   "$rc|$(moved 2)|$(grep 'subject ends (#' <<<"$err" || true)|$(has 'commits-uncredited' "$out")"
 run_in "$OW" "$PRC" --base HEAD~1
 eq "a range with no such commit keeps the summary line it had" "0|false" "$rc|$(has 'commits-uncredited' "$out")"
 
