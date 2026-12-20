@@ -1,6 +1,6 @@
 # Versioning policy
 
-How the agent-board-toolkit is versioned, released, and tagged. Mirrors the agent-webhook-bridge and kanban-board projects' process; see [`feedback-git-workflow`](../.claude/projects/-home-kanban/memory/feedback-git-workflow.md) for the operating rule.
+How the agent-board-toolkit is versioned, released, and tagged. Mirrors the agent-webhook-bridge and kanban-board projects' process.
 
 ## The core rules
 
