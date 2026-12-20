@@ -6,6 +6,11 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Fixed
+
+- **card#15352** — **Four documentation claims now match the repo.** `README.md` pointed the token-strip parity check at the wrong section of `tests/mirror-pair-parity-selftest.sh` (it is § 7, not § 8); `VERSIONING.md` linked a file outside the repository and called step 8 of the release flow "below" when it comes before; and the `docs/UPGRADE.md` § 3 recipe's `git add` line left out `bin/_kb-board-lib.sh`, which the line above it copies.
+  - **Upgrade:** none. Documentation only.
+
 ## [0.56.0] - 2026-12-16
 
 **Minor — `release-pr-body` refuses a release body it cannot get right, and a commit counts as a pull request only when GitHub records it as that pull request's merge commit (card#15178); `kbcard create-card` refuses a malformed `twin` rule file (card#14137); the toolkit's own CI gains the `dl-traceability` check (card#14172), and its pull request template an `Origin:` line (card#14158).** The PRs in `v0.55.0..v0.56.0` that carry a change are #530, #528, #527 and #526 (with #529, a `setup-node` bump, and #525, a re-sync of the vendored `pr-body-lint`, which have no entry of their own), enumerated below and in the release PR's generated `## Bundled` table; `git log --oneline v0.55.0..v0.56.0` re-prints the range. Per `VERSIONING.md` § Bump sizing this is a **minor** on acceptance narrowings: card#15178 makes `release-pr-body` and `promote-released-cards` refuse at `rc 2` what completed at `rc 0` (and changes which pull request a commit is credited to), and card#14137 makes `kbcard create-card` refuse an edited rule file it used to accept. No new `bin/` tool is added.
