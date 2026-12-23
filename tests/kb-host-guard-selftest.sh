@@ -334,6 +334,12 @@ red 'https://ghp_FAKE&#x40;kanban.victim.corp/api'    "https://***"             
 red 'https://bot:FA&KE@kanban.victim.corp/api'        "https://***@kanban.victim.corp/api"              "CONTROL: an '&' in the password keeps the host"
 red 'https://kanban.victim.corp/api?a=1&b=2'          "https://kanban.victim.corp/api"                  "CONTROL: an '&' in the query keeps the host"
 
+echo "-- a '%' in the host part is no host name: a percent-encoded '@' leaves one there; an IPv6 zone id is exempt --"
+red 'https://ghp%40github.com/x'                      "https://***"                                     "%40 spelling the '@'"
+red 'https://[fe80::1%25eth0]:8443/api'               "https://[fe80::1%25eth0]:8443/api"               "CONTROL: an IPv6 zone id keeps its host"
+red 'https://bot:FA%25KE@kanban.victim.corp/api'      "https://***@kanban.victim.corp/api"              "CONTROL: a '%' in the password keeps the host"
+red 'https://kanban.victim.corp/api?a=%20b'           "https://kanban.victim.corp/api"                  "CONTROL: a '%' in the query keeps the host"
+
 echo "-- a non-numeric 'port' is not a port: no host is printed; an IPv6 literal is exempt --"
 red "https://kanban.victim.corp:FAKEPW/api"           "https://***"                                     "a non-numeric port"
 red "https://[::1]:8443/api"                          "https://[::1]:8443/api"                          "CONTROL: an IPv6 literal with a port is unchanged"

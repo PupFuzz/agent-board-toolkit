@@ -922,7 +922,8 @@ eq "by name: a caller variable named \`body\` is read, and masked" \
 unset body
 # Addresses that end, or escape, where a shorter match would stop and print the rest: an escaped
 # quote, a raw `<` or `'`, the `\\/` and `\u002f` spellings of the slashes, and an escaped or
-# entity-spelt `@` inside the authority, which prints no host rather than the userinfo as one.
+# entity-spelt or percent-encoded `@` inside the authority, which prints no host rather than the
+# userinfo as one; an IPv6 zone id and a `%` in the password or query keep the host.
 RR_X_BODIES=('{"u":"https://h.example/api?t=ab\"FAKEQ2"}'
              '{"u":"https://bot:FA\"KEPW@h.example/api"}'
              'see https://h.example/api?t=a<FAKEQ3 now'
@@ -933,13 +934,19 @@ RR_X_BODIES=('{"u":"https://h.example/api?t=ab\"FAKEQ2"}'
              '{"u":"https:\/\/ghp_FAKE\\u0040github.com\/x"}'
              '{"u":"https:\\/\\/bot:1234\\u0040h.example\\/api"}'
              'see https://ghp_FAKE&#64;github.com/x'
-             'see https://ghp_FAKE&#x40;github.com/x')
+             'see https://ghp_FAKE&#x40;github.com/x'
+             'see https://ghp_FAKE%40github.com/x'
+             'see https://[fe80::1%25eth0]:8443/api now'
+             'see https://bot:FA%25KE@h.example/api now'
+             'see https://h.example/api?a=%20b now')
 RR_X_WANT=('{"u":"https://h.example/…"}'   '{"u":"https://***"}'
            'see https://h.example/… now'    'see https://h.example/… now'
            '{"u":"https://***@h.example/…"}' '{"u":"https://***@h.example/…"}'
            'see https://***'                '{"u":"https://***"}'
            '{"u":"https://***"}'            'see https://***'
-           'see https://***')
+           'see https://***'                'see https://***'
+           'see https://[fe80::1%25eth0]:8443/… now'
+           'see https://***@h.example/… now' 'see https://h.example/… now')
 for _i in "${!RR_X_BODIES[@]}"; do
     _p="$(_rr_promote 422 "${RR_X_BODIES[$_i]}")"; _k="$(kb_render_refusal 422 "${RR_X_BODIES[$_i]}")"
     eq "the two renders are byte-identical [${RR_X_BODIES[$_i]}]" "$_p" "$_k"

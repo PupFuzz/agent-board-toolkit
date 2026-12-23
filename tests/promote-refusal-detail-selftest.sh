@@ -288,6 +288,18 @@ eq "an HTML-entity '@' (&#64;) prints no host" \
 eq "an HTML-entity '@' (&#x40;) prints no host" \
    'HTTP 422, server said: see https://***' \
    "$(detail 422 'see https://ghp_SECRET&#x40;github.com/x')"
+eq "a percent-encoded '@' (%40) prints no host" \
+   'HTTP 422, server said: see https://***' \
+   "$(detail 422 'see https://ghp%40github.com/x')"
+eq "CONTROL: an IPv6 zone id keeps its host" \
+   'HTTP 422, server said: see https://[fe80::1%25eth0]:8443/… now' \
+   "$(detail 422 'see https://[fe80::1%25eth0]:8443/api now')"
+eq "CONTROL: a '%' in the password keeps the host" \
+   'HTTP 422, server said: see https://***@kanban.example.com/… now' \
+   "$(detail 422 'see https://bot:FA%25KE@kanban.example.com/api now')"
+eq "CONTROL: a '%' in the query keeps the host" \
+   'HTTP 422, server said: see https://kanban.example.com/… now' \
+   "$(detail 422 'see https://kanban.example.com/api?a=%20b now')"
 eq "CONTROL: an '&' after the authority keeps the host" \
    'HTTP 422, server said: see https://kanban.example.com/… now' \
    "$(detail 422 'see https://kanban.example.com/api?a=1&b=2 now')"

@@ -984,12 +984,12 @@ kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 #      a JSON string's closing quote and an HTML closing tag survive, while a quote, `<` or `'`
 #      inside the address cannot end it early. With `\u002f`, `\/` and `\\/` read as `/` and
 #      `\u0040` as `@`, the authority ends at the first `/`, `?`, `#`, `<`, `>` or `'`; any other
-#      escape inside it, or an `&` in its host (`&#64;`), prints `scheme://***`, because the
-#      escaped byte may be the `@` and what precedes it a password.
+#      escape inside it, or an `&` or `%` in its host (`&#64;`, `%40`), prints `scheme://***`,
+#      because the escaped byte may be the `@` and what precedes it a password.
 #   Text with no address and no token comes back byte-identical.
 # NOT MASKED: a credential after whitespace, an unescaped `"` or `</` inside an address; an
-# address whose `//` is spelt any other way (an HTML entity, `%2F`); a userinfo `@` spelt `%40`,
-# whose userinfo is printed as the host; a credential a server echoes outside an address.
+# address whose `//` is spelt any other way (an HTML entity, `%2F`); a credential a server echoes
+# outside an address.
 #
 # THE ONE MASK every server body this lib renders or logs goes through (card#9777), and the one
 # the lib-sourcing bins use where they quote a body themselves — `grep -n kb_mask_token bin/`
@@ -1227,8 +1227,9 @@ KB_URL_USERINFO_MASK='***'
 # '@' lands after the cut and the cut alone would return the password verbatim. The cases:
 # an '@' anywhere after the authority; a backslash, whitespace or control character anywhere;
 # an '&' in the host part, which no host name holds and which an HTML entity spelling the '@'
-# (`&#64;`, `&#x40;`) leaves there; a ':' in the host part followed by anything but digits (an
-# IPv6 literal `[...]` excepted).
+# (`&#64;`, `&#x40;`) leaves there; a '%' in the host part, which a percent-encoded '@' (`%40`)
+# leaves there; a ':' in the host part followed by anything but digits. An IPv6 literal `[...]`
+# is excepted from the last two, so a zone id (`[fe80::1%25eth0]`) keeps its host.
 #
 # WHY IT EXISTS (card#7500). `https://user:password@host/api/v3` is a SUPPORTED api_base and
 # the host guards ACCEPT it — correctly: they judge the HOST and nothing else, and
@@ -1279,7 +1280,7 @@ kb_redact_url_userinfo() {
     case "$host" in
         *\&*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;;
         \[*) ;;
-        *:*[!0123456789]*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;;
+        *%*|*:*[!0123456789]*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;;
     esac
     case "$auth" in
         *@*) auth="$KB_URL_USERINFO_MASK@$host" ;;

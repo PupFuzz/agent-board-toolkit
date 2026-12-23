@@ -712,8 +712,9 @@ host_ok() {
 # row included. A password holding a raw '/', '?' or '#' ends the authority cut early, so its
 # '@' lands after the cut and the cut alone would return the password verbatim. The cases are
 # the lib's: an '@' after the authority; a backslash, whitespace or control character
-# anywhere; an '&' in the host part (an HTML entity spelling the '@' leaves one there); a ':' in
-# the host part followed by anything but digits (IPv6 `[...]` excepted).
+# anywhere; an '&' in the host part (an HTML entity spelling the '@' leaves one there); a '%' or
+# a ':' followed by anything but digits in the host part (IPv6 `[...]` excepted from both, so a
+# zone id keeps its host).
 redact_userinfo() {
   local u="$1" scheme="" auth rest host
   # Scheme stripped only when the string actually STARTS with one: a bare `${u#*://}` matches
@@ -739,7 +740,7 @@ redact_userinfo() {
   case "$host" in
     *\&*) printf '%s***' "$scheme"; return 0 ;;
     \[*) ;;
-    *:*[!0123456789]*) printf '%s***' "$scheme"; return 0 ;;
+    *%*|*:*[!0123456789]*) printf '%s***' "$scheme"; return 0 ;;
   esac
   case "$auth" in
     *@*) auth="***@$host" ;;
