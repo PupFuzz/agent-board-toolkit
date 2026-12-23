@@ -655,3 +655,10 @@ kbcard show --task <some-id> | jq .id              # host -> the id, no error
 - **[host] ⚠ Narrowed: `kbcard create-card` refuses an edited `twin` rule file (card#14137)** with a missing key, a key of the wrong JSON type, an empty `token_ere`, a capture group in `token_ere`, or a `min_share_of_union` above 1: `rc 2`, no card created. In v0.55.0 a quoted `min_` value, an empty or capturing `token_ere`, or a percentage `min_share_of_union` was `rc 0`; a missing or non-string `token_ere` or a missing `stop_words` already failed there. **Action:** only if you edited the `twin` section of `bin/_card-text-rules.json`: write its three `min_` values as numbers without quotes, keep every key, and write any group in `token_ere` as `(?:...)`. The shipped file passes.
 - **No action for card#14172, card#14158, #529 and #525.** They change only the toolkit's own CI, pull request template and vendored lint.
 - **No `PATH` symlink loop.** No tool is added or removed.
+
+### v0.57.0
+
+- **[vendor] re-vendor `bin/kbcard` and `bin/_card-text-rules.json` together (card#15471).** This `kbcard` reads the rule file's new `description.derived_tags` entry, and `kbcard patch --description` now reads the rule file even on a board with both card-text bars off, so a `kbcard` beside an older or missing rule file refuses at `rc 2` with nothing sent.
+- **[vendor] re-vendor `bin/promote-released-cards` and `bin/_kb-board-lib.sh` (card#15467).** They now print `https://***` for an `api_base` whose host cannot be told apart from a password, and mask a quoted server answer's addresses; a copy that is not re-vendored keeps printing the old text.
+- **No action for card#15352.** It corrects documentation claims only.
+- **No `PATH` symlink loop.** No tool is added or removed.
