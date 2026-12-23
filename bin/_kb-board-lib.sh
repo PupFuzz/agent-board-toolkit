@@ -970,26 +970,54 @@ kb_debug_request() {
 # never part of a trace line, while a `$(kb_auth_header …)` inside it runs a traced command.
 kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 
-# kb_mask_token <var> <token> <text>: set the CALLER's variable <var> to <text> with every
-# occurrence of <token> — the literal bearer that went on the wire, which KB_TOKEN equals because
-# kb_token_file_read normalised it — replaced by `***`. An empty <token> masks nothing, by an
-# explicit branch rather than by trusting an empty pattern; <text> then comes back byte-identical.
+# kb_mask_token <var> <token> <text>: set the CALLER's variable <var> to <text> with
+#   1. every occurrence of <token> — the literal bearer that went on the wire, which KB_TOKEN
+#      equals because kb_token_file_read normalised it — and of its JSON (`/` as `\/`) and
+#      HTML-escaped spellings replaced by `***`. An empty <token> masks nothing here, by an
+#      explicit branch rather than by trusting an empty pattern;
+#   2. every `scheme://` address (a `\/` spelling included) re-spelt as kb_redact_url_userinfo
+#      spells it and cut after the host and port: `scheme://***@host:port/…`, or `scheme://***`
+#      where the host cannot be told from a password. An address ends at whitespace, `"`, `'`,
+#      `<`, `>` or a `\` not followed by `/`, so a JSON string's own quotes and escapes are never
+#      consumed and a masked JSON body still parses. Text with no address and no token comes
+#      back byte-identical.
+# NOT MASKED: a credential a server echoes outside a `scheme://` address.
 #
 # THE ONE MASK every server body this lib renders or logs goes through (card#9777), and the one
 # the lib-sourcing bins use where they quote a body themselves — `grep -n kb_mask_token bin/`
 # lists the sites rather than this comment restating them. A server that renders debug output echoes the
 # request's own headers into its error page (measured, card#9301), so any body can carry
-# `Authorization: Bearer <token>` verbatim. The literal token rather than a pattern scrub, for the
-# reason kb_render_refusal gives. promote-released-cards' resp_detail carries its own copy of this
-# one substitution, because it may not source the lib.
+# `Authorization: Bearer <token>` verbatim, and a server quoting the request URL hands back a
+# credential in the api base's path or query. The literal token rather than a pattern scrub, for
+# the reason kb_render_refusal gives. promote-released-cards' resp_detail carries its own copy of
+# this mask, because it may not source the lib; tests/mirror-pair-parity-selftest.sh § 8 holds
+# the two renders byte-equal.
 #
 # IT ASSIGNS BY NAME (`printf -v`) RATHER THAN PRINTING, and that is the point: `$(…)` strips
 # trailing newlines, so a printing helper would change the bytes every log line carries — the
-# fetch_board_cards body ends in the newline curl's -w marker is preceded by. It declares no
-# locals, so no caller variable name can be shadowed by one of its own. Its <token> argument is
+# fetch_board_cards body ends in the newline curl's -w marker is preceded by. Its locals carry a
+# `_kbmt_` prefix so no caller variable name is shadowed by one of them. Its <token> argument is
 # traced at the call, so a caller suspends xtrace on that line (kb_xtrace_off, card#11204).
 kb_mask_token() {
-    if [[ -n "$2" ]]; then printf -v "$1" '%s' "${3//"$2"/***}"; else printf -v "$1" '%s' "$3"; fi
+    local _kbmt_t="$3" _kbmt_v _kbmt_m _kbmt_r _kbmt_a _kbmt_out="" _kbmt_re
+    if [[ -n "$2" ]]; then
+        _kbmt_t="${_kbmt_t//"$2"/***}"
+        _kbmt_v="${2//\//"\/"}"; [[ "$_kbmt_v" == "$2" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
+        # Every replacement is quoted: since bash 5.2 an unquoted `&` in one stands for the match.
+        _kbmt_v="${2//&/"&amp;"}"; _kbmt_v="${_kbmt_v//</"&lt;"}"; _kbmt_v="${_kbmt_v//>/"&gt;"}"
+        _kbmt_v="${_kbmt_v//\"/"&quot;"}"; _kbmt_v="${_kbmt_v//\'/"&#039;"}"
+        [[ "$_kbmt_v" == "$2" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
+    fi
+    _kbmt_re="[A-Za-z][A-Za-z0-9+.-]*:\\\\?/\\\\?/([^[:space:]\"'<>\\\\]|\\\\/)*"
+    local LC_ALL=C
+    while [[ "$_kbmt_t" =~ $_kbmt_re ]]; do
+        _kbmt_m="${BASH_REMATCH[0]}"
+        _kbmt_r="$(kb_redact_url_userinfo "${_kbmt_m//\\\//\/}")"; _kbmt_a="${_kbmt_r#*://}"
+        [[ "$_kbmt_a" == "$KB_URL_USERINFO_MASK" || "$_kbmt_a" == "${_kbmt_a%%[/?#]*}" ]] \
+            || _kbmt_r="${_kbmt_r%%://*}://${_kbmt_a%%[/?#]*}/…"
+        _kbmt_out+="${_kbmt_t%%"$_kbmt_m"*}$_kbmt_r"; _kbmt_t="${_kbmt_t#*"$_kbmt_m"}"
+    done
+    printf -v "$1" '%s' "$_kbmt_out$_kbmt_t"
 }
 
 # kb_require_value <flag> <value>: returns 1 (with a diagnostic) unless a value-taking

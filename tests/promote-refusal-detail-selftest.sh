@@ -229,9 +229,35 @@ eq "…and resp_detail cuts by that NAME, not by a literal" "true" \
 # Drive the SHIPPED resp_detail directly: the bound and the mask are properties of that
 # function, and a unit drive is the only way to feed it a body megabytes long and a token
 # placed at a chosen offset.
+_adopt_fn "$PRC" redact_userinfo
 _adopt_fn "$PRC" resp_detail
 API_ERR_FILE="$TMP/detail"; API_ERR_EXCERPT_MAX="$MAX"; TOKEN="$TOKEN_VALUE"
 detail() { printf '%s\n%s' "$1" "$2" > "$API_ERR_FILE"; resp_detail; }
+
+# A server that quotes a url back: every `scheme://` address is re-spelt as redact_userinfo
+# spells it and cut after the host and port. Each expected value is a literal.
+eq "an echoed url with a password keeps its host, not the password" \
+   'HTTP 422, server said: {"m":"cannot reach https://***@kanban.example.com/…"}' \
+   "$(detail 422 '{"m":"cannot reach https://bot:FAKEPW@kanban.example.com/api/v3"}')"
+eq "…and a JSON-escaped one likewise" \
+   'HTTP 422, server said: {"u":"https://***@kanban.example.com/…"}' \
+   "$(detail 422 '{"u":"https:\/\/bot:FAKEPW@kanban.example.com\/api"}')"
+eq "a password with a raw '/' prints no host at all" \
+   'HTTP 422, server said: {"u":"https://***"}' \
+   "$(detail 422 '{"u":"https://bot:FAKE/PW@kanban.example.com/api"}')"
+eq "an echoed url loses a credential in its path and query" \
+   'HTTP 404, server said: <p>No route for https://kanban.example.com/…</p>' \
+   "$(detail 404 '<p>No route for https://kanban.example.com/FAKEPATH/api?access_token=FAKEQ</p>')"
+eq "a url with a port and no tail is unchanged" \
+   'HTTP 422, server said: see http://127.0.0.1:8080 now' \
+   "$(detail 422 'see http://127.0.0.1:8080 now')"
+# The token's escaped spellings: a server chooses how to escape the header it echoes.
+_rd_saved="$TOKEN"; TOKEN='kbwb/A&B<C>'
+eq "the JSON-escaped token is masked" \
+   'HTTP 422, server said: {"h":"Bearer ***"}' "$(detail 422 '{"h":"Bearer kbwb\/A&B<C>"}')"
+eq "the HTML-escaped token is masked" \
+   'HTTP 422, server said: <td>Bearer ***</td>' "$(detail 422 '<td>Bearer kbwb/A&amp;B&lt;C&gt;</td>')"
+TOKEN="$_rd_saved"; unset _rd_saved
 
 short='{"message":"nope"}'
 got="$(detail 422 "$short")"

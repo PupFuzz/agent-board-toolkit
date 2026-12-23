@@ -1472,18 +1472,17 @@ api() {
 # credential, and half a token no longer EQUALS $TOKEN — so the literal-match mask then finds
 # nothing and the surviving prefix is printed. Scrub, then cut.
 #
-# ⛔ WHAT IS MASKED IS $TOKEN, AND NOT THE URL USERINFO — a measured decision, not an omission.
-# The bearer token is the one secret a response body can actually come to contain: it goes out
-# in a header, and a server rendering debug output echoes request headers into its own error
-# page. MEASURED against a header-echoing server: the 422 body came back carrying
-# `"Authorization": "Bearer <the token>"` verbatim. The api_base's userinfo cannot arrive by
-# that route — curl does not put userinfo on the wire, and with api()'s explicit
-# `-H "Authorization: Bearer …"` it does not convert it into a Basic header either (measured:
-# the request line was `GET /tasks/1.json` and the only Authorization header the server saw
-# was the Bearer one), so the server cannot echo a credential it never received.
-# `redact_userinfo` is ALSO the wrong instrument for a body: it is an RFC 3986 AUTHORITY
-# parser, so handed `{"a":"b@c"}` it returns `***@c"}` — it would mangle JSON while protecting
-# nothing. The base itself is still rendered only as $API_SHOWN, unchanged.
+# WHAT IS MASKED, IN THIS ORDER, and the same mask as the lib's kb_mask_token:
+#   1. $TOKEN, and its JSON (`/` as `\/`) and HTML-escaped spellings. A server rendering debug
+#      output echoes request headers into its error page — measured: a 422 body carried
+#      `"Authorization": "Bearer <the token>"` verbatim — and it chooses how to escape them.
+#   2. Every `scheme://` address in the body (a `\/` spelling included), re-spelt as
+#      redact_userinfo spells it and cut after the host and port: `scheme://***@host:port/…`,
+#      or `scheme://***` where the host cannot be told from a password. Userinfo never goes on
+#      the wire, but a credential in the api_base's PATH or QUERY does, and a server quoting the
+#      request URL hands it back. An address ends at whitespace, `"`, `'`, `<`, `>` or a `\`
+#      not followed by `/`, so a JSON string's own quotes and escapes are never consumed.
+# NOT MASKED: a credential the server echoes outside a `scheme://` address.
 resp_detail() {
   # LC_ALL=C pins the bound to BYTES, and the pin is MEASURED to work from inside the function
   # rather than assumed: `${#s}` and `${s:0:n}` are CHARACTER operations, so a 5-character
@@ -1516,7 +1515,21 @@ resp_detail() {
   fi
   # A file holding ONLY the status line leaves status == all, i.e. the server sent no body.
   if [ "$status" = "$all" ]; then body=""; else body="${all#*$'\n'}"; fi
+  local v m r a out="" re
   body="${body//"$TOKEN"/***}"
+  v="${TOKEN//\//"\/"}"; [ "$v" = "$TOKEN" ] || body="${body//"$v"/***}"
+  # Every replacement is quoted: since bash 5.2 an unquoted `&` in one stands for the match.
+  v="${TOKEN//&/"&amp;"}"; v="${v//</"&lt;"}"; v="${v//>/"&gt;"}"
+  v="${v//\"/"&quot;"}"; v="${v//\'/"&#039;"}"
+  [ "$v" = "$TOKEN" ] || body="${body//"$v"/***}"
+  re="[A-Za-z][A-Za-z0-9+.-]*:\\\\?/\\\\?/([^[:space:]\"'<>\\\\]|\\\\/)*"
+  while [[ "$body" =~ $re ]]; do  # LC_ALL=C is the function's own `local` above
+    m="${BASH_REMATCH[0]}"
+    r="$(redact_userinfo "${m//\\\//\/}")"; a="${r#*://}"
+    case "$a" in '***') ;; *) [ "$a" = "${a%%[/?#]*}" ] || r="${r%%://*}://${a%%[/?#]*}/…" ;; esac
+    out+="${body%%"$m"*}$r"; body="${body#*"$m"}"
+  done
+  body="$out$body"
   [ -z "$_rdx" ] || set -x
   # One log LINE: newlines/tabs to spaces, then C0 controls AND DEL dropped, runs squeezed.
   # ⚠ C0 AND DEL, NOT C1 — the set below is `\000-\010\013\014\016-\037\177`, so 0x80-0x9F
