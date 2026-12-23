@@ -6,6 +6,11 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **card#15471** — **`kbcard create-card` and `kbcard patch --description` / `--description-file` tag a card `operator-directed` when its description says the operator asked for it.** The tag was added by hand, and when it was forgotten an approved pull request with green CI was refused by the approval tool until the card was tagged. When the description's `IMPACT:` kind is `REQUESTED` and its first non-empty `REQUESTED BY:` line starts with the word `operator` or `the operator` (any case; `operators-team` does not count), the card gets the tag, once, and stderr says it was added and why. It applies with `KB_MINT_BAR=off` too. The tag is only ever added: a description without the line removes nothing, and `patch --remove-tags operator-directed` beside such a description wins. On `patch` the tag rides the `add_tags` delta beside `--add-tags` / `--remove-tags`, and otherwise costs the read-merge-write `--tags` uses (one `GET`), so the card's other tags are kept. The rule is data, the new `description.derived_tags` entry of `bin/_card-text-rules.json` (still `schema_version` 1: a reader that ignores the key adds no tag), and README.md § Plain-language card text owns it and its schema note; the agent-webhook-bridge vendors the same file and reads the same entry. `tests/kbcard-selftest.sh`'s Perl reader of that section agrees with `kbcard` on the tags a set of descriptions earns.
+  - **Upgrade:** none on a host. **[vendor]** re-vendor `bin/kbcard` and `bin/_card-text-rules.json` together: this `kbcard` reads `description.derived_tags`, and a `patch --description` now reads the rule file even on a board with both card-text bars off, so without the file it is `rc 2` with nothing sent.
+
 ### Fixed
 
 - **card#15352** — **Four documentation claims now match the repo.** `README.md` pointed the token-strip parity check at the wrong section of `tests/mirror-pair-parity-selftest.sh` (it is § 7, not § 8); `VERSIONING.md` linked a file outside the repository and called step 8 of the release flow "below" when it comes before; and the `docs/UPGRADE.md` § 3 recipe's `git add` line left out `bin/_kb-board-lib.sh`, which the line above it copies.

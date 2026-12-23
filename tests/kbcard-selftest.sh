@@ -7962,6 +7962,32 @@ if ($mode eq 'descriptions') {
     }
     exit 0;
 }
+if ($mode eq 'derived') {
+    my $D = $R->{description}; my $fb = $D->{filing_bar};
+    my $lab = sub { (my $l = $_[0]) =~ s/ /$fb->{label_space_ere}/g; $D->{line_lead_ere} . $l . $fb->{label_sep_ere} };
+    for my $f (@ARGV) {
+        my $text = do { local $/; open my $fh, '<', $f or die; <$fh> };
+        my @up = map { uc } split /\n/, $text, -1;
+        my $kind = '';
+        LINE: for my $u (@up) {
+            for my $k (@{ $fb->{kinds} }) {
+                if ($u =~ rx($lab->($fb->{label}) . $k->{kind} . $fb->{kind_end_ere})) { $kind = $k->{kind}; last LINE }
+            }
+        }
+        my @tags;
+        for my $t (@{ $D->{derived_tags} // [] }) {
+            next unless $kind ne '' && $t->{kind} eq $kind;
+            my ($line) = grep { $_ =~ rx($lab->($t->{line}) . $fb->{value_ere}) } @up;
+            next unless defined $line;
+            for my $w (@{ $t->{leading_words} }) {
+                (my $wr = $w) =~ s/ /$fb->{label_space_ere}/g;
+                if ($line =~ rx($lab->($t->{line}) . $wr . $t->{word_end_ere})) { push @tags, $t->{tag}; last }
+            }
+        }
+        print join(',', @tags) || '-', "\n";
+    }
+    exit 0;
+}
 die "mode?\n";
 PERL
 # kbcard's own answer over the same inputs, from the kbcard under test, against <rules>.
@@ -7996,6 +8022,11 @@ eq "no pattern contains @, the delimiter README names for a PCRE reader" "" "$(_
 eq "the filing-bar labels and kinds are plain literal text (A-Z, 0-9, -, and spaces in a label)" "" \
    "$(jq -r '.description.filing_bar | (.label, .kinds[].requires_line // empty | select(test("^[A-Z0-9 -]+$") | not)),
              (.kinds[].kind | select(test("^[A-Z0-9-]+$") | not))' "$RULES")"
+eq "each derived tag's line and leading words are plain literal text, and its kind is a filing-bar kind" "" \
+   "$(jq -r '[.description.filing_bar.kinds[].kind] as $k | .description.derived_tags[]
+             | ((.line, .leading_words[]) | select(test("^[A-Z0-9 -]+$") | not)), (.kind | select(IN($k[]) | not))' "$RULES")"
+eq "  control: the derived-tag fields were found at all" "REQUESTED|REQUESTED BY|2" \
+   "$(jq -r '.description.derived_tags[0] | "\(.kind)|\(.line)|\(.leading_words | length)"' "$RULES")"
 
 cat > "$TMP/ctr-titles.txt" <<'CORPUS'
 Card titles follow a plain-language format
@@ -8076,7 +8107,39 @@ eq "  control: with a planted [\\.] in the line lead the bracket check flags it"
    "$(perl "$TMP/ctr-reader.pl" brackets "$(jq -r '.description.line_lead_ere' "$TMP/ctr-dplanted.json")")"
 eq "  control: …and the two readers DISAGREE on the descriptions" "false" \
    "$([[ "$(perl "$TMP/ctr-reader.pl" descriptions "$TMP/ctr-dplanted.json" "$TMP"/ctr-desc/* 2>&1)" == "$(_kbc_descs "$TMP/ctr-dplanted.json" "$TMP"/ctr-desc/* 2>&1)" ]] && echo true || echo false)"
-unset -f _ere_all _kbc_titles _kbc_descs _cd
+# description.derived_tags: the PCRE reader's tags equal kbcard's, description by description.
+mkdir -p "$TMP/ctr-dtag"
+_cdt() { printf '%s' "$2" > "$TMP/ctr-dtag/$1"; }
+_cdt 01 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator, chat 2026-10-29: "x"'
+_cdt 02 $'S.\nTechnical notes (for agents)\n**IMPACT:** requested\n> - **Requested  by:** The   Operator, chat'
+_cdt 03 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: sola-pm: "the operator may want this"'
+_cdt 04 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operators-team'
+_cdt 05 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator-bot'
+_cdt 06 $'S.\nTechnical notes (for agents)\nIMPACT: RUNTIME\nREQUESTED BY: operator'
+_cdt 07 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: sola-pm\nREQUESTED BY: operator'
+_cdt 08 $'S.\r\nTechnical notes (for agents)\r\nIMPACT: REQUESTED\r\nREQUESTED BY: operator\r\n'
+_cdt 09 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY:\nREQUESTED BY: operator'
+_cdt 10 $'IMPACT: REQUESTED\nREQUESTED BY: theoperator'
+_kbc_dtags() {    # <rules> <file>...
+    bash -c 'source "$1" >/dev/null 2>&1; KBC_TEXT_RULES="$2"; _KBC_RULES=""; shift 2
+             for f in "$@"; do
+                 d="$(cat "$f"; printf x)"; d="${d%x}"
+                 _kbc_derived_tags probe "$d" 2>/dev/null || { echo "rc:$?"; continue; }
+                 echo "${_KBC_DERIVED:--}"
+             done' _ "$BIN" "$@"
+}
+_bdt="$(_kbc_dtags "$RULES" "$TMP"/ctr-dtag/* 2>&1)"
+eq "derived tags: the PCRE reader's tags equal kbcard's" "$_bdt" "$(perl "$TMP/ctr-reader.pl" derived "$RULES" "$TMP"/ctr-dtag/* 2>&1)"
+eq "  control: kbcard tags exactly the operator cases (1, 2, 8, 9)" "1 2 8 9" \
+   "$(printf '%s\n' "$_bdt" | awk '$0 == "operator-directed" {printf "%s%d", (n++ ? " " : ""), NR}')"
+# The planted control: a [\\.] in word_end_ere means "neither backslash nor dot" to kbcard's
+# POSIX engine and "not a dot" to PCRE, and a backslash after the word tells them apart.
+_cdt 11 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator\\x'
+jq '.description.derived_tags[0].word_end_ere = "([^\\.]|$)"' "$RULES" > "$TMP/ctr-tplanted.json"
+eq "  control: …and with a planted [\\.] in word_end_ere the two readers DISAGREE" "false" \
+   "$([[ "$(perl "$TMP/ctr-reader.pl" derived "$TMP/ctr-tplanted.json" "$TMP"/ctr-dtag/* 2>&1)" == "$(_kbc_dtags "$TMP/ctr-tplanted.json" "$TMP"/ctr-dtag/* 2>&1)" ]] && echo true || echo false)"
+unset -f _ere_all _kbc_titles _kbc_descs _cd _cdt _kbc_dtags
+unset _bdt
 unset _bs_hit _pt _bt _pd _bd
 
 rm -rf "$TMP"
@@ -8101,6 +8164,9 @@ kb_stub_route() {
         "POST "*/tasks.json)                    printf '201\n%s' "$PT_CARD" ;;
         "PATCH "*/tasks/606.json)               printf '200\n%s' "$PT_CARD" ;;
         "GET "*/tasks/606.json*)                printf '200\n%s' "$PT_CARD" ;;
+        "PATCH "*/tasks/60[78].json)            printf '200\n%s' "$PT_CARD" ;;
+        "GET "*/tasks/607.json*)                printf '200\n%s' "$(jq -c '.data.id = 607 | .data.tags = ["a","b"]' <<<"$PT_CARD")" ;;
+        "GET "*/tasks/608.json*)                printf '200\n%s' "$(jq -c '.data.id = 608 | .data.tags = ["a","operator-directed"]' <<<"$PT_CARD")" ;;
         "GET "*/boards/42/custom_fields.json*)  printf '200\n%s' "$PT_FIELDS" ;;
         "GET "*/boards/43/custom_fields.json*)  printf '200\n%s' '{"data":[]}' ;;
     esac
@@ -8298,6 +8364,69 @@ eq "  control: WITHOUT the title bar's return, the same call is POSTed" "0|1" "$
 _rmut tag-guard 's/^    _kbc_tag_guard --tags "\$tags" || return 2$/    _kbc_tag_guard --tags "$tags" || :/' TG_MUT
 kb_stub_reset; rc=0; "$TG_MUT" "${PC[@]}" --name 'A plain title' --tags owner:a/b </dev/null >/dev/null 2>&1 || rc=$?
 eq "  control: WITHOUT the tag guard's return, --tags owner:a/b is POSTed" "0|1" "$rc|$(kb_stub_count POST /tasks.json)"
+echo "-- a description that says the operator asked for the card earns the operator-directed tag --"
+# README.md § Plain-language card text owns the rule; description.derived_tags of the rule file is
+# its data. dbar has the filing bar ON, dev has it OFF, and the tag follows the text on both.
+OD_TN=$'What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\n'
+OD_OP="${OD_TN}"'REQUESTED BY: operator, chat 2026-10-29: "add it"'
+_od_tags() { kb_stub_bodies "$1" "$2" | jq -c '.tags'; }
+kbc --board dbar create-card --type fr --name 'A plain title' --description "$OD_OP"
+eq "REQUESTED BY: operator, … → the card is created with the tag" '0|["type:fr","operator-directed"]' "$rc|$(_od_tags POST /tasks.json)"
+eq "  …and says so, and why" "true" \
+   "$(has "kbcard: create-card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")" "$err")"
+kbc --board dbar create-card --type fr --name 'A plain title' --description "${OD_TN}"'**REQUESTED BY:** The operator, chat 2026-10-29: "add it"'
+eq "REQUESTED BY: The operator, … (emphasised, any case) → tagged" '0|["type:fr","operator-directed"]|true' \
+   "$rc|$(_od_tags POST /tasks.json)|$(has 'starts with "the operator"' "$err")"
+kbc --board dbar create-card --type fr --name 'A plain title' --description "${OD_TN}"'REQUESTED BY: sola-pm, chat 2026-10-29: "the operator may want this"'
+eq "REQUESTED BY: sola-pm, …: \"the operator may want this\" → no tag, nothing said" '0|["type:fr"]|false' \
+   "$rc|$(_od_tags POST /tasks.json)|$(has 'operator-directed' "$err")"
+kbc --board dbar create-card --type fr --name 'A plain title' --description "${OD_TN}"'REQUESTED BY: operators-team, 2026-10-29'
+eq "REQUESTED BY: operators-team → no tag (operator must end at a word boundary)" '0|["type:fr"]' "$rc|$(_od_tags POST /tasks.json)"
+kbc --board dbar create-card --type fr --name 'A plain title' --description "${OD_TN}"'REQUESTED BY: operator-bot, 2026-10-29'
+eq "REQUESTED BY: operator-bot → no tag (a - continues the word)" '0|["type:fr"]' "$rc|$(_od_tags POST /tasks.json)"
+kbc --board dbar create-card --type fr --name 'A plain title' --description "${OD_TN}"$'REQUESTED BY: sola-pm, 2026-10-29\nREQUESTED BY: operator, 2026-10-29'
+eq "the first REQUESTED BY line decides: sola-pm first → no tag" '0|["type:fr"]' "$rc|$(_od_tags POST /tasks.json)"
+kbc --board dbar create-card --type fr --name 'A plain title' --description $'Summary.\n\nTechnical notes (for agents)\nIMPACT: RUNTIME'
+eq "IMPACT: RUNTIME with no such line → no tag" '0|["type:fr"]' "$rc|$(_od_tags POST /tasks.json)"
+kbc --board dbar create-card --type fr --name 'A plain title' --description $'Summary.\n\nTechnical notes (for agents)\nIMPACT: RUNTIME\nREQUESTED BY: operator, 2026-10-29'
+eq "IMPACT: RUNTIME beside a REQUESTED BY: operator line → no tag (the kind decides)" '0|["type:fr"]' "$rc|$(_od_tags POST /tasks.json)"
+kbc --board dbar create-card --type fr --name 'A plain title' --tags 'x, operator-directed' --description "$OD_OP"
+eq "the caller already passes --tags operator-directed → it appears once" '0|1' \
+   "$rc|$(kb_stub_bodies POST /tasks.json | jq '[.tags[] | select(test("operator-directed"))] | length')"
+_rmut od-dedupe 's/^             if any(\.\[\]; gsub(.*== \$x) then \. else/             if false then . else/' OD_MUT
+kb_stub_reset; rc=0; "$OD_MUT" --board dbar create-card --type fr --name 'A plain title' --tags 'x, operator-directed' \
+    --description "$OD_OP" </dev/null >/dev/null 2>&1 || rc=$?
+eq "  control: WITHOUT the dedupe, the same call sends it twice" '0|2' \
+   "$rc|$(kb_stub_bodies POST /tasks.json | jq '[.tags[] | select(test("operator-directed"))] | length')"
+kbc create-card --type fr --name 'A plain title' --description "$OD_OP"
+eq "KB_MINT_BAR=off (board dev) → still tagged" '0|["type:fr","operator-directed"]' "$rc|$(_od_tags POST /tasks.json)"
+kbc --board dbar patch --task 607 --description "$OD_OP"
+eq "patch --description adding the line on a card tagged a,b → a,b,operator-directed" '0|["a","b","operator-directed"]|1' \
+   "$rc|$(_od_tags PATCH /tasks/607.json)|$(kb_stub_count GET /tasks/607.json)"
+eq "  …and says so" "true" "$(has "kbcard: patch: the card gets the tag 'operator-directed'" "$err")"
+kbc --board dbar patch --task 608 --description $'Summary.\n\nTechnical notes (for agents)\nIMPACT: RUNTIME'
+eq "patch --description without the line on a card that has the tag → tags untouched (no tag write, no read)" '0|null|0' \
+   "$rc|$(_od_tags PATCH /tasks/608.json)|$(kb_stub_count GET /tasks/608.json)"
+kbc --board dbar patch --task 608 --tags c --description "$OD_OP"
+eq "patch --tags c with the line → c, the kept tags, then operator-directed" '0|["c","operator-directed"]' "$rc|$(_od_tags PATCH /tasks/608.json)"
+kbc --board dbar patch --task 607 --add-tags c --description "$OD_OP"
+eq "patch --add-tags c with the line → it rides add_tags, no read, no tags replace" '0|["c","operator-directed"]|null|0' \
+   "$rc|$(kb_stub_bodies PATCH /tasks/607.json | jq -c '.add_tags')|$(_od_tags PATCH /tasks/607.json)|$(kb_stub_count GET /tasks/607.json)"
+kbc --board dbar patch --task 608 --remove-tags operator-directed --description "$OD_OP"
+eq "patch --remove-tags operator-directed with the line → the removal wins, said once" '0|null|["operator-directed"]|1' \
+   "$rc|$(kb_stub_bodies PATCH /tasks/608.json | jq -c '.add_tags')|$(kb_stub_bodies PATCH /tasks/608.json | jq -c '.remove_tags')|$(printf '%s\n' "$err" | command grep -c 'operator-directed')"
+kbc --board dbar patch --task 607 --column backlog
+eq "  control: a patch writing no description reads no tag rule" '0|null' "$rc|$(_od_tags PATCH /tasks/607.json)"
+# The rule is the file's: a kbcard beside an edited copy tags what that copy says.
+OD_BIN="$TMP/od-edit/kbcard"; mkdir -p "$TMP/od-edit"
+cp "$(readlink -f "$BIN")" "$OD_BIN"; cp "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" "$TMP/od-edit/"
+jq '.description.derived_tags[0] |= (.tag = "planted-tag" | .leading_words = ["SOLA-PM"])' "$RULES" > "$TMP/od-edit/_card-text-rules.json"
+kb_stub_reset; rc=0; err="$("$OD_BIN" --board dbar create-card --type fr --name 'A plain title' \
+    --description "${OD_TN}"'REQUESTED BY: sola-pm, 2026-10-29' 2>&1 >/dev/null </dev/null)" || rc=$?
+eq "with the rule file's tag and words edited, the edited rule tags the card" '0|["type:fr","planted-tag"]' "$rc|$(_od_tags POST /tasks.json)"
+unset -f _od_tags
+unset OD_TN OD_OP OD_BIN OD_MUT
+
 unset -f kb_stub_route pt
 unset PT_CARD PT_FIELDS PC DB T80 RULES RE_BIN TB_MUT TG_MUT _rf_bad _re _rc _rd_sec _rd_miss _v
 
