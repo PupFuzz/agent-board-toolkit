@@ -658,6 +658,7 @@ eq "witness: next-dl's resp_excerpt was extracted with a body" "true|true" \
 eq "witness: the extraction stopped at the function (it did not swallow the caller)" "false" \
    "$(has 'spent_refusal' "$RX_SRC")"
 eval "$RX_SRC"
+_adopt_fn "$PRC" redact_userinfo
 _adopt_fn "$PRC" resp_detail
 # resp_excerpt takes the NAME of the variable holding the body (card#12177), so every row below
 # passes a name.
@@ -730,7 +731,8 @@ MP_LABELS=('plain JSON'                       'an ESC CSI erase-line sequence'
            'DEL'                              'a run of spaces'
            'leading and trailing space'       'the wire token echoed back'
            'UTF-8 that must survive intact'   'the empty body'
-           'a raw C1 CSI byte')
+           'a raw C1 CSI byte'                'an echoed url with a password'
+           'an echoed url with a query credential')
 MP_BODIES=('{"message":"nope"}'               "$(printf '{"m":"blocked\033[2Kfree"}')"
            "$(printf '{"m":"ring\007ing"}')"  "$(printf 'refusing\rnext-dl: minted DL-9999')"
            "$(printf 'line one\nline two')"   "$(printf 'a\tb')"
@@ -738,7 +740,8 @@ MP_BODIES=('{"message":"nope"}'               "$(printf '{"m":"blocked\033[2Kfre
            "$(printf 'a\177b')"               'a     b'
            '  a b  '                          '{"Authorization":"Bearer parity-stub-token"}'
            'café €50'                         ''
-           "$(printf 'a\233b')")
+           "$(printf 'a\233b')"               '{"u":"https:\/\/bot:FAKEPW@h.example\/api"}'
+           'GET https://h.example/api?access_token=FAKEQ failed')
 eq "witness: every corpus row has a label" "${#MP_LABELS[@]}" "${#MP_BODIES[@]}"
 # ⛔ THE CORPUS MUST FIT UNDER BOTH CUTS, or a long row would be truncated at two different
 # places and red as a DISAGREEMENT when the two chains actually agree. Both bounds are READ OUT OF
@@ -782,6 +785,15 @@ for _i in "${!MP_BODIES[@]}"; do
            "$([[ "$_x" == "$_b" ]] && echo true || echo false)"
     fi
 done
+# ⭐ VACUITY for the two echoed-url rows: agreement alone would pass two copies that both kept
+# the credential.
+_mp_u='{"u":"https:\/\/bot:FAKEPW@h.example\/api"}'
+eq "an echoed url keeps its host and loses its password [next-dl]" '{"u":"https://***@h.example/…"}' \
+   "$(resp_excerpt _mp_u)"
+_mp_u='GET https://h.example/api?access_token=FAKEQ failed'
+eq "an echoed url loses its path and query [next-dl]" 'GET https://h.example/… failed' \
+   "$(resp_excerpt _mp_u)"
+unset _mp_u
 unset _i _l _b _x _d _n _mp_in _mp_rows _mp_longest _mp_ndl_max
 # THE DECLARED DIVERGENCE FROM "no control bytes", asserted as a VALUE on BOTH copies rather than
 # skipped: the scrub is C0-and-DEL, so C1 (0x80-0x9F, 0x9B CSI included) SURVIVES. `resp_detail`'s
@@ -839,6 +851,7 @@ unset RX_SRC RX_NAIVE RD_SRC RD_NAIVE _mp_needle MP_LABELS MP_BODIES MP_TOKEN _m
 # never renders one — kb_api reports its own `curl failed` there — so the lib copy has no such arm
 # and no row here feeds `000`.
 echo "== the refusal render: the lib's kb_render_refusal IS promote's resp_detail, envelope and all =="
+_adopt_fn "$PRC" redact_userinfo
 _adopt_fn "$PRC" resp_detail
 API_ERR_FILE="$TMP/rr-detail"
 API_ERR_EXCERPT_MAX="$(sed -n 's/^API_ERR_EXCERPT_MAX=\([0-9][0-9]*\)$/\1/p' "$PRC")"
@@ -859,8 +872,9 @@ _rr_straddle="$(printf '%*s' "$(( API_ERR_EXCERPT_MAX - 10 ))" '' | tr ' ' 'y')$
 RR_LABELS=('a leg-refusal JSON body'          'the same body with the wire token echoed back'
            'no body at all'                   'a multi-line HTML error page'
            'an ESC sequence and a CR'         'UTF-8 that must survive intact'
-           'a body over the bound'            'a token straddling the cut')
-RR_STATUS=(422 422 403 502 409 422 422 422)
+           'a body over the bound'            'a token straddling the cut'
+           'an echoed url with a password'    'an echoed url with a path and query credential')
+RR_STATUS=(422 422 403 502 409 422 422 422 422 404)
 RR_BODIES=('{"error":"parent has open legs","open_legs":[123,456]}'
            "{\"error\":\"parent has open legs\",\"open_legs\":[123,456],\"debug\":{\"authorization\":\"Bearer $RR_TOKEN\"}}"
            ''
@@ -868,7 +882,9 @@ RR_BODIES=('{"error":"parent has open legs","open_legs":[123,456]}'
            "$(printf '{"m":"blocked\033[2Kfree\rkbcard: moved"}')"
            '{"message":"Étape refusée — café €50"}'
            "$_rr_long"
-           "$_rr_straddle")
+           "$_rr_straddle"
+           '{"error":"upstream https://bot:FAKEPW@h.example/api/v3 refused"}'
+           '<p>No route for https://h.example/FAKEPATH/api?access_token=FAKEQ</p>')
 eq "witness: every corpus row has a label and a status" "${#RR_LABELS[@]}|${#RR_LABELS[@]}" \
    "${#RR_BODIES[@]}|${#RR_STATUS[@]}"
 for _i in "${!RR_BODIES[@]}"; do
@@ -885,6 +901,12 @@ eq "the leg refusal is quoted with its status" \
    "$(kb_render_refusal 422 "${RR_BODIES[0]}")"
 eq "the echoed token is MASKED, not dropped with its field" "true" \
    "$(has '"authorization":"Bearer ***"' "$(kb_render_refusal 422 "${RR_BODIES[1]}")")"
+eq "an echoed url keeps its host and loses its password" \
+   'HTTP 422, server said: {"error":"upstream https://***@h.example/… refused"}' \
+   "$(kb_render_refusal 422 "${RR_BODIES[8]}")"
+eq "an echoed url loses its path and query" \
+   'HTTP 404, server said: <p>No route for https://h.example/…</p>' \
+   "$(kb_render_refusal 404 "${RR_BODIES[9]}")"
 eq "no body is said as such" 'HTTP 403, and the server sent no body' "$(kb_render_refusal 403 '')"
 eq "an over-bound body is cut and says so" "true" \
    "$(has "[truncated at $API_ERR_EXCERPT_MAX bytes]" "$(kb_render_refusal 422 "$_rr_long")")"
@@ -898,6 +920,49 @@ body="${RR_BODIES[1]}"
 eq "by name: a caller variable named \`body\` is read, and masked" \
    "$(kb_render_refusal 422 "${RR_BODIES[1]}")" "$(kb_render_refusal_var 422 body)"
 unset body
+# Addresses that end, or escape, where a shorter match would stop and print the rest: an escaped
+# quote, a raw `<` or `'`, the `\\/` and `\u002f` spellings of the slashes, and an escaped or
+# entity-spelt or percent-encoded `@` inside the authority, which prints no host rather than the
+# userinfo as one; an IPv6 zone id and a `%` in the password or query keep the host.
+RR_X_BODIES=('{"u":"https://h.example/api?t=ab\"FAKEQ2"}'
+             '{"u":"https://bot:FA\"KEPW@h.example/api"}'
+             'see https://h.example/api?t=a<FAKEQ3 now'
+             "see https://h.example/api?t=a'FAKEQ4 now"
+             '{"u":"https:\\/\\/bot:FAKEPW@h.example\\/api"}'
+             '{"u":"https:\u002f\u002fbot:FAKEPW@h.example\u002fapi"}'
+             'see https://ghp_FAKE\@github.com/x'
+             '{"u":"https:\/\/ghp_FAKE\\u0040github.com\/x"}'
+             '{"u":"https:\\/\\/bot:1234\\u0040h.example\\/api"}'
+             'see https://ghp_FAKE&#64;github.com/x'
+             'see https://ghp_FAKE&#x40;github.com/x'
+             'see https://ghp_FAKE%40github.com/x'
+             'see https://[fe80::1%25eth0]:8443/api now'
+             'see https://bot:FA%25KE@h.example/api now'
+             'see https://h.example/api?a=%20b now')
+RR_X_WANT=('{"u":"https://h.example/…"}'   '{"u":"https://***"}'
+           'see https://h.example/… now'    'see https://h.example/… now'
+           '{"u":"https://***@h.example/…"}' '{"u":"https://***@h.example/…"}'
+           'see https://***'                '{"u":"https://***"}'
+           '{"u":"https://***"}'            'see https://***'
+           'see https://***'                'see https://***'
+           'see https://[fe80::1%25eth0]:8443/… now'
+           'see https://***@h.example/… now' 'see https://h.example/… now')
+for _i in "${!RR_X_BODIES[@]}"; do
+    _p="$(_rr_promote 422 "${RR_X_BODIES[$_i]}")"; _k="$(kb_render_refusal 422 "${RR_X_BODIES[$_i]}")"
+    eq "the two renders are byte-identical [${RR_X_BODIES[$_i]}]" "$_p" "$_k"
+    eq "…and the address is cut after its host [${RR_X_BODIES[$_i]}]" \
+       "HTTP 422, server said: ${RR_X_WANT[$_i]}" "$_k"
+done
+# The token's JSON- and HTML-escaped spellings. The token holds `/` and `&`, so neither escaped
+# spelling equals it and each is masked only by its own step.
+TOKEN='kbwb/RR&SS<T>'; KB_TOKEN="$TOKEN"
+for _b in '{"h":"Bearer kbwb\/RR&SS<T>"}' '<td>Bearer kbwb/RR&amp;SS&lt;T&gt;</td>'; do
+    _p="$(_rr_promote 422 "$_b")"; _k="$(kb_render_refusal 422 "$_b")"
+    eq "the two renders are byte-identical [$_b]" "$_p" "$_k"
+    eq "…and the escaped token is masked [$_b]" "true|false" "$(has 'Bearer ***' "$_k")|$(has 'RR&' "$_k")"
+done
+TOKEN="$RR_TOKEN"; KB_TOKEN="$RR_TOKEN"
+unset RR_X_BODIES RR_X_WANT _b
 
 # ⭐ THE CONTROL, from the lib's end: its mask stage cut out must make a token row DISAGREE with
 # promote's and leak — otherwise the rows above are comparing two copies that could both have lost it.

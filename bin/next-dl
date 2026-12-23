@@ -509,7 +509,7 @@ dl_sequence_call() (
     # otherwise trace a body that can carry the echoed token (card#12177).
     local _ndx
     kb_xtrace_off _ndx
-    resp="$(curl -sS -w $'\n%{http_code}' -X "$method" \
+    resp="$(curl -sS -g -w $'\n%{http_code}' -X "$method" \
         -H @- -H "Accept: application/json" \
         "$api/boards/$board/$path" 2>/dev/null <<<"$(kb_xtrace_off; kb_token_file_read tok "$token_file" || tok=""; kb_auth_header "$tok")")" || {
         kb_xtrace_restore _ndx
