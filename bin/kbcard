@@ -381,9 +381,10 @@
 #     create-card (above). A patch that writes none of them is never refused for the card's old
 #     text, so `patch --column` on an old card still moves it. --remove-tags is never refused.
 #     A --description / --description-file that earns a derived tag (create-card above) adds it the
-#     way --triaged adds `triaged`: on the add_tags delta beside --add-tags / --remove-tags, else
-#     by the read-merge-write --tags uses. It is only ever added: a description without the line
-#     removes nothing, and --remove-tags naming the tag wins over the description.
+#     way --triaged adds `triaged`: on the add_tags delta beside --add-tags / --remove-tags /
+#     --partial, else by the read-merge-write --tags uses. It is only ever added: a description
+#     without the line removes nothing, and --remove-tags naming the tag wins over the description.
+#     Tags are compared after _kbc_trim_blank, as the board compares them (_kbc_tag_listed).
 #     --partial "reason" is move's --partial (above), as one more `add_tags` member: with a
 #     finished --column the card is moved and marked in the one PATCH; WITHOUT --column it marks
 #     the card where it is, after ONE read showing it is already in a finished column (rc 2 if it
@@ -1734,13 +1735,14 @@ _kbc_mint_bar() {
 # _kbc_derived_tags <verb> <description> [removed_csv]: set _KBC_DERIVED to the comma list of
 # tags the rule file's description.derived_tags says this description earns (empty for none),
 # and _KBC_DERIVED_NOTE to the lines saying which and why, for the caller to print beside its
-# write — a later refusal then says nothing about a tag it never sent. A rule matches when the description's IMPACT kind is the rule's
-# `kind` and its first non-empty `line` line's value starts with one of `leading_words`, followed
-# by `word_end_ere`. It runs whatever KB_MINT_BAR says: the tag follows from the text and
-# refuses nothing. A tag in <removed_csv> (patch --remove-tags) is the caller's explicit removal
-# and is not added. rc 2 when the rule file cannot be read.
+# write — a later refusal then says nothing about a tag it never sent. A rule matches when the
+# description's IMPACT kind is the rule's `kind` and its first non-empty `line` line's value
+# starts with one of `leading_words`, followed by `word_end_ere`. It runs whatever KB_MINT_BAR
+# says: the tag follows from the text and refuses nothing. A tag in <removed_csv> (patch
+# --remove-tags, compared by _kbc_tag_listed) is the caller's explicit removal and is not added.
+# rc 2 when the rule file cannot be read.
 _kbc_derived_tags() {
-    local verb="$1" desc="$2" removed=",${3:-},"
+    local verb="$1" desc="$2" removed="${3:-}"
     _KBC_DERIVED=""; _KBC_DERIVED_NOTE=""
     _kbc_rules || return 2
     _kbc_desc_rules
@@ -1754,7 +1756,7 @@ _kbc_derived_tags() {
         while IFS= read -r w; do
             w_re="${w// /$_KBC_D_LSPACE}"
             kb_ere_match "$_KBC_D_LINE" "${label_re}${w_re}${word_end}" || continue
-            if [[ "$removed" == *",$tag,"* ]]; then
+            if _kbc_tag_listed "$tag" "$removed"; then
                 _KBC_DERIVED_NOTE+="kbcard: $verb: $summary, but --remove-tags names '$tag', so it is removed rather than added"$'\n'
             else
                 _KBC_DERIVED="${_KBC_DERIVED:+$_KBC_DERIVED,}$tag"
@@ -2429,6 +2431,7 @@ _kbc_patch_tags() {
     else
         base="$cur"
     fi
+    [[ -z "$adds" ]] || adds="$(_kbc_tags_missing "$(jq -r 'join(",")' <<<"$base")" "$adds")"
     jq -n --argjson base "$base" \
         --arg type_alias "$type_alias" --arg type_id "$type_id" --arg adds "$adds" \
         '($base
@@ -2529,12 +2532,10 @@ cmd_create_card() {
 
     # The whole tag list is known at birth, so a plain CSV→array split is all this needs
     # (patch has to read-merge-write instead — see _kbc_patch_tags).
-    # A derived tag the caller already passed is not added a second time.
-    local tags_json=""
-    [[ -n "$tags" || -n "$_KBC_DERIVED" ]] && tags_json="$(jq -n --arg t "$tags" --arg d "$_KBC_DERIVED" \
-        '($t | if . == "" then [] else split(",") end) as $given
-         | reduce ($d | split(",") | .[]) as $x ($given;
-             if any(.[]; gsub("^[ \t\n\u000b\f\r]+|[ \t\n\u000b\f\r]+$"; "") == $x) then . else . + [$x] end)')"
+    local tags_json="" extra
+    extra="$(_kbc_tags_missing "$tags" "$_KBC_DERIVED")"
+    [[ -z "$extra" ]] || tags="${tags:+$tags,}$extra"
+    [[ -n "$tags" ]] && tags_json="$(jq -n --arg t "$tags" '$t | split(",")')"
 
     # Build the task object; the v3 write API takes task fields FLAT at the top level
     # (kanban DL-219 dropped the {task: ...} body wrapper), so the object IS the POST body.
@@ -3185,6 +3186,31 @@ _kbc_trim_blank() {
     local LC_ALL=C s="$1"
     s="${s#"${s%%[![:space:]]*}"}"
     printf '%s' "${s%"${s##*[![:space:]]}"}"
+}
+
+# _kbc_tag_listed <tag> <csv>: rc 0 when a member of the comma list <csv> equals <tag>, both
+# compared after _kbc_trim_blank. The board trims each tag before it compares two, so " x" and
+# "x" are one tag to it: an exact match here would send a tag twice, or in both add_tags and
+# remove_tags, which the board refuses 422.
+_kbc_tag_listed() {
+    local want rest="$2," m
+    want="$(_kbc_trim_blank "$1")"
+    while [[ -n "$rest" ]]; do
+        m="${rest%%,*}"; rest="${rest#*,}"
+        [[ "$(_kbc_trim_blank "$m")" == "$want" ]] && return 0
+    done
+    return 1
+}
+
+# _kbc_tags_missing <have_csv> <want_csv>: print the comma list of <want_csv>'s members that
+# _kbc_tag_listed does not find in <have_csv>, in order; empty when it finds them all.
+_kbc_tags_missing() {
+    local rest="$2," m out=""
+    while [[ -n "$rest" ]]; do
+        m="${rest%%,*}"; rest="${rest#*,}"
+        _kbc_tag_listed "$m" "$1" || out="${out:+$out,}$m"
+    done
+    printf '%s' "$out"
 }
 
 # --- reorder: rank cards WITHIN one column, and REPORT FROM WHAT CAME BACK ----------------
@@ -3902,6 +3928,7 @@ cmd_patch() {
         fi
         [[ -n "$triaged" ]] && add_tags="${add_tags:+$add_tags,}triaged"
         triaged=""
+        derived="$(_kbc_tags_missing "$add_tags" "$derived")"
         [[ -z "$derived" ]] || add_tags="${add_tags:+$add_tags,}$derived"
         derived=""
         tag_delta="$(jq -n --arg a "$add_tags" --arg r "$remove_tags" \

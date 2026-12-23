@@ -92,7 +92,7 @@
         "kind": "REQUESTED",
         "line": "REQUESTED BY",
         "leading_words": ["OPERATOR", "THE OPERATOR"],
-        "word_end_ere": "([^A-Z0-9_-]|$)"
+        "word_end_ere": "([[:space:],;:(]|$)"
       }
     ],
     "rules": [

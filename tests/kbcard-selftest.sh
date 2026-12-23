@@ -8120,6 +8120,11 @@ _cdt 07 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: sol
 _cdt 08 $'S.\r\nTechnical notes (for agents)\r\nIMPACT: REQUESTED\r\nREQUESTED BY: operator\r\n'
 _cdt 09 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY:\nREQUESTED BY: operator'
 _cdt 10 $'IMPACT: REQUESTED\nREQUESTED BY: theoperator'
+_cdt 11 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator (via sola-pm), chat'
+_cdt 12 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator\'s PM, chat'
+_cdt 13 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator\xe2\x80\x99s PM, chat'
+_cdt 14 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator.bot'
+_cdt 15 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator/sola-pm'
 _kbc_dtags() {    # <rules> <file>...
     bash -c 'source "$1" >/dev/null 2>&1; KBC_TEXT_RULES="$2"; _KBC_RULES=""; shift 2
              for f in "$@"; do
@@ -8130,11 +8135,11 @@ _kbc_dtags() {    # <rules> <file>...
 }
 _bdt="$(_kbc_dtags "$RULES" "$TMP"/ctr-dtag/* 2>&1)"
 eq "derived tags: the PCRE reader's tags equal kbcard's" "$_bdt" "$(perl "$TMP/ctr-reader.pl" derived "$RULES" "$TMP"/ctr-dtag/* 2>&1)"
-eq "  control: kbcard tags exactly the operator cases (1, 2, 8, 9)" "1 2 8 9" \
+eq "  control: kbcard tags exactly the operator cases (1, 2, 8, 9, 11)" "1 2 8 9 11" \
    "$(printf '%s\n' "$_bdt" | awk '$0 == "operator-directed" {printf "%s%d", (n++ ? " " : ""), NR}')"
 # The planted control: a [\\.] in word_end_ere means "neither backslash nor dot" to kbcard's
 # POSIX engine and "not a dot" to PCRE, and a backslash after the word tells them apart.
-_cdt 11 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator\\x'
+_cdt 16 $'S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator\\x'
 jq '.description.derived_tags[0].word_end_ere = "([^\\.]|$)"' "$RULES" > "$TMP/ctr-tplanted.json"
 eq "  control: …and with a planted [\\.] in word_end_ere the two readers DISAGREE" "false" \
    "$([[ "$(perl "$TMP/ctr-reader.pl" derived "$TMP/ctr-tplanted.json" "$TMP"/ctr-dtag/* 2>&1)" == "$(_kbc_dtags "$TMP/ctr-tplanted.json" "$TMP"/ctr-dtag/* 2>&1)" ]] && echo true || echo false)"
@@ -8393,7 +8398,7 @@ eq "IMPACT: RUNTIME beside a REQUESTED BY: operator line → no tag (the kind de
 kbc --board dbar create-card --type fr --name 'A plain title' --tags 'x, operator-directed' --description "$OD_OP"
 eq "the caller already passes --tags operator-directed → it appears once" '0|1' \
    "$rc|$(kb_stub_bodies POST /tasks.json | jq '[.tags[] | select(test("operator-directed"))] | length')"
-_rmut od-dedupe 's/^             if any(\.\[\]; gsub(.*== \$x) then \. else/             if false then . else/' OD_MUT
+_rmut od-dedupe 's/^    extra="\$(_kbc_tags_missing "\$tags" "\$_KBC_DERIVED")"$/    extra="$_KBC_DERIVED"/' OD_MUT
 kb_stub_reset; rc=0; "$OD_MUT" --board dbar create-card --type fr --name 'A plain title' --tags 'x, operator-directed' \
     --description "$OD_OP" </dev/null >/dev/null 2>&1 || rc=$?
 eq "  control: WITHOUT the dedupe, the same call sends it twice" '0|2' \
@@ -8415,6 +8420,33 @@ eq "patch --add-tags c with the line → it rides add_tags, no read, no tags rep
 kbc --board dbar patch --task 608 --remove-tags operator-directed --description "$OD_OP"
 eq "patch --remove-tags operator-directed with the line → the removal wins, said once" '0|null|["operator-directed"]|1' \
    "$rc|$(kb_stub_bodies PATCH /tasks/608.json | jq -c '.add_tags')|$(kb_stub_bodies PATCH /tasks/608.json | jq -c '.remove_tags')|$(printf '%s\n' "$err" | command grep -c 'operator-directed')"
+# The board trims each tag before it compares two, so a blank-padded spelling is the same tag.
+_od_pad() {   # <bin> — the three padded spellings, one line each: remove_tags+add_tags, tags, add_tags
+    kb_stub_reset; rc=0; "$1" --board dbar patch --task 608 --remove-tags 'triaged, operator-directed' \
+        --description "$OD_OP" </dev/null >/dev/null 2>&1 || rc=$?
+    echo "$rc|$(kb_stub_bodies PATCH /tasks/608.json | jq -c '[.add_tags, .remove_tags]')"
+    kb_stub_reset; rc=0; "$1" --board dbar patch --task 608 --tags 'x, operator-directed' \
+        --description "$OD_OP" </dev/null >/dev/null 2>&1 || rc=$?
+    echo "$rc|$(_od_tags PATCH /tasks/608.json)"
+    kb_stub_reset; rc=0; "$1" --board dbar patch --task 607 --add-tags 'c, operator-directed' \
+        --description "$OD_OP" </dev/null >/dev/null 2>&1 || rc=$?
+    echo "$rc|$(kb_stub_bodies PATCH /tasks/607.json | jq -c '.add_tags')"
+}
+_odp="$(_od_pad "$BIN")"
+eq "patch --remove-tags 'triaged, operator-directed' with the line → the removal wins: not in add_tags beside remove_tags" \
+   '0|[null,["triaged"," operator-directed"]]' "$(sed -n 1p <<<"$_odp")"
+eq "patch --tags 'x, operator-directed' with the line → the tag is sent once" '0|["x"," operator-directed"]' "$(sed -n 2p <<<"$_odp")"
+eq "patch --add-tags 'c, operator-directed' with the line → the tag is sent once" '0|["c"," operator-directed"]' "$(sed -n 3p <<<"$_odp")"
+_rmut od-trim 's/^        \[\[ "\$(_kbc_trim_blank "\$m")" == "\$want" \]\] && return 0$/        [[ "$m" == "$want" ]] \&\& return 0/' OD_MUT
+eq "  control: WITHOUT _kbc_tag_listed's trim, all three send the padded tag beside the plain one" \
+   '0|[["operator-directed"],["triaged"," operator-directed"]] 0|["x"," operator-directed","operator-directed"] 0|["c"," operator-directed","operator-directed"]' \
+   "$(_od_pad "$OD_MUT" | tr '\n' ' ' | sed 's/ $//')"
+for _odw in "operator's PM" $'operator\xe2\x80\x99s PM' operator.bot operator/sola-pm; do
+    kbc --board dbar create-card --type fr --name 'A plain title' --description "${OD_TN}REQUESTED BY: $_odw, 2026-10-29"
+    eq "REQUESTED BY: $_odw → no tag (the word ends only at a blank, , ; : ( or the line's end)" '0|["type:fr"]' "$rc|$(_od_tags POST /tasks.json)"
+done
+kbc --board dbar create-card --type fr --name 'A plain title' --description "${OD_TN}"'REQUESTED BY: operator (via sola-pm), 2026-10-29'
+eq "REQUESTED BY: operator (via sola-pm) → tagged" '0|["type:fr","operator-directed"]' "$rc|$(_od_tags POST /tasks.json)"
 kbc --board dbar patch --task 607 --column backlog
 eq "  control: a patch writing no description reads no tag rule" '0|null' "$rc|$(_od_tags PATCH /tasks/607.json)"
 # The rule is the file's: a kbcard beside an edited copy tags what that copy says.
@@ -8424,8 +8456,8 @@ jq '.description.derived_tags[0] |= (.tag = "planted-tag" | .leading_words = ["S
 kb_stub_reset; rc=0; err="$("$OD_BIN" --board dbar create-card --type fr --name 'A plain title' \
     --description "${OD_TN}"'REQUESTED BY: sola-pm, 2026-10-29' 2>&1 >/dev/null </dev/null)" || rc=$?
 eq "with the rule file's tag and words edited, the edited rule tags the card" '0|["type:fr","planted-tag"]' "$rc|$(_od_tags POST /tasks.json)"
-unset -f _od_tags
-unset OD_TN OD_OP OD_BIN OD_MUT
+unset -f _od_tags _od_pad
+unset OD_TN OD_OP OD_BIN OD_MUT _odp _odw
 
 unset -f kb_stub_route pt
 unset PT_CARD PT_FIELDS PC DB T80 RULES RE_BIN TB_MUT TG_MUT _rf_bad _re _rc _rd_sec _rd_miss _v
