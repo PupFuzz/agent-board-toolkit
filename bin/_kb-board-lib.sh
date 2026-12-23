@@ -1130,6 +1130,12 @@ KB_URL_USERINFO_MASK='***'
 # carrying NO userinfo comes back UNCHANGED, so every message about an ordinary api_base
 # reads exactly as it did before this function existed.
 #
+# ⛔ WHEN THE HOST CANNOT BE TOLD APART FROM A PASSWORD, ONLY `<scheme>$KB_URL_USERINFO_MASK`
+# COMES BACK. A password holding a raw '/', '?' or '#' ends the authority cut early, so its
+# '@' lands after the cut and the cut alone would return the password verbatim. The cases:
+# an '@' anywhere after the authority; a backslash, whitespace or control character anywhere;
+# a ':' in the host part followed by anything but digits (an IPv6 literal `[...]` excepted).
+#
 # WHY IT EXISTS (card#7500). `https://user:password@host/api/v3` is a SUPPORTED api_base and
 # the host guards ACCEPT it — correctly: they judge the HOST and nothing else, and
 # tests/kb-host-guard-selftest.sh pins that acceptance as a row. The defect was never the
@@ -1151,7 +1157,8 @@ KB_URL_USERINFO_MASK='***'
 # that cut at the last '@' anywhere in the string would rewrite that exact hostile input into
 # `***@good.host`, printing a refusal that names the host the guard was protecting as though
 # it were the one being contacted. The authority ends at the FIRST of / ? # and the userinfo
-# is what precedes the LAST '@' INSIDE it.
+# is what precedes the LAST '@' INSIDE it. That row prints no host at all (the case above),
+# which still never names good.host.
 #
 # THE WHOLE USERINFO GOES, not just the password half. A username is a credential component
 # in its own right (and is routinely an email address), and splitting at ':' to preserve it
@@ -1168,6 +1175,13 @@ kb_redact_url_userinfo() {
     fi
     auth="${u%%[/?#]*}"        # authority ends at the FIRST of / ? # (RFC 3986)
     rest="${u:${#auth}}"       # …and everything from there on is returned untouched
+    # When the host cannot be told apart from a password, print no host at all.
+    case "$rest" in *@*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;; esac
+    case "$1" in *\\*|*[[:space:][:cntrl:]]*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;; esac
+    case "${auth##*@}" in
+        \[*) ;;
+        *:*[!0123456789]*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;;
+    esac
     case "$auth" in
         *@*) auth="$KB_URL_USERINFO_MASK@${auth##*@}" ;;
     esac
@@ -1373,7 +1387,9 @@ KB_API_RC_TRANSPORT=7
 kb_api() {
     local method="$1" path="$2" body="${3:-}"
     KB_API_ERR_RESP=""
-    local args=(-sS -X "$method" -H "Accept: application/json")
+    # -g (globoff) on every curl here: with globbing on, a '[' or '{' in the path makes curl
+    # print the whole URL, userinfo included, in its "bad range" error.
+    local args=(-sS -g -X "$method" -H "Accept: application/json")
     [[ -n "${KB_CURL_MAX_TIME:-}" ]] && args+=(--max-time "$KB_CURL_MAX_TIME")
     [[ -n "$body" ]] && args+=(-H "Content-Type: application/json" --data "$body")
     local out hdr _kbx
@@ -1431,7 +1447,7 @@ kb_api() {
 # is load-bearing, not incidental.
 kb_api_status() {
     local method="$1" path="$2" body="${3:-}"
-    local args=(-sS -X "$method" -H "Accept: application/json")
+    local args=(-sS -g -X "$method" -H "Accept: application/json")
     # Honors KB_CURL_MAX_TIME for the same reason kb_api and fetch_board_cards do:
     # the knob means one thing across every fetcher in this lib, because a caller
     # cannot tell which one it reached. This is the THIRD — a parity claim that
@@ -2210,7 +2226,7 @@ fetch_board_cards() {
     # HTTP failure to curl rc 22, making a 403 token-scope failure and a 422
     # validation failure indistinguishable in the failure log. Status is captured
     # via the same -w marker kb_api uses; the body is logged/surfaced on non-2xx.
-    local curl_opts=(-sS)
+    local curl_opts=(-sS -g)
     [[ -n "${KB_CURL_MAX_TIME:-}" ]] && curl_opts+=(--max-time "$KB_CURL_MAX_TIME")
     # KB_FETCH_LOUD=1 makes a page-fetch failure observable (kbcard's list contract):
     # curl's own -S HTTP/transport error reaches stderr instead of the default quiet

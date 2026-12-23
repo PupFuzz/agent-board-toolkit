@@ -299,15 +299,32 @@ red ""                                        ""                                
 red "https://"                                "https://"                                "a scheme and nothing else"
 red "host/p?x://y"                            "host/p?x://y"                            "a schemeless string whose PATH contains '://'"
 
-echo "-- ⛔ the #4346 hostile rows have NO userinfo and must come back UNTOUCHED --"
-red "https://evil.example#@kanban.victim.corp"        "https://evil.example#@kanban.victim.corp"        "FRAGMENT split — the '@' is not in the authority"
-red "https://evil.example?@kanban.victim.corp"        "https://evil.example?@kanban.victim.corp"        "QUERY split — likewise"
-red "https://evil.example#@kanban.victim.corp/api/v3" "https://evil.example#@kanban.victim.corp/api/v3" "'#@' with a trailing path"
-red "https://evil.example:443#@kanban.victim.corp"    "https://evil.example:443#@kanban.victim.corp"    "'#@' after a :port"
+echo "-- ⛔ the #4346 hostile rows must not name kanban.victim.corp, and print NO host at all --"
+# An '@' after the authority is indistinguishable from a raw '#' / '?' / '/' inside a password
+# (the rows below), so the mask cannot keep evil.example without risking a printed credential.
+red "https://evil.example#@kanban.victim.corp"        "https://***"                                     "FRAGMENT split — the '@' is not in the authority"
+red "https://evil.example?@kanban.victim.corp"        "https://***"                                     "QUERY split — likewise"
+red "https://evil.example#@kanban.victim.corp/api/v3" "https://***"                                     "'#@' with a trailing path"
+red "https://evil.example:443#@kanban.victim.corp"    "https://***"                                     "'#@' after a :port"
 # The userinfo TRICK is the mirror image: here the '@' IS in the authority, the host is
 # evil.example, and `good.host` is a decoy the mask must remove — it is indistinguishable from
 # a real credential and reads as the trusted host to a human scanning the refusal.
 red "https://good.host@evil.example/"                 "https://***@evil.example/"                       "the userinfo TRICK — the decoy is masked, evil.example survives"
+
+echo "-- a password holding a raw '/', '#' or '?' hides the '@' from the authority cut: no host is printed --"
+red "https://bot:FAKE/PW@kanban.victim.corp/api/v3"   "https://***"                                     "a raw '/' in the password"
+red "https://bot:FAKE#PW@kanban.victim.corp/api"      "https://***"                                     "a raw '#' in the password"
+red "https://bot:FAKE?PW@kanban.victim.corp/api"      "https://***"                                     "a raw '?' in the password"
+
+echo "-- a backslash, whitespace or control character anywhere: no host is printed --"
+red 'https://bot:FA\KE@kanban.victim.corp/api'        "https://***"                                     "a backslash in the password"
+red "https://bot:FA KE@kanban.victim.corp/api"        "https://***"                                     "a space in the password"
+red $'https://kanban.victim.corp/api\nbot:FAKEPW'     "https://***"                                     "a newline after the path"
+
+echo "-- a non-numeric 'port' is not a port: no host is printed; an IPv6 literal is exempt --"
+red "https://kanban.victim.corp:FAKEPW/api"           "https://***"                                     "a non-numeric port"
+red "https://[::1]:8443/api"                          "https://[::1]:8443/api"                          "CONTROL: an IPv6 literal with a port is unchanged"
+red "https://[fe80::1]/api"                           "https://[fe80::1]/api"                           "CONTROL: an IPv6 literal without a port is unchanged"
 
 echo "== …and the guards' REFUSAL MESSAGES carry the mask, not the credential (card#7500) =="
 # The primitive above is only half the fix; the other half is that every message rendering a base
@@ -354,11 +371,16 @@ echo "-- the mask agrees with kb_url_host on WHICH host survives, on every row a
 # parser or the redactor that splits them reds here rather than in production.
 for _u in \
     "https://u:pw@kanban.victim.corp/api/v3" "https://good.host@evil.example/" \
-    "https://evil.example#@kanban.victim.corp" "https://evil.example?@kanban.victim.corp" \
     "https://u:pw@[::1]:8443/api" "https://a@b@c.victim.corp/x" \
     "u:pw@kanban.victim.corp/api" "https://kanban.victim.corp./api/v3" "" ; do
     eq "host is preserved through the mask [$_u]" \
        "$(kb_url_host "$_u")" "$(kb_url_host "$(kb_redact_url_userinfo "$_u")")"
+done
+# The '#@' / '?@' rows are the exception by design: the mask prints no host for them, so the
+# parsed host of the mask is the mask itself — never kanban.victim.corp.
+for _u in "https://evil.example#@kanban.victim.corp" "https://evil.example?@kanban.victim.corp" ; do
+    eq "no host survives the mask [$_u]" \
+       "$KB_URL_USERINFO_MASK" "$(kb_url_host "$(kb_redact_url_userinfo "$_u")")"
 done
 
 _summary "kb-host-guard-selftest"

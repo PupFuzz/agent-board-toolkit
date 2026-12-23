@@ -706,6 +706,12 @@ host_ok() {
 # has NO userinfo — the '@' is in the fragment, curl drops the fragment, the authority is
 # evil.example, and host_ok refuses it (the #4346 row). Cutting at the last '@' anywhere in
 # the string would rewrite that refusal to name good.host as the base being contacted.
+#
+# ⛔ WHEN THE HOST CANNOT BE TOLD APART FROM A PASSWORD, ONLY `<scheme>***` COMES BACK — that
+# row included. A password holding a raw '/', '?' or '#' ends the authority cut early, so its
+# '@' lands after the cut and the cut alone would return the password verbatim. The cases are
+# the lib's: an '@' after the authority; a backslash, whitespace or control character
+# anywhere; a ':' in the host part followed by anything but digits (IPv6 `[...]` excepted).
 redact_userinfo() {
   local u="$1" scheme="" auth rest
   # Scheme stripped only when the string actually STARTS with one: a bare `${u#*://}` matches
@@ -722,6 +728,13 @@ redact_userinfo() {
   fi
   auth="${u%%[/?#]*}"     # authority ends at the FIRST of / ? # (RFC 3986)
   rest="${u:${#auth}}"
+  # When the host cannot be told apart from a password, print no host at all.
+  case "$rest" in *@*) printf '%s***' "$scheme"; return 0 ;; esac
+  case "$1" in *\\*|*[[:space:][:cntrl:]]*) printf '%s***' "$scheme"; return 0 ;; esac
+  case "${auth##*@}" in
+    \[*) ;;
+    *:*[!0123456789]*) printf '%s***' "$scheme"; return 0 ;;
+  esac
   case "$auth" in
     *@*) auth="***@${auth##*@}" ;;
   esac
@@ -1099,8 +1112,9 @@ API="${API%/}"
 # THE ONLY SPELLING OF THE RESOLVED BASE THAT MAY BE RENDERED, resolved once here — after
 # the trailing-slash strip, so it is the final value — so every message below inherits the
 # redaction rather than having to remember it (card#7500). $API itself is what goes on the
-# wire; $API_SHOWN is what goes to stderr.
-API_SHOWN="$(redact_userinfo "$API")"
+# wire; $API_SHOWN is what goes to stderr. Its query and fragment are dropped too: an api_base
+# has no use for either, and either can carry a token.
+API_SHOWN="$(redact_userinfo "$API")"; API_SHOWN="${API_SHOWN%%[?#]*}"
 
 EXPECT_HOST="${KANBAN_EXPECTED_HOST:-}"; EXPECT_HOST="${EXPECT_HOST%.}"
 [ -n "$EXPECT_HOST" ] \
@@ -1425,7 +1439,9 @@ api() {
   # before it opens a connection never gets there and would leave the PREVIOUS call's body
   # behind — so resp_detail would render one card's body under another card's status.
   : > "$API_BODY_FILE"; : > "$API_ERR_FILE"
-  status="$(curl -sS --retry 5 --retry-connrefused --retry-max-time 60 \
+  # -g (globoff): with globbing on, a '[' or '{' in the path makes curl print the whole URL,
+  # userinfo included, in its "bad range" error.
+  status="$(curl -sS -g --retry 5 --retry-connrefused --retry-max-time 60 \
                  -o "$API_BODY_FILE" -w '%{http_code}' \
                  -H @- -H "Accept: application/json" "$@" \
                  <<<"$AUTH_HEADER")" || rc=$?
