@@ -229,9 +229,90 @@ eq "…and resp_detail cuts by that NAME, not by a literal" "true" \
 # Drive the SHIPPED resp_detail directly: the bound and the mask are properties of that
 # function, and a unit drive is the only way to feed it a body megabytes long and a token
 # placed at a chosen offset.
+_adopt_fn "$PRC" redact_userinfo
 _adopt_fn "$PRC" resp_detail
 API_ERR_FILE="$TMP/detail"; API_ERR_EXCERPT_MAX="$MAX"; TOKEN="$TOKEN_VALUE"
 detail() { printf '%s\n%s' "$1" "$2" > "$API_ERR_FILE"; resp_detail; }
+
+# A server that quotes a url back: every `scheme://` address is re-spelt as redact_userinfo
+# spells it and cut after the host and port. Each expected value is a literal.
+eq "an echoed url with a password keeps its host, not the password" \
+   'HTTP 422, server said: {"m":"cannot reach https://***@kanban.example.com/…"}' \
+   "$(detail 422 '{"m":"cannot reach https://bot:FAKEPW@kanban.example.com/api/v3"}')"
+eq "…and a JSON-escaped one likewise" \
+   'HTTP 422, server said: {"u":"https://***@kanban.example.com/…"}' \
+   "$(detail 422 '{"u":"https:\/\/bot:FAKEPW@kanban.example.com\/api"}')"
+eq "a password with a raw '/' prints no host at all" \
+   'HTTP 422, server said: {"u":"https://***"}' \
+   "$(detail 422 '{"u":"https://bot:FAKE/PW@kanban.example.com/api"}')"
+eq "an echoed url loses a credential in its path and query" \
+   'HTTP 404, server said: <p>No route for https://kanban.example.com/…</p>' \
+   "$(detail 404 '<p>No route for https://kanban.example.com/FAKEPATH/api?access_token=FAKEQ</p>')"
+eq "a url with a port and no tail is unchanged" \
+   'HTTP 422, server said: see http://127.0.0.1:8080 now' \
+   "$(detail 422 'see http://127.0.0.1:8080 now')"
+# Everything after the host and port is dropped, up to whitespace, an unescaped `"` or `</`, so
+# a quote, `<` or `'` inside the address does not end it early.
+eq "an escaped quote inside the query does not end the address" \
+   'HTTP 422, server said: {"u":"https://kanban.example.com/…"}' \
+   "$(detail 422 '{"u":"https://kanban.example.com/api?t=ab\"FAKEQ2"}')"
+eq "an escaped quote inside the password prints no host" \
+   'HTTP 422, server said: {"u":"https://***"}' \
+   "$(detail 422 '{"u":"https://bot:FA\"KEPW@kanban.example.com/api"}')"
+eq "a raw '<' inside the query does not end the address" \
+   'HTTP 422, server said: see https://kanban.example.com/… now' \
+   "$(detail 422 'see https://kanban.example.com/api?t=a<FAKEQ3 now')"
+eq "a raw \"'\" inside the query does not end the address" \
+   'HTTP 422, server said: see https://kanban.example.com/… now' \
+   "$(detail 422 "see https://kanban.example.com/api?t=a'FAKEQ4 now")"
+eq "a double-escaped address is matched" \
+   'HTTP 422, server said: {"u":"https://***@kanban.example.com/…"}' \
+   "$(detail 422 '{"u":"https:\\/\\/bot:FAKEPW@kanban.example.com\\/api"}')"
+eq "a \\u002f-escaped address is matched" \
+   'HTTP 422, server said: {"u":"https://***@kanban.example.com/…"}' \
+   "$(detail 422 '{"u":"https:\u002f\u002fbot:FAKEPW@kanban.example.com\u002fapi"}')"
+# An escaped or entity-spelt `@` inside the authority must not end it before the `@`: the
+# userinfo would print as the host. Each prints no host at all.
+eq "an escaped '@' prints no host" \
+   'HTTP 422, server said: see https://***' \
+   "$(detail 422 'see https://ghp_SECRET\@github.com/x')"
+eq "a twice-escaped \\u0040 prints no host" \
+   'HTTP 422, server said: {"u":"https://***"}' \
+   "$(detail 422 '{"u":"https:\/\/ghp_SECRET\\u0040github.com\/x"}')"
+eq "a twice-escaped \\u0040 in a double-escaped address prints no host" \
+   'HTTP 422, server said: {"u":"https://***"}' \
+   "$(detail 422 '{"u":"https:\\/\\/bot:1234\\u0040kanban.example\\/api"}')"
+eq "an HTML-entity '@' (&#64;) prints no host" \
+   'HTTP 422, server said: see https://***' \
+   "$(detail 422 'see https://ghp_SECRET&#64;github.com/x')"
+eq "an HTML-entity '@' (&#x40;) prints no host" \
+   'HTTP 422, server said: see https://***' \
+   "$(detail 422 'see https://ghp_SECRET&#x40;github.com/x')"
+eq "a percent-encoded '@' (%40) prints no host" \
+   'HTTP 422, server said: see https://***' \
+   "$(detail 422 'see https://ghp%40github.com/x')"
+eq "CONTROL: an IPv6 zone id keeps its host" \
+   'HTTP 422, server said: see https://[fe80::1%25eth0]:8443/… now' \
+   "$(detail 422 'see https://[fe80::1%25eth0]:8443/api now')"
+eq "CONTROL: a '%' in the password keeps the host" \
+   'HTTP 422, server said: see https://***@kanban.example.com/… now' \
+   "$(detail 422 'see https://bot:FA%25KE@kanban.example.com/api now')"
+eq "CONTROL: a '%' in the query keeps the host" \
+   'HTTP 422, server said: see https://kanban.example.com/… now' \
+   "$(detail 422 'see https://kanban.example.com/api?a=%20b now')"
+eq "CONTROL: an '&' after the authority keeps the host" \
+   'HTTP 422, server said: see https://kanban.example.com/… now' \
+   "$(detail 422 'see https://kanban.example.com/api?a=1&b=2 now')"
+eq "an address holding another address is one address" \
+   'HTTP 422, server said: go https://kanban.example.com/… now' \
+   "$(detail 422 'go https://kanban.example.com/login?next=https://other.example/FAKEPATH now')"
+# The token's escaped spellings: a server chooses how to escape the header it echoes.
+_rd_saved="$TOKEN"; TOKEN='kbwb/A&B<C>'
+eq "the JSON-escaped token is masked" \
+   'HTTP 422, server said: {"h":"Bearer ***"}' "$(detail 422 '{"h":"Bearer kbwb\/A&B<C>"}')"
+eq "the HTML-escaped token is masked" \
+   'HTTP 422, server said: <td>Bearer ***</td>' "$(detail 422 '<td>Bearer kbwb/A&amp;B&lt;C&gt;</td>')"
+TOKEN="$_rd_saved"; unset _rd_saved
 
 short='{"message":"nope"}'
 got="$(detail 422 "$short")"
@@ -345,7 +426,7 @@ mutant_src="$(_fn_src "$PRC" resp_detail)"
 mutant_src="${mutant_src/resp_detail() \{/resp_detail_mutant() \{}"
 # swap the two statements: bound the body first, then try to mask it.
 mutant_src="$(printf '%s\n' "$mutant_src" | sed \
-  -e 's|^  body="${body//"\$TOKEN"/\*\*\*}"$|  __MASK__|' \
+  -e 's|^ *body="${body//"\$TOKEN"/\*\*\*}"$|  __MASK__|' \
   -e 's|^      "\$status" "${body:0:\$API_ERR_EXCERPT_MAX}" "\$API_ERR_EXCERPT_MAX"$|      "$status" "$(printf %s "${body:0:$API_ERR_EXCERPT_MAX}" \| sed "s/\$TOKEN/***/g")" "$API_ERR_EXCERPT_MAX"|')"
 mutant_src="${mutant_src/__MASK__/:}"
 eval "$mutant_src"

@@ -77,7 +77,7 @@ while (($#)); do
         -w)                 WFMT="${2:-}"; shift ;;
         -H|--max-time)      shift ;;
         -f*)                FAILFAST=1 ;;
-        -s|-S|-sS)          ;;
+        -s|-S|-sS|-g)       ;;
         http://*|https://*) URL="$1" ;;
         -*) echo "kb-api-stub-curl: unhandled curl option '$1' — teach the stub before using it" >&2; exit 2 ;;
         *)  echo "kb-api-stub-curl: unexpected non-option argument '$1'" >&2; exit 2 ;;

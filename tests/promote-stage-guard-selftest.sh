@@ -365,7 +365,9 @@ for row in \
     "https://evil.example/api/v3|https://evil.example/api/v3" \
     "http://kanban.test/api/v3|http://kanban.test/api/v3" \
     "https://kanban.test.evil.example/api/v3|https://kanban.test.evil.example/api/v3" \
-    "https://kanban.test@evil.example/api/v3|https://***@evil.example/api/v3"; do
+    "https://kanban.test@evil.example/api/v3|https://***@evil.example/api/v3" \
+    "https://bot:FAKE/PW@evil.example/api/v3|https://***" \
+    "https://evil.example/api/v3?token=FAKETOK#frag|https://evil.example/api/v3"; do
   bad_base="${row%%|*}"; shown_base="${row#*|}"
   run_promote_env "$bad_base"
   eq "override '$bad_base' → dies rc 2"                "2"     "$rc"
