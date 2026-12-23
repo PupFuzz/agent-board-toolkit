@@ -399,7 +399,6 @@ eq "the rule has members to hold (an empty set would pass vacuously)" "true" "$(
 # A member whose trace prints no token, dispositioned by file and text with the reason; a
 # disposition outliving its line reds below.
 XT_DISPOSED=(
-  'bin/promote-released-cards|body="${body//"$TOKEN"/***}"|an assignment is traced as its RESULT, and the result is the body with every occurrence of the token replaced'
 )
 _xt_undisposed() {
     local m d f rest t ok
@@ -575,8 +574,8 @@ kb_stub_reset
 KBCARD_DEBUG=1 bash "$KBC" --board dev list >/dev/null 2>"$TMP/dbg-list.err" || true
 eq "debug: control — the walk read at least one page"     "true" \
     "$([[ "$(kb_stub_count GET /tasks/search.json)" -ge 1 ]] && echo true || echo false)"
-eq "debug: a whole-board walk prints one line per page it read" \
-    "$(kb_stub_count GET /tasks/search.json)" "$(grep -c 'debug: GET .*/tasks/search\.json' "$TMP/dbg-list.err" || true)"
+eq "debug: a whole-board walk prints one line per page it read, with the page's own query" \
+    "$(kb_stub_count GET /tasks/search.json)" "$(grep -c 'debug: GET .*/tasks/search\.json?q=board_id=' "$TMP/dbg-list.err" || true)"
 kb_stub_reset
 bash "$KBC" --board dev show --task 505 >/dev/null 2>"$TMP/nodbg.err" || true
 eq "control: without the knob there is no debug line"     "false" "$(_contains 'debug:' "$TMP/nodbg.err")"
