@@ -943,19 +943,21 @@ kb_read_token() {
 # transport failure is logged/visible.
 KB_HTTP=""
 
-# kb_debug_request <method> <url> <status> <start>: under KBCARD_DEBUG=1, one stderr line per
-# request — `<prog>: debug: GET https://host/api/v3/… -> HTTP 200 (143 ms)` — and nothing
+# kb_debug_request <method> <base> <path> <status> <start>: under KBCARD_DEBUG=1, one stderr line
+# per request — `<prog>: debug: GET https://host/api/v3/… -> HTTP 200 (143 ms)` — and nothing
 # otherwise. <start> is $EPOCHREALTIME read just before the request (empty drops the timing).
 # It exists so that nobody needs `bash -x` to see what a tool sent (card#11204): the request a
-# trace would show is printed here WITHOUT the bearer, the URL goes through
+# trace would show is printed here WITHOUT the bearer, the base goes through
 # kb_redact_url_userinfo, and a whole-board walk, which runs untraced, prints one line per page.
+# The base and the path arrive apart because the redactor drops a query: the base's own would
+# be a credential, the path's is the tool's own request and is printed whole.
 # Status `000` is a request that did not complete.
 kb_debug_request() {
     [[ "${KBCARD_DEBUG:-}" == 1 ]] || return 0
-    local ms="" now="${EPOCHREALTIME:-}" t0="${4:-}"
+    local ms="" now="${EPOCHREALTIME:-}" t0="${5:-}"
     # EPOCHREALTIME's separator follows the locale's decimal point, so digits only: microseconds.
     if [[ -n "$t0" && -n "$now" ]]; then ms=" ($(( (10#${now//[!0-9]/} - 10#${t0//[!0-9]/}) / 1000 )) ms)"; fi
-    echo "$(_kb_prog): debug: $1 $(kb_redact_url_userinfo "$2") -> HTTP $3$ms" >&2
+    echo "$(_kb_prog): debug: $1 $(kb_redact_url_userinfo "$2")$3 -> HTTP $4$ms" >&2
 }
 
 # kb_auth_header <token>: emit the Authorization header line (no trailing newline)
@@ -975,13 +977,18 @@ kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 #      equals because kb_token_file_read normalised it — and of its JSON (`/` as `\/`) and
 #      HTML-escaped spellings replaced by `***`. An empty <token> masks nothing here, by an
 #      explicit branch rather than by trusting an empty pattern;
-#   2. every `scheme://` address (a `\/` spelling included) re-spelt as kb_redact_url_userinfo
-#      spells it and cut after the host and port: `scheme://***@host:port/…`, or `scheme://***`
-#      where the host cannot be told from a password. An address ends at whitespace, `"`, `'`,
-#      `<`, `>` or a `\` not followed by `/`, so a JSON string's own quotes and escapes are never
-#      consumed and a masked JSON body still parses. Text with no address and no token comes
-#      back byte-identical.
-# NOT MASKED: a credential a server echoes outside a `scheme://` address.
+#   2. every `scheme://` address, each slash spelt `/`, `\/`, `\\/` or `\u002f`, re-spelt as
+#      kb_redact_url_userinfo spells it and cut after the host and port: `scheme://host:port/…`
+#      (userinfo as `***@`), or `scheme://***` where the host cannot be told from a password.
+#      Everything after the host and port is dropped up to whitespace, an unescaped `"` or `</`:
+#      a JSON string's closing quote and an HTML closing tag survive, while a quote, `<` or `'`
+#      inside the address cannot end it early. Inside the address an escape (`\u002f` and
+#      `\u0040` decoded) or a `<`, `>` or `'` ends the authority, so nothing after one is ever
+#      printed as a host.
+#   Text with no address and no token comes back byte-identical.
+# NOT MASKED: a credential after whitespace, an unescaped `"` or `</` inside an address; an
+# address whose `//` is spelt any other way (an HTML entity, `%2F`); a credential a server echoes
+# outside an address.
 #
 # THE ONE MASK every server body this lib renders or logs goes through (card#9777), and the one
 # the lib-sourcing bins use where they quote a body themselves — `grep -n kb_mask_token bin/`
@@ -999,7 +1006,8 @@ kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 # `_kbmt_` prefix so no caller variable name is shadowed by one of them. Its <token> argument is
 # traced at the call, so a caller suspends xtrace on that line (kb_xtrace_off, card#11204).
 kb_mask_token() {
-    local _kbmt_t="$3" _kbmt_v _kbmt_m _kbmt_r _kbmt_a _kbmt_out="" _kbmt_re
+    local _kbmt_t="$3" _kbmt_v _kbmt_c _kbmt_h="" _kbmt_u="" _kbmt_p="" _kbmt_r _kbmt_a _kbmt_i _kbmt_n
+    local -a _kbmt_seg=() _kbmt_out=() _kbmt_at=() _kbmt_sch=() _kbmt_dec=() _kbmt_cut=() _kbmt_red=()
     if [[ -n "$2" ]]; then
         _kbmt_t="${_kbmt_t//"$2"/***}"
         _kbmt_v="${2//\//"\/"}"; [[ "$_kbmt_v" == "$2" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
@@ -1008,16 +1016,60 @@ kb_mask_token() {
         _kbmt_v="${_kbmt_v//\"/"&quot;"}"; _kbmt_v="${_kbmt_v//\'/"&#039;"}"
         [[ "$_kbmt_v" == "$2" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
     fi
-    _kbmt_re="[A-Za-z][A-Za-z0-9+.-]*:\\\\?/\\\\?/([^[:space:]\"'<>\\\\]|\\\\/)*"
     local LC_ALL=C
-    while [[ "$_kbmt_t" =~ $_kbmt_re ]]; do
-        _kbmt_m="${BASH_REMATCH[0]}"
-        _kbmt_r="$(kb_redact_url_userinfo "${_kbmt_m//\\\//\/}")"; _kbmt_a="${_kbmt_r#*://}"
-        [[ "$_kbmt_a" == "$KB_URL_USERINFO_MASK" || "$_kbmt_a" == "${_kbmt_a%%[/?#]*}" ]] \
-            || _kbmt_r="${_kbmt_r%%://*}://${_kbmt_a%%[/?#]*}/…"
-        _kbmt_out+="${_kbmt_t%%"$_kbmt_m"*}$_kbmt_r"; _kbmt_t="${_kbmt_t#*"$_kbmt_m"}"
+    local _kbmt_scheme='(^|[^A-Za-z0-9+.-])[0-9+.-]*([A-Za-z][A-Za-z0-9+.-]*)$'
+    if ! [[ "$_kbmt_t" =~ :[/\\] ]]; then printf -v "$1" '%s' "$_kbmt_t"; return 0; fi
+    # ONE LINEAR PASS. A regex that starts at the scheme re-reads a run of letters from each of
+    # its letters, and every `*` glob or `//` replacement re-measures the rest of the string per
+    # match, so none of them runs over the whole body. mapfile splits it at every ':' in one
+    # read, and each segment is then read once: an address starts at a segment opening `/` or
+    # `\` whose previous segment ends in a scheme.
+    local _kbmt_atom='[^[:space:]"\\<]|<*\\[^[:space:]]|<+[^/[:space:]"\\<]'
+    local _kbmt_sep='(/|\\/|\\\\/|\\u002[fF])'
+    mapfile -t -d : _kbmt_seg <<<"$_kbmt_t"
+    _kbmt_n="${#_kbmt_seg[@]}"; _kbmt_seg[_kbmt_n-1]="${_kbmt_seg[_kbmt_n-1]%$'\n'}"
+    _kbmt_out=("${_kbmt_seg[0]}")
+    for (( _kbmt_i = 1; _kbmt_i < _kbmt_n; _kbmt_i++ )); do
+        _kbmt_c=":${_kbmt_seg[_kbmt_i]}"
+        if [[ -z "$_kbmt_h" ]]; then
+            # A scheme holds no ':', so it lies at the end of the previous element; this regex
+            # starts only after a byte that cannot be in one, so each byte is read once.
+            if [[ "$_kbmt_c" =~ ^:$_kbmt_sep$_kbmt_sep ]] && _kbmt_v="${BASH_REMATCH[0]}" \
+               && [[ "${_kbmt_out[${#_kbmt_out[@]}-1]}" =~ $_kbmt_scheme ]]; then
+                _kbmt_h="${BASH_REMATCH[2]}"; _kbmt_u=""; _kbmt_p=""; _kbmt_c="${_kbmt_c:${#_kbmt_v}}"
+            else
+                _kbmt_out+=("$_kbmt_c"); continue
+            fi
+        fi
+        # Inside an address: it runs on through this segment while every byte is an atom.
+        _kbmt_c="$_kbmt_p$_kbmt_c"; _kbmt_p=""
+        [[ "$_kbmt_c" =~ ^($_kbmt_atom)* ]]; _kbmt_u+="${BASH_REMATCH[0]}"
+        _kbmt_c="${_kbmt_c:${#BASH_REMATCH[0]}}"
+        if [[ -z "$_kbmt_c" ]] && (( _kbmt_i < _kbmt_n - 1 )); then continue; fi
+        # An atom cut in two by the next segment start (`<` or `\` before a `:`) is completed there.
+        if [[ "$_kbmt_c" =~ ^(<+|<*\\)$ ]] && (( _kbmt_i < _kbmt_n - 1 )); then _kbmt_p="$_kbmt_c"; continue; fi
+        # The address is read. `\u002f` and `\u0040` are decoded; any other escape, and a `<`,
+        # `>` or `'`, is read as a `/`, so nothing after it is ever taken for a host. These four
+        # replacements cost one address's length times its escape count, not the body's.
+        _kbmt_u="${_kbmt_u//\\u002[fF]/\/}"; _kbmt_u="${_kbmt_u//\\u0040/@}"
+        _kbmt_u="${_kbmt_u//\\?/\/}"; _kbmt_u="${_kbmt_u//[<>\']/\/}"
+        _kbmt_at+=("${#_kbmt_out[@]}"); _kbmt_sch+=("$_kbmt_h"); _kbmt_dec+=("$_kbmt_h://$_kbmt_u")
+        if [[ "$_kbmt_u" =~ [/?#] ]]; then _kbmt_cut+=(1); else _kbmt_cut+=(""); fi
+        _kbmt_out+=("" "$_kbmt_c"); _kbmt_h=""
     done
-    printf -v "$1" '%s' "$_kbmt_out$_kbmt_t"
+    if (( ${#_kbmt_dec[@]} )); then
+        # Every address through the redactor in ONE subshell. Its output never holds a newline,
+        # because an address holds no whitespace.
+        mapfile -t _kbmt_red < <(for _kbmt_r in "${_kbmt_dec[@]}"; do kb_redact_url_userinfo "$_kbmt_r"; printf '\n'; done)
+        for _kbmt_i in "${!_kbmt_dec[@]}"; do
+            _kbmt_r="${_kbmt_red[_kbmt_i]}"; _kbmt_a="${_kbmt_r#*://}"
+            [[ "$_kbmt_a" == "$KB_URL_USERINFO_MASK" || -z "${_kbmt_cut[_kbmt_i]}" ]] \
+                || _kbmt_r="${_kbmt_r%%://*}://${_kbmt_a%%[/?#]*}/…"
+            # The scheme is still at the end of the text before it.
+            _kbmt_out[_kbmt_at[_kbmt_i]]="${_kbmt_r:${#_kbmt_sch[_kbmt_i]}}"
+        done
+    fi
+    printf -v "$1" '%s' "${_kbmt_out[@]}"
 }
 
 # kb_require_value <flag> <value>: returns 1 (with a diagnostic) unless a value-taking
@@ -1154,9 +1206,10 @@ kb_url_host() {
 KB_URL_USERINFO_MASK='***'
 
 # kb_redact_url_userinfo <url>: the url with any RFC 3986 USERINFO component replaced by
-# $KB_URL_USERINFO_MASK — scheme, host, port, path, query and fragment byte-identical. A url
-# carrying NO userinfo comes back UNCHANGED, so every message about an ordinary api_base
-# reads exactly as it did before this function existed.
+# $KB_URL_USERINFO_MASK, its query and fragment dropped, and scheme, host, port and path
+# byte-identical. An api_base needs no query or fragment and either can carry a token. A url with
+# no userinfo, query or fragment comes back unchanged, so a message about an ordinary api_base
+# prints it as configured.
 #
 # ⛔ WHEN THE HOST CANNOT BE TOLD APART FROM A PASSWORD, ONLY `<scheme>$KB_URL_USERINFO_MASK`
 # COMES BACK. A password holding a raw '/', '?' or '#' ends the authority cut early, so its
@@ -1202,7 +1255,7 @@ kb_redact_url_userinfo() {
         scheme="${u%%://*}://"; u="${u#*://}"
     fi
     auth="${u%%[/?#]*}"        # authority ends at the FIRST of / ? # (RFC 3986)
-    rest="${u:${#auth}}"       # …and everything from there on is returned untouched
+    rest="${u:${#auth}}"       # …the path is returned untouched, the query and fragment dropped
     # When the host cannot be told apart from a password, print no host at all.
     case "$rest" in *@*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;; esac
     case "$1" in *\\*|*[[:space:][:cntrl:]]*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;; esac
@@ -1213,7 +1266,7 @@ kb_redact_url_userinfo() {
     case "$auth" in
         *@*) auth="$KB_URL_USERINFO_MASK@${auth##*@}" ;;
     esac
-    printf '%s' "$scheme$auth$rest"
+    printf '%s' "$scheme$auth${rest%%[?#]*}"
 }
 
 # kb_require_known_api_host <api_base>: the PREFLIGHT (card#7245). Returns 0 only when the
@@ -1429,7 +1482,7 @@ kb_api() {
     local t0="${EPOCHREALTIME:-}" _kbb
     kb_xtrace_off _kbb
     out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || {
-        kb_debug_request "$method" "$KB_API$path" 000 "$t0"
+        kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"
         local out_shown; kb_xtrace_off _kbx; kb_mask_token out_shown "${KB_TOKEN:-}" "$out"; kb_xtrace_restore _kbx
         [[ -n "${KB_LOG_FILE:-}" ]] && echo "$(date -u +%FT%TZ) $method $path FAILED-CURL $out_shown" >> "$KB_LOG_FILE"
         kb_xtrace_restore _kbb
@@ -1438,7 +1491,7 @@ kb_api() {
         KB_HTTP="000"; return "$KB_API_RC_TRANSPORT"
     }
     KB_HTTP="${out##*__HTTP__}"
-    kb_debug_request "$method" "$KB_API$path" "$KB_HTTP" "$t0"
+    kb_debug_request "$method" "$KB_API" "$path" "$KB_HTTP" "$t0"
     local resp="${out%__HTTP__*}"
     if [[ ! "$KB_HTTP" =~ ^2 ]]; then
         # shellcheck disable=SC2034  # read by name: kb_stage_write hands it to kb_render_refusal_var
@@ -1491,9 +1544,9 @@ kb_api_status() {
     # status line said 000 — two answers to one question, from one call (card#6680).
     kb_xtrace_off _kbx; hdr="$(kb_auth_header "$KB_TOKEN")"; kb_xtrace_restore _kbx
     local t0="${EPOCHREALTIME:-}"
-    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || { KB_HTTP="000"; kb_debug_request "$method" "$KB_API$path" 000 "$t0"; printf '000\n%s' "$out"; return 0; }
+    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || { KB_HTTP="000"; kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"; printf '000\n%s' "$out"; return 0; }
     KB_HTTP="${out##*__HTTP__}"
-    kb_debug_request "$method" "$KB_API$path" "$KB_HTTP" "$t0"
+    kb_debug_request "$method" "$KB_API" "$path" "$KB_HTTP" "$t0"
     printf '%s\n%s' "$KB_HTTP" "${out%__HTTP__*}"
 }
 
@@ -2295,7 +2348,7 @@ fetch_board_cards() {
                 -w $'\n__HTTP__%{http_code}' \
                 "$url" 2>&"$errfd" <<<"$hdr")" || {
             rc=$?
-            kb_debug_request GET "$url" 000 "$t0"
+            kb_debug_request GET "$api" "$qs" 000 "$t0"
             if [[ -n "${KB_FETCH_LOUD:-}" ]]; then
                 echo "fetch_board_cards: page $page read failed for board $board (curl rc=$rc)" >&2
                 [[ -n "${KB_LOG_FILE:-}" ]] && \
@@ -2305,7 +2358,7 @@ fetch_board_cards() {
             return 2
         }
         local http="${resp##*__HTTP__}"
-        kb_debug_request GET "$url" "$http" "$t0"
+        kb_debug_request GET "$api" "$qs" "$http" "$t0"
         resp="${resp%__HTTP__*}"
         # THE RENDERABLE BODY, on the two failure arms only (card#9777): the same request sent
         # $token in its Authorization header, and a server that echoes request headers into its

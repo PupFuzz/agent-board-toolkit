@@ -251,6 +251,29 @@ eq "an echoed url loses a credential in its path and query" \
 eq "a url with a port and no tail is unchanged" \
    'HTTP 422, server said: see http://127.0.0.1:8080 now' \
    "$(detail 422 'see http://127.0.0.1:8080 now')"
+# Everything after the host and port is dropped, up to whitespace, an unescaped `"` or `</`, so
+# a quote, `<` or `'` inside the address does not end it early.
+eq "an escaped quote inside the query does not end the address" \
+   'HTTP 422, server said: {"u":"https://kanban.example.com/…"}' \
+   "$(detail 422 '{"u":"https://kanban.example.com/api?t=ab\"FAKEQ2"}')"
+eq "an escaped quote inside the password prints no host" \
+   'HTTP 422, server said: {"u":"https://***"}' \
+   "$(detail 422 '{"u":"https://bot:FA\"KEPW@kanban.example.com/api"}')"
+eq "a raw '<' inside the query does not end the address" \
+   'HTTP 422, server said: see https://kanban.example.com/… now' \
+   "$(detail 422 'see https://kanban.example.com/api?t=a<FAKEQ3 now')"
+eq "a raw \"'\" inside the query does not end the address" \
+   'HTTP 422, server said: see https://kanban.example.com/… now' \
+   "$(detail 422 "see https://kanban.example.com/api?t=a'FAKEQ4 now")"
+eq "a double-escaped address is matched" \
+   'HTTP 422, server said: {"u":"https://***@kanban.example.com/…"}' \
+   "$(detail 422 '{"u":"https:\\/\\/bot:FAKEPW@kanban.example.com\\/api"}')"
+eq "a \\u002f-escaped address is matched" \
+   'HTTP 422, server said: {"u":"https://***@kanban.example.com/…"}' \
+   "$(detail 422 '{"u":"https:\u002f\u002fbot:FAKEPW@kanban.example.com\u002fapi"}')"
+eq "an address holding another address is one address" \
+   'HTTP 422, server said: go https://kanban.example.com/… now' \
+   "$(detail 422 'go https://kanban.example.com/login?next=https://other.example/FAKEPATH now')"
 # The token's escaped spellings: a server chooses how to escape the header it echoes.
 _rd_saved="$TOKEN"; TOKEN='kbwb/A&B<C>'
 eq "the JSON-escaped token is masked" \
@@ -371,7 +394,7 @@ mutant_src="$(_fn_src "$PRC" resp_detail)"
 mutant_src="${mutant_src/resp_detail() \{/resp_detail_mutant() \{}"
 # swap the two statements: bound the body first, then try to mask it.
 mutant_src="$(printf '%s\n' "$mutant_src" | sed \
-  -e 's|^  body="${body//"\$TOKEN"/\*\*\*}"$|  __MASK__|' \
+  -e 's|^ *body="${body//"\$TOKEN"/\*\*\*}"$|  __MASK__|' \
   -e 's|^      "\$status" "${body:0:\$API_ERR_EXCERPT_MAX}" "\$API_ERR_EXCERPT_MAX"$|      "$status" "$(printf %s "${body:0:$API_ERR_EXCERPT_MAX}" \| sed "s/\$TOKEN/***/g")" "$API_ERR_EXCERPT_MAX"|')"
 mutant_src="${mutant_src/__MASK__/:}"
 eval "$mutant_src"

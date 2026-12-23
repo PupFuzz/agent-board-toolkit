@@ -920,6 +920,33 @@ body="${RR_BODIES[1]}"
 eq "by name: a caller variable named \`body\` is read, and masked" \
    "$(kb_render_refusal 422 "${RR_BODIES[1]}")" "$(kb_render_refusal_var 422 body)"
 unset body
+# Addresses that end, or escape, where a shorter match would stop and print the rest: an escaped
+# quote, a raw `<` or `'`, and the `\\/` and `\u002f` spellings of the slashes.
+RR_X_BODIES=('{"u":"https://h.example/api?t=ab\"FAKEQ2"}'
+             '{"u":"https://bot:FA\"KEPW@h.example/api"}'
+             'see https://h.example/api?t=a<FAKEQ3 now'
+             "see https://h.example/api?t=a'FAKEQ4 now"
+             '{"u":"https:\\/\\/bot:FAKEPW@h.example\\/api"}'
+             '{"u":"https:\u002f\u002fbot:FAKEPW@h.example\u002fapi"}')
+RR_X_WANT=('{"u":"https://h.example/…"}'   '{"u":"https://***"}'
+           'see https://h.example/… now'    'see https://h.example/… now'
+           '{"u":"https://***@h.example/…"}' '{"u":"https://***@h.example/…"}')
+for _i in "${!RR_X_BODIES[@]}"; do
+    _p="$(_rr_promote 422 "${RR_X_BODIES[$_i]}")"; _k="$(kb_render_refusal 422 "${RR_X_BODIES[$_i]}")"
+    eq "the two renders are byte-identical [${RR_X_BODIES[$_i]}]" "$_p" "$_k"
+    eq "…and the address is cut after its host [${RR_X_BODIES[$_i]}]" \
+       "HTTP 422, server said: ${RR_X_WANT[$_i]}" "$_k"
+done
+# The token's JSON- and HTML-escaped spellings. The token holds `/` and `&`, so neither escaped
+# spelling equals it and each is masked only by its own step.
+TOKEN='kbwb/RR&SS<T>'; KB_TOKEN="$TOKEN"
+for _b in '{"h":"Bearer kbwb\/RR&SS<T>"}' '<td>Bearer kbwb/RR&amp;SS&lt;T&gt;</td>'; do
+    _p="$(_rr_promote 422 "$_b")"; _k="$(kb_render_refusal 422 "$_b")"
+    eq "the two renders are byte-identical [$_b]" "$_p" "$_k"
+    eq "…and the escaped token is masked [$_b]" "true|false" "$(has 'Bearer ***' "$_k")|$(has 'RR&' "$_k")"
+done
+TOKEN="$RR_TOKEN"; KB_TOKEN="$RR_TOKEN"
+unset RR_X_BODIES RR_X_WANT _b
 
 # ⭐ THE CONTROL, from the lib's end: its mask stage cut out must make a token row DISAGREE with
 # promote's and leak — otherwise the rows above are comparing two copies that could both have lost it.

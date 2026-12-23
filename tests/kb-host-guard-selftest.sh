@@ -286,18 +286,25 @@ red() {
 echo "-- a base carrying userinfo loses it and KEEPS the host --"
 red "https://u:pw@kanban.victim.corp/api/v3"  "https://***@kanban.victim.corp/api/v3"  "the pinned accepted-userinfo row"
 red "https://u:pw@kanban.victim.corp:8443/x"  "https://***@kanban.victim.corp:8443/x"  "userinfo with a :port"
-red "http://u:pw@127.0.0.1:8080/a?x=1#f"      "http://***@127.0.0.1:8080/a?x=1#f"      "scheme, port, query and fragment all survive"
+red "http://u:pw@127.0.0.1:8080/a?x=1#f"      "http://***@127.0.0.1:8080/a"            "scheme, port and path survive; query and fragment go"
 red "https://u:pw@[::1]:8443/api"             "https://***@[::1]:8443/api"             "an IPv6 IP-literal host survives"
 red "https://user-only@kanban.victim.corp/"   "https://***@kanban.victim.corp/"        "a username with no password is still userinfo"
 red "https://a@b@c.victim.corp/x"             "https://***@c.victim.corp/x"            "the mask spans to the LAST '@' in the authority"
 red "u:pw@kanban.victim.corp/api"             "***@kanban.victim.corp/api"             "a schemeless authority is still redacted"
 
-echo "-- a base with NO userinfo comes back BYTE-IDENTICAL (no message churn) --"
+echo "-- a base with NO userinfo, query or fragment comes back BYTE-IDENTICAL (no message churn) --"
 red "https://kanban.victim.corp/api/v3"       "https://kanban.victim.corp/api/v3"      "the ordinary base"
 red "https://kanban.victim.corp./api/v3"      "https://kanban.victim.corp./api/v3"     "the FQDN trailing-dot spelling"
 red ""                                        ""                                        "an empty api_base"
 red "https://"                                "https://"                                "a scheme and nothing else"
-red "host/p?x://y"                            "host/p?x://y"                            "a schemeless string whose PATH contains '://'"
+red "host/p/x://y"                            "host/p/x://y"                            "a schemeless string whose PATH contains '://'"
+
+echo "-- the query and fragment are dropped: either can carry a token, and an api_base needs neither --"
+red "https://evil.example/api/v3?token=SECRETQ" "https://evil.example/api/v3"           "a query credential"
+red "https://kanban.victim.corp/api#SECRETF"  "https://kanban.victim.corp/api"          "a fragment"
+red "https://kanban.victim.corp?t=SECRETQ"    "https://kanban.victim.corp"              "a query straight after the host"
+red "https://u:pw@kanban.victim.corp:8443?t=SECRETQ#f" "https://***@kanban.victim.corp:8443" "userinfo, port and query together"
+red "host/p?x://y"                            "host/p"                                  "a schemeless string whose QUERY contains '://'"
 
 echo "-- ⛔ the #4346 hostile rows must not name kanban.victim.corp, and print NO host at all --"
 # An '@' after the authority is indistinguishable from a raw '#' / '?' / '/' inside a password
@@ -362,6 +369,13 @@ _ctl="$(KANBAN_EXPECTED_HOST="other.example" kb_require_known_api_host "https://
 eq "CONTROL: a userinfo-free base is quoted verbatim" "true" \
    "$(has "refusing to use 'https://kanban.victim.corp/api/v3'" "$_ctl")"
 eq "CONTROL: …and no mask is inserted into it"        "false" "$(has '***' "$_ctl")"
+# A query credential in the base reaches neither guard's refusal.
+_ctl="$(KANBAN_EXPECTED_HOST="other.example" kb_require_known_api_host "https://evil.example/api/v3?token=SECRETQ" 2>&1 >/dev/null || true)"
+eq "a query credential is not in the known-host refusal" "true|false" \
+   "$(has "refusing to use 'https://evil.example/api/v3'" "$_ctl")|$(has 'SECRETQ' "$_ctl")"
+_ctl="$(kb_require_https_host "http://evil.example/api/v3?token=SECRETQ" 2>&1 >/dev/null || true)"
+eq "a query credential is not in the https-host refusal" "true|false" \
+   "$(has "(http://evil.example/api/v3)" "$_ctl")|$(has 'SECRETQ' "$_ctl")"
 unset -f _guard_msg
 unset _UI_PW _UI_USER _UI_BASE _ui_saved _ctl
 

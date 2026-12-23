@@ -690,8 +690,9 @@ host_ok() {
   case "$h" in *".$e") return 0 ;; *) return 1 ;; esac
 }
 
-# redact_userinfo <url>: the url with any RFC 3986 USERINFO component replaced by `***`,
-# everything else byte-identical; a url with no userinfo comes back UNCHANGED. Mirrors
+# redact_userinfo <url>: the url with any RFC 3986 USERINFO component replaced by `***`, its
+# query and fragment dropped, and scheme, host, port and path byte-identical; a url with no
+# userinfo, query or fragment comes back unchanged. Mirrors
 # kb_redact_url_userinfo in _kb-board-lib.sh — this script is vendored standalone into
 # consumer repos and MUST NOT source that lib, so the primitive is duplicated; keep the two
 # in sync, as with host_ok and numlist. tests/kb-host-guard-selftest.sh lifts BOTH copies out
@@ -738,7 +739,7 @@ redact_userinfo() {
   case "$auth" in
     *@*) auth="***@${auth##*@}" ;;
   esac
-  printf '%s' "$scheme$auth$rest"
+  printf '%s' "$scheme$auth${rest%%[?#]*}"
 }
 
 # True iff <ref> is a MERGE commit (>=2 parents). `git rev-list --parents -n1`
@@ -1112,9 +1113,8 @@ API="${API%/}"
 # THE ONLY SPELLING OF THE RESOLVED BASE THAT MAY BE RENDERED, resolved once here — after
 # the trailing-slash strip, so it is the final value — so every message below inherits the
 # redaction rather than having to remember it (card#7500). $API itself is what goes on the
-# wire; $API_SHOWN is what goes to stderr. Its query and fragment are dropped too: an api_base
-# has no use for either, and either can carry a token.
-API_SHOWN="$(redact_userinfo "$API")"; API_SHOWN="${API_SHOWN%%[?#]*}"
+# wire; $API_SHOWN is what goes to stderr.
+API_SHOWN="$(redact_userinfo "$API")"
 
 EXPECT_HOST="${KANBAN_EXPECTED_HOST:-}"; EXPECT_HOST="${EXPECT_HOST%.}"
 [ -n "$EXPECT_HOST" ] \
@@ -1472,17 +1472,14 @@ api() {
 # credential, and half a token no longer EQUALS $TOKEN — so the literal-match mask then finds
 # nothing and the surviving prefix is printed. Scrub, then cut.
 #
-# WHAT IS MASKED, IN THIS ORDER, and the same mask as the lib's kb_mask_token:
+# WHAT IS MASKED, IN THIS ORDER, and the same mask as the lib's kb_mask_token, whose comment
+# states the address rules and what they do not reach:
 #   1. $TOKEN, and its JSON (`/` as `\/`) and HTML-escaped spellings. A server rendering debug
 #      output echoes request headers into its error page — measured: a 422 body carried
 #      `"Authorization": "Bearer <the token>"` verbatim — and it chooses how to escape them.
-#   2. Every `scheme://` address in the body (a `\/` spelling included), re-spelt as
-#      redact_userinfo spells it and cut after the host and port: `scheme://***@host:port/…`,
-#      or `scheme://***` where the host cannot be told from a password. Userinfo never goes on
-#      the wire, but a credential in the api_base's PATH or QUERY does, and a server quoting the
-#      request URL hands it back. An address ends at whitespace, `"`, `'`, `<`, `>` or a `\`
-#      not followed by `/`, so a JSON string's own quotes and escapes are never consumed.
-# NOT MASKED: a credential the server echoes outside a `scheme://` address.
+#   2. Every `scheme://` address in the body, re-spelt as redact_userinfo spells it and cut after
+#      the host and port. Userinfo never goes on the wire, but a credential in the api_base's PATH
+#      or QUERY does, and a server quoting the request URL hands it back.
 resp_detail() {
   # LC_ALL=C pins the bound to BYTES, and the pin is MEASURED to work from inside the function
   # rather than assumed: `${#s}` and `${s:0:n}` are CHARACTER operations, so a 5-character
@@ -1490,47 +1487,78 @@ resp_detail() {
   # (measured, bash 5.2.21) — without it $API_ERR_EXCERPT_MAX stops being one number and the
   # excerpt cuts at a different place per runner locale. Same class
   # tests/locale-range-guard-selftest.sh owns, same reason uint_ok carries its own pin.
-  local LC_ALL=C all status body _rdx
-  # xtrace is suspended from the read through the mask, and restored before EVERY return: until
+  local LC_ALL=C all status body _rdx said=""
+  local scheme='(^|[^A-Za-z0-9+.-])[0-9+.-]*([A-Za-z][A-Za-z0-9+.-]*)$'
+  local v c h="" u="" p="" r a i n atom sep
+  local -a seg=() out=() at=() sch=() dec=() cut=() red=()
+  # xtrace is suspended from the read through the mask, and restored at ONE place below: until
   # the mask has run, $all and $body hold the server's raw body, and a server that echoes the
   # Authorization header puts the token in it, so a `bash -x` run would print it (card#12177).
   # Same inline idiom as the token's own read above, since this bin may not source the lib.
+  # The outcomes that carry no body are decided here too and printed after the restore, so
+  # every line that reads $TOKEN or the body sits inside the untraced region.
   case $- in *x*) _rdx=x; set +x ;; *) _rdx= ;; esac
   # ONE read, AND IT KEEPS ITS OWN OUTCOME. A `$(… 2>/dev/null || true)` here would collapse
   # "the server sent no body" into "this tool could not read back its own record" — which is
   # the read-outcome-collapse class (tests/read-outcome-collapse-selftest.sh), and it is the
   # SAME defect this card fixes one layer up, so re-minting it inside the fix would be absurd.
   # The status and the body are then split by parameter expansion, not by a second reader.
-  all="$(cat "$API_ERR_FILE" 2>&1)" || {
-    [ -z "$_rdx" ] || set -x
-    printf 'this tool could not read back its own record of the response (%s)' "$all"
-    return 0
-  }
-  [ -n "$all" ] || { [ -z "$_rdx" ] || set -x; printf 'no HTTP outcome was recorded for this call'; return 0; }
-  status="${all%%$'\n'*}"
-  if [ "$status" = "000" ]; then
-    [ -z "$_rdx" ] || set -x
-    printf 'the request DID NOT COMPLETE, so no HTTP status came back at all and whether the server received it is UNKNOWN (curl reported the transport error above)'
-    return 0
+  if ! all="$(cat "$API_ERR_FILE" 2>&1)"; then
+    said="this tool could not read back its own record of the response ($all)"
+  elif [ -z "$all" ]; then
+    said='no HTTP outcome was recorded for this call'
+  elif status="${all%%$'\n'*}"; [ "$status" = "000" ]; then
+    said='the request DID NOT COMPLETE, so no HTTP status came back at all and whether the server received it is UNKNOWN (curl reported the transport error above)'
+  else
+    # A file holding ONLY the status line leaves status == all, i.e. the server sent no body.
+    if [ "$status" = "$all" ]; then body=""; else body="${all#*$'\n'}"; fi
+    body="${body//"$TOKEN"/***}"
+    v="${TOKEN//\//"\/"}"; [ "$v" = "$TOKEN" ] || body="${body//"$v"/***}"
+    # Every replacement is quoted: since bash 5.2 an unquoted `&` in one stands for the match.
+    v="${TOKEN//&/"&amp;"}"; v="${v//</"&lt;"}"; v="${v//>/"&gt;"}"
+    v="${v//\"/"&quot;"}"; v="${v//\'/"&#039;"}"
+    [ "$v" = "$TOKEN" ] || body="${body//"$v"/***}"
+    if [[ "$body" =~ :[/\\] ]]; then
+      # The address pass, the lib's kb_mask_token step for step; its comments own the why.
+      atom='[^[:space:]"\\<]|<*\\[^[:space:]]|<+[^/[:space:]"\\<]'
+      sep='(/|\\/|\\\\/|\\u002[fF])'
+      mapfile -t -d : seg <<<"$body"
+      n="${#seg[@]}"; seg[n-1]="${seg[n-1]%$'\n'}"
+      out=("${seg[0]}")
+      for (( i = 1; i < n; i++ )); do
+        c=":${seg[i]}"
+        if [ -z "$h" ]; then
+          if [[ "$c" =~ ^:$sep$sep ]] && v="${BASH_REMATCH[0]}" \
+             && [[ "${out[${#out[@]}-1]}" =~ $scheme ]]; then
+            h="${BASH_REMATCH[2]}"; u=""; p=""; c="${c:${#v}}"
+          else
+            out+=("$c"); continue
+          fi
+        fi
+        c="$p$c"; p=""
+        [[ "$c" =~ ^($atom)* ]]; u+="${BASH_REMATCH[0]}"
+        c="${c:${#BASH_REMATCH[0]}}"
+        if [[ -z "$c" ]] && (( i < n - 1 )); then continue; fi
+        if [[ "$c" =~ ^(<+|<*\\)$ ]] && (( i < n - 1 )); then p="$c"; continue; fi
+        u="${u//\\u002[fF]/\/}"; u="${u//\\u0040/@}"
+        u="${u//\\?/\/}"; u="${u//[<>\']/\/}"
+        at+=("${#out[@]}"); sch+=("$h"); dec+=("$h://$u")
+        if [[ "$u" =~ [/?#] ]]; then cut+=(1); else cut+=(""); fi
+        out+=("" "$c"); h=""
+      done
+      if (( ${#dec[@]} )); then
+        mapfile -t red < <(for r in "${dec[@]}"; do redact_userinfo "$r"; printf '\n'; done)
+        for i in "${!dec[@]}"; do
+          r="${red[i]}"; a="${r#*://}"
+          [[ "$a" == '***' || -z "${cut[i]}" ]] || r="${r%%://*}://${a%%[/?#]*}/…"
+          out[at[i]]="${r:${#sch[i]}}"
+        done
+      fi
+      printf -v body '%s' "${out[@]}"
+    fi
   fi
-  # A file holding ONLY the status line leaves status == all, i.e. the server sent no body.
-  if [ "$status" = "$all" ]; then body=""; else body="${all#*$'\n'}"; fi
-  local v m r a out="" re
-  body="${body//"$TOKEN"/***}"
-  v="${TOKEN//\//"\/"}"; [ "$v" = "$TOKEN" ] || body="${body//"$v"/***}"
-  # Every replacement is quoted: since bash 5.2 an unquoted `&` in one stands for the match.
-  v="${TOKEN//&/"&amp;"}"; v="${v//</"&lt;"}"; v="${v//>/"&gt;"}"
-  v="${v//\"/"&quot;"}"; v="${v//\'/"&#039;"}"
-  [ "$v" = "$TOKEN" ] || body="${body//"$v"/***}"
-  re="[A-Za-z][A-Za-z0-9+.-]*:\\\\?/\\\\?/([^[:space:]\"'<>\\\\]|\\\\/)*"
-  while [[ "$body" =~ $re ]]; do  # LC_ALL=C is the function's own `local` above
-    m="${BASH_REMATCH[0]}"
-    r="$(redact_userinfo "${m//\\\//\/}")"; a="${r#*://}"
-    case "$a" in '***') ;; *) [ "$a" = "${a%%[/?#]*}" ] || r="${r%%://*}://${a%%[/?#]*}/…" ;; esac
-    out+="${body%%"$m"*}$r"; body="${body#*"$m"}"
-  done
-  body="$out$body"
   [ -z "$_rdx" ] || set -x
+  if [ -n "$said" ]; then printf '%s' "$said"; return 0; fi
   # One log LINE: newlines/tabs to spaces, then C0 controls AND DEL dropped, runs squeezed.
   # ⚠ C0 AND DEL, NOT C1 — the set below is `\000-\010\013\014\016-\037\177`, so 0x80-0x9F
   # (C1, including 0x9B CSI) SURVIVES. That is a limit of this scrub, stated rather than claimed
