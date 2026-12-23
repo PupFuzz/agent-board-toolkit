@@ -921,16 +921,25 @@ eq "by name: a caller variable named \`body\` is read, and masked" \
    "$(kb_render_refusal 422 "${RR_BODIES[1]}")" "$(kb_render_refusal_var 422 body)"
 unset body
 # Addresses that end, or escape, where a shorter match would stop and print the rest: an escaped
-# quote, a raw `<` or `'`, and the `\\/` and `\u002f` spellings of the slashes.
+# quote, a raw `<` or `'`, the `\\/` and `\u002f` spellings of the slashes, and an escaped or
+# entity-spelt `@` inside the authority, which prints no host rather than the userinfo as one.
 RR_X_BODIES=('{"u":"https://h.example/api?t=ab\"FAKEQ2"}'
              '{"u":"https://bot:FA\"KEPW@h.example/api"}'
              'see https://h.example/api?t=a<FAKEQ3 now'
              "see https://h.example/api?t=a'FAKEQ4 now"
              '{"u":"https:\\/\\/bot:FAKEPW@h.example\\/api"}'
-             '{"u":"https:\u002f\u002fbot:FAKEPW@h.example\u002fapi"}')
+             '{"u":"https:\u002f\u002fbot:FAKEPW@h.example\u002fapi"}'
+             'see https://ghp_FAKE\@github.com/x'
+             '{"u":"https:\/\/ghp_FAKE\\u0040github.com\/x"}'
+             '{"u":"https:\\/\\/bot:1234\\u0040h.example\\/api"}'
+             'see https://ghp_FAKE&#64;github.com/x'
+             'see https://ghp_FAKE&#x40;github.com/x')
 RR_X_WANT=('{"u":"https://h.example/…"}'   '{"u":"https://***"}'
            'see https://h.example/… now'    'see https://h.example/… now'
-           '{"u":"https://***@h.example/…"}' '{"u":"https://***@h.example/…"}')
+           '{"u":"https://***@h.example/…"}' '{"u":"https://***@h.example/…"}'
+           'see https://***'                '{"u":"https://***"}'
+           '{"u":"https://***"}'            'see https://***'
+           'see https://***')
 for _i in "${!RR_X_BODIES[@]}"; do
     _p="$(_rr_promote 422 "${RR_X_BODIES[$_i]}")"; _k="$(kb_render_refusal 422 "${RR_X_BODIES[$_i]}")"
     eq "the two renders are byte-identical [${RR_X_BODIES[$_i]}]" "$_p" "$_k"

@@ -982,13 +982,14 @@ kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 #      (userinfo as `***@`), or `scheme://***` where the host cannot be told from a password.
 #      Everything after the host and port is dropped up to whitespace, an unescaped `"` or `</`:
 #      a JSON string's closing quote and an HTML closing tag survive, while a quote, `<` or `'`
-#      inside the address cannot end it early. Inside the address an escape (`\u002f` and
-#      `\u0040` decoded) or a `<`, `>` or `'` ends the authority, so nothing after one is ever
-#      printed as a host.
+#      inside the address cannot end it early. With `\u002f`, `\/` and `\\/` read as `/` and
+#      `\u0040` as `@`, the authority ends at the first `/`, `?`, `#`, `<`, `>` or `'`; any other
+#      escape inside it, or an `&` in its host (`&#64;`), prints `scheme://***`, because the
+#      escaped byte may be the `@` and what precedes it a password.
 #   Text with no address and no token comes back byte-identical.
 # NOT MASKED: a credential after whitespace, an unescaped `"` or `</` inside an address; an
-# address whose `//` is spelt any other way (an HTML entity, `%2F`); a credential a server echoes
-# outside an address.
+# address whose `//` is spelt any other way (an HTML entity, `%2F`); a userinfo `@` spelt `%40`,
+# whose userinfo is printed as the host; a credential a server echoes outside an address.
 #
 # THE ONE MASK every server body this lib renders or logs goes through (card#9777), and the one
 # the lib-sourcing bins use where they quote a body themselves — `grep -n kb_mask_token bin/`
@@ -1020,12 +1021,16 @@ kb_mask_token() {
     local _kbmt_scheme='(^|[^A-Za-z0-9+.-])[0-9+.-]*([A-Za-z][A-Za-z0-9+.-]*)$'
     if ! [[ "$_kbmt_t" =~ :[/\\] ]]; then printf -v "$1" '%s' "$_kbmt_t"; return 0; fi
     # ONE LINEAR PASS. A regex that starts at the scheme re-reads a run of letters from each of
-    # its letters, and every `*` glob or `//` replacement re-measures the rest of the string per
-    # match, so none of them runs over the whole body. mapfile splits it at every ':' in one
-    # read, and each segment is then read once: an address starts at a segment opening `/` or
-    # `\` whose previous segment ends in a scheme.
+    # its letters, and a `%%` or `##` glob such as `${a%%[/?#]*}` re-matches the rest of the
+    # string from every byte (bash 5.2: 0.7 s on a 200k-byte address), so neither runs over the
+    # body or over an address, whose length the server chooses. Each search for where an
+    # address, its authority or its host ends, here and in kb_redact_url_userinfo, is an
+    # anchored regex; the `#*://` and `%%://*` globs left stop at the scheme's `://`. mapfile
+    # splits the body at every ':' in one read, and each segment is then read once: an address
+    # starts at a segment opening `/` or `\` whose previous segment ends in a scheme.
     local _kbmt_atom='[^[:space:]"\\<]|<*\\[^[:space:]]|<+[^/[:space:]"\\<]'
     local _kbmt_sep='(/|\\/|\\\\/|\\u002[fF])'
+    local _kbmt_auth="^[^/?#<>']*"
     mapfile -t -d : _kbmt_seg <<<"$_kbmt_t"
     _kbmt_n="${#_kbmt_seg[@]}"; _kbmt_seg[_kbmt_n-1]="${_kbmt_seg[_kbmt_n-1]%$'\n'}"
     _kbmt_out=("${_kbmt_seg[0]}")
@@ -1048,11 +1053,17 @@ kb_mask_token() {
         if [[ -z "$_kbmt_c" ]] && (( _kbmt_i < _kbmt_n - 1 )); then continue; fi
         # An atom cut in two by the next segment start (`<` or `\` before a `:`) is completed there.
         if [[ "$_kbmt_c" =~ ^(<+|<*\\)$ ]] && (( _kbmt_i < _kbmt_n - 1 )); then _kbmt_p="$_kbmt_c"; continue; fi
-        # The address is read. `\u002f` and `\u0040` are decoded; any other escape, and a `<`,
-        # `>` or `'`, is read as a `/`, so nothing after it is ever taken for a host. These four
-        # replacements cost one address's length times its escape count, not the body's.
+        # The address is read. The slash spellings `\u002f`, `\/` and `\\/` and the `@` spelling
+        # `\u0040` are decoded; the authority then ends at the first `/`, `?`, `#`, `<`, `>` or `'`.
+        # Any other escape INSIDE the authority is left as it is, so the redactor's backslash rule
+        # prints no host: an escaped `@` (`\@`, `\\u0040`) would otherwise end the authority before
+        # the `@` and print the userinfo as the host. After the authority any escape, and a `<`,
+        # `>` or `'`, is read as a `/`. These replacements cost one address's length times its
+        # escape count, not the body's.
         _kbmt_u="${_kbmt_u//\\u002[fF]/\/}"; _kbmt_u="${_kbmt_u//\\u0040/@}"
-        _kbmt_u="${_kbmt_u//\\?/\/}"; _kbmt_u="${_kbmt_u//[<>\']/\/}"
+        _kbmt_u="${_kbmt_u//'\\/'/\/}"; _kbmt_u="${_kbmt_u//'\/'/\/}"
+        [[ "$_kbmt_u" =~ $_kbmt_auth ]]; _kbmt_a="${BASH_REMATCH[0]}"; _kbmt_r="${_kbmt_u:${#_kbmt_a}}"
+        _kbmt_r="${_kbmt_r//\\?/\/}"; _kbmt_u="$_kbmt_a${_kbmt_r//[<>\']/\/}"
         _kbmt_at+=("${#_kbmt_out[@]}"); _kbmt_sch+=("$_kbmt_h"); _kbmt_dec+=("$_kbmt_h://$_kbmt_u")
         if [[ "$_kbmt_u" =~ [/?#] ]]; then _kbmt_cut+=(1); else _kbmt_cut+=(""); fi
         _kbmt_out+=("" "$_kbmt_c"); _kbmt_h=""
@@ -1064,7 +1075,7 @@ kb_mask_token() {
         for _kbmt_i in "${!_kbmt_dec[@]}"; do
             _kbmt_r="${_kbmt_red[_kbmt_i]}"; _kbmt_a="${_kbmt_r#*://}"
             [[ "$_kbmt_a" == "$KB_URL_USERINFO_MASK" || -z "${_kbmt_cut[_kbmt_i]}" ]] \
-                || _kbmt_r="${_kbmt_r%%://*}://${_kbmt_a%%[/?#]*}/…"
+                || { [[ "$_kbmt_a" =~ ^[^/?#]* ]]; _kbmt_r="${_kbmt_r%%://*}://${BASH_REMATCH[0]}/…"; }
             # The scheme is still at the end of the text before it.
             _kbmt_out[_kbmt_at[_kbmt_i]]="${_kbmt_r:${#_kbmt_sch[_kbmt_i]}}"
         done
@@ -1215,7 +1226,9 @@ KB_URL_USERINFO_MASK='***'
 # COMES BACK. A password holding a raw '/', '?' or '#' ends the authority cut early, so its
 # '@' lands after the cut and the cut alone would return the password verbatim. The cases:
 # an '@' anywhere after the authority; a backslash, whitespace or control character anywhere;
-# a ':' in the host part followed by anything but digits (an IPv6 literal `[...]` excepted).
+# an '&' in the host part, which no host name holds and which an HTML entity spelling the '@'
+# (`&#64;`, `&#x40;`) leaves there; a ':' in the host part followed by anything but digits (an
+# IPv6 literal `[...]` excepted).
 #
 # WHY IT EXISTS (card#7500). `https://user:password@host/api/v3` is a SUPPORTED api_base and
 # the host guards ACCEPT it — correctly: they judge the HOST and nothing else, and
@@ -1247,26 +1260,32 @@ KB_URL_USERINFO_MASK='***'
 # an operator that the base carried userinfo — a fact they may need and cannot recover from
 # the host alone.
 kb_redact_url_userinfo() {
-    local u="$1" scheme="" auth rest
+    local u="$1" scheme="" auth rest host
     # Scheme stripped only when the string actually STARTS with one — the same reasoning as
     # kb_url_host: a bare `${u#*://}` matches the FIRST `://` anywhere, so a schemeless
     # `host/p?x://y` would lose everything up to it.
     if kb_ere_match "$u" '^[A-Za-z][A-Za-z0-9+.-]*://'; then
         scheme="${u%%://*}://"; u="${u#*://}"
     fi
-    auth="${u%%[/?#]*}"        # authority ends at the FIRST of / ? # (RFC 3986)
+    # The authority ends at the FIRST of / ? # (RFC 3986). Each cut is a regex rather than a
+    # `%%` / `##` glob: those re-match the rest of the string from every byte, so a
+    # server-supplied address 100k bytes long took seconds.
+    kb_ere_match "$u" '^[^/?#]*'; auth="${BASH_REMATCH[0]}"
     rest="${u:${#auth}}"       # …the path is returned untouched, the query and fragment dropped
     # When the host cannot be told apart from a password, print no host at all.
     case "$rest" in *@*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;; esac
     case "$1" in *\\*|*[[:space:][:cntrl:]]*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;; esac
-    case "${auth##*@}" in
+    kb_ere_match "$auth" '^(.*@)?([^@]*)$'; host="${BASH_REMATCH[2]}"
+    case "$host" in
+        *\&*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;;
         \[*) ;;
         *:*[!0123456789]*) printf '%s%s' "$scheme" "$KB_URL_USERINFO_MASK"; return 0 ;;
     esac
     case "$auth" in
-        *@*) auth="$KB_URL_USERINFO_MASK@${auth##*@}" ;;
+        *@*) auth="$KB_URL_USERINFO_MASK@$host" ;;
     esac
-    printf '%s' "$scheme$auth${rest%%[?#]*}"
+    kb_ere_match "$rest" '^[^?#]*'
+    printf '%s' "$scheme$auth${BASH_REMATCH[0]}"
 }
 
 # kb_require_known_api_host <api_base>: the PREFLIGHT (card#7245). Returns 0 only when the

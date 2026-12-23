@@ -712,9 +712,10 @@ host_ok() {
 # row included. A password holding a raw '/', '?' or '#' ends the authority cut early, so its
 # '@' lands after the cut and the cut alone would return the password verbatim. The cases are
 # the lib's: an '@' after the authority; a backslash, whitespace or control character
-# anywhere; a ':' in the host part followed by anything but digits (IPv6 `[...]` excepted).
+# anywhere; an '&' in the host part (an HTML entity spelling the '@' leaves one there); a ':' in
+# the host part followed by anything but digits (IPv6 `[...]` excepted).
 redact_userinfo() {
-  local u="$1" scheme="" auth rest
+  local u="$1" scheme="" auth rest host
   # Scheme stripped only when the string actually STARTS with one: a bare `${u#*://}` matches
   # the FIRST `://` anywhere, so a schemeless `host/p?x://y` would lose everything up to it.
   # ⛔ LC_ALL IS PINNED ON THE LINE BELOW, NOT THREE LINES UP WITH THE OTHER `local`s. A bare
@@ -727,19 +728,24 @@ redact_userinfo() {
   if [[ "$u" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then
     scheme="${u%%://*}://"; u="${u#*://}"
   fi
-  auth="${u%%[/?#]*}"     # authority ends at the FIRST of / ? # (RFC 3986)
+  # The authority ends at the FIRST of / ? # (RFC 3986). Regex cuts rather than `%%` / `##`
+  # globs, which re-match the rest of the string from every byte.
+  [[ "$u" =~ ^[^/?#]* ]]; auth="${BASH_REMATCH[0]}"
   rest="${u:${#auth}}"
   # When the host cannot be told apart from a password, print no host at all.
   case "$rest" in *@*) printf '%s***' "$scheme"; return 0 ;; esac
   case "$1" in *\\*|*[[:space:][:cntrl:]]*) printf '%s***' "$scheme"; return 0 ;; esac
-  case "${auth##*@}" in
+  [[ "$auth" =~ ^(.*@)?([^@]*)$ ]]; host="${BASH_REMATCH[2]}"
+  case "$host" in
+    *\&*) printf '%s***' "$scheme"; return 0 ;;
     \[*) ;;
     *:*[!0123456789]*) printf '%s***' "$scheme"; return 0 ;;
   esac
   case "$auth" in
-    *@*) auth="***@${auth##*@}" ;;
+    *@*) auth="***@$host" ;;
   esac
-  printf '%s' "$scheme$auth${rest%%[?#]*}"
+  [[ "$rest" =~ ^[^?#]* ]]
+  printf '%s' "$scheme$auth${BASH_REMATCH[0]}"
 }
 
 # True iff <ref> is a MERGE commit (>=2 parents). `git rev-list --parents -n1`
@@ -1489,7 +1495,7 @@ resp_detail() {
   # tests/locale-range-guard-selftest.sh owns, same reason uint_ok carries its own pin.
   local LC_ALL=C all status body _rdx said=""
   local scheme='(^|[^A-Za-z0-9+.-])[0-9+.-]*([A-Za-z][A-Za-z0-9+.-]*)$'
-  local v c h="" u="" p="" r a i n atom sep
+  local v c h="" u="" p="" r a i n atom sep auth
   local -a seg=() out=() at=() sch=() dec=() cut=() red=()
   # xtrace is suspended from the read through the mask, and restored at ONE place below: until
   # the mask has run, $all and $body hold the server's raw body, and a server that echoes the
@@ -1522,6 +1528,7 @@ resp_detail() {
       # The address pass, the lib's kb_mask_token step for step; its comments own the why.
       atom='[^[:space:]"\\<]|<*\\[^[:space:]]|<+[^/[:space:]"\\<]'
       sep='(/|\\/|\\\\/|\\u002[fF])'
+      auth="^[^/?#<>']*"
       mapfile -t -d : seg <<<"$body"
       n="${#seg[@]}"; seg[n-1]="${seg[n-1]%$'\n'}"
       out=("${seg[0]}")
@@ -1541,7 +1548,9 @@ resp_detail() {
         if [[ -z "$c" ]] && (( i < n - 1 )); then continue; fi
         if [[ "$c" =~ ^(<+|<*\\)$ ]] && (( i < n - 1 )); then p="$c"; continue; fi
         u="${u//\\u002[fF]/\/}"; u="${u//\\u0040/@}"
-        u="${u//\\?/\/}"; u="${u//[<>\']/\/}"
+        u="${u//'\\/'/\/}"; u="${u//'\/'/\/}"
+        [[ "$u" =~ $auth ]]; a="${BASH_REMATCH[0]}"; r="${u:${#a}}"
+        r="${r//\\?/\/}"; u="$a${r//[<>\']/\/}"
         at+=("${#out[@]}"); sch+=("$h"); dec+=("$h://$u")
         if [[ "$u" =~ [/?#] ]]; then cut+=(1); else cut+=(""); fi
         out+=("" "$c"); h=""
@@ -1550,7 +1559,7 @@ resp_detail() {
         mapfile -t red < <(for r in "${dec[@]}"; do redact_userinfo "$r"; printf '\n'; done)
         for i in "${!dec[@]}"; do
           r="${red[i]}"; a="${r#*://}"
-          [[ "$a" == '***' || -z "${cut[i]}" ]] || r="${r%%://*}://${a%%[/?#]*}/…"
+          [[ "$a" == '***' || -z "${cut[i]}" ]] || { [[ "$a" =~ ^[^/?#]* ]]; r="${r%%://*}://${BASH_REMATCH[0]}/…"; }
           out[at[i]]="${r:${#sch[i]}}"
         done
       fi

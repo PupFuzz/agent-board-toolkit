@@ -328,6 +328,12 @@ red 'https://bot:FA\KE@kanban.victim.corp/api'        "https://***"             
 red "https://bot:FA KE@kanban.victim.corp/api"        "https://***"                                     "a space in the password"
 red $'https://kanban.victim.corp/api\nbot:FAKEPW'     "https://***"                                     "a newline after the path"
 
+echo "-- an '&' in the host part is no host name: an HTML entity spelling the '@' leaves one there --"
+red 'https://ghp_FAKE&#64;kanban.victim.corp/api'     "https://***"                                     "&#64; spelling the '@'"
+red 'https://ghp_FAKE&#x40;kanban.victim.corp/api'    "https://***"                                     "&#x40; spelling the '@'"
+red 'https://bot:FA&KE@kanban.victim.corp/api'        "https://***@kanban.victim.corp/api"              "CONTROL: an '&' in the password keeps the host"
+red 'https://kanban.victim.corp/api?a=1&b=2'          "https://kanban.victim.corp/api"                  "CONTROL: an '&' in the query keeps the host"
+
 echo "-- a non-numeric 'port' is not a port: no host is printed; an IPv6 literal is exempt --"
 red "https://kanban.victim.corp:FAKEPW/api"           "https://***"                                     "a non-numeric port"
 red "https://[::1]:8443/api"                          "https://[::1]:8443/api"                          "CONTROL: an IPv6 literal with a port is unchanged"

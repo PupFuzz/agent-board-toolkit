@@ -271,6 +271,26 @@ eq "a double-escaped address is matched" \
 eq "a \\u002f-escaped address is matched" \
    'HTTP 422, server said: {"u":"https://***@kanban.example.com/…"}' \
    "$(detail 422 '{"u":"https:\u002f\u002fbot:FAKEPW@kanban.example.com\u002fapi"}')"
+# An escaped or entity-spelt `@` inside the authority must not end it before the `@`: the
+# userinfo would print as the host. Each prints no host at all.
+eq "an escaped '@' prints no host" \
+   'HTTP 422, server said: see https://***' \
+   "$(detail 422 'see https://ghp_SECRET\@github.com/x')"
+eq "a twice-escaped \\u0040 prints no host" \
+   'HTTP 422, server said: {"u":"https://***"}' \
+   "$(detail 422 '{"u":"https:\/\/ghp_SECRET\\u0040github.com\/x"}')"
+eq "a twice-escaped \\u0040 in a double-escaped address prints no host" \
+   'HTTP 422, server said: {"u":"https://***"}' \
+   "$(detail 422 '{"u":"https:\\/\\/bot:1234\\u0040kanban.example\\/api"}')"
+eq "an HTML-entity '@' (&#64;) prints no host" \
+   'HTTP 422, server said: see https://***' \
+   "$(detail 422 'see https://ghp_SECRET&#64;github.com/x')"
+eq "an HTML-entity '@' (&#x40;) prints no host" \
+   'HTTP 422, server said: see https://***' \
+   "$(detail 422 'see https://ghp_SECRET&#x40;github.com/x')"
+eq "CONTROL: an '&' after the authority keeps the host" \
+   'HTTP 422, server said: see https://kanban.example.com/… now' \
+   "$(detail 422 'see https://kanban.example.com/api?a=1&b=2 now')"
 eq "an address holding another address is one address" \
    'HTTP 422, server said: go https://kanban.example.com/… now' \
    "$(detail 422 'go https://kanban.example.com/login?next=https://other.example/FAKEPATH now')"
