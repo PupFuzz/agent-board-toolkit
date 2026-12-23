@@ -658,7 +658,7 @@ kbcard show --task <some-id> | jq .id              # host -> the id, no error
 
 ### v0.57.0
 
-- **[vendor] re-vendor `bin/kbcard` and `bin/_card-text-rules.json` together (card#15471).** This `kbcard` reads the rule file's new `description.derived_tags` entry, and `kbcard patch --description` now reads the rule file even on a board with both card-text bars off, so a `kbcard` beside an older or missing rule file refuses at `rc 2` with nothing sent.
-- **[vendor] re-vendor `bin/promote-released-cards` and `bin/_kb-board-lib.sh` (card#15467).** They now print `https://***` for an `api_base` whose host cannot be told apart from a password, and mask a quoted server answer's addresses; a copy that is not re-vendored keeps printing the old text.
-- **No action for card#15352.** It corrects documentation claims only.
+- **[vendor] ⚠ Narrowed: re-vendor `bin/kbcard` and `bin/_card-text-rules.json` together (card#15471).** `kbcard patch --description` now reads the rule file even on a board with `KB_TITLE_BAR=off` and `KB_MINT_BAR=off`: beside a missing or unreadable rule file, or one that is not `schema_version` 1, that call was `rc 0` in v0.56.0 and is `rc 2` with nothing sent in v0.57.0. Beside an older rule file (v0.56.0's, which has no `description.derived_tags` entry) this `kbcard` still succeeds but never adds the `operator-directed` tag, and says nothing; `bin/agent-board-toolkit-drift-check` reports that file as `DRIFT`. **Action:** copy both files from this release.
+- **[vendor] re-vendor `bin/promote-released-cards`, `bin/_kb-board-lib.sh` and `bin/next-dl` (card#15467).** The first two now print `https://***` for an `api_base` whose host cannot be told apart from a password, and mask a quoted server answer's addresses; a copy that is not re-vendored keeps printing the old text. `bin/next-dl`'s curl call now passes `-g`, so a `[` or `{` in its path does not make curl print the whole URL; re-vendor it for byte parity with this release.
+- **No action for card#15352 and #534.** They correct documentation claims only (#534, the v0.56.0 notes in this file).
 - **No `PATH` symlink loop.** No tool is added or removed.
