@@ -1279,7 +1279,7 @@ CORREL="$(printf '%s' "$CARDS" | jq -c --argjson dls "$DLS_J" --argjson prs "$PR
         # unsourced    — DL-matched, but NO source is derivable, so it cannot be attributed.
         # unqualified  — PR-matched by number, but it names no pull request to compare (a bare pr_number,
         #                or the .../pull/0 placeholder).
-        # diverged     — its pr_number shipped, but its pr_url names a DIFFERENT number that did not.
+        # diverged     — its pr_number shipped, but the pull request it names is another that did not.
         # released     — ALREADY AT THE RELEASED STAGE and rejected by every leg above. Not named and not
         #                counted: it was never going to move, and after an org move the stamp a rejection
         #                asks for would put a NEW repo pull request onto an OLD card. A Released card a leg
