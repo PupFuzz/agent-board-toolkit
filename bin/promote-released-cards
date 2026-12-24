@@ -37,7 +37,9 @@
 #   EFFECT ON THE EXIT CODE: the run exits as if the move had landed, so a withheld card never turns
 #   an exit 0 into a failure. The withhold is checked after already-released, `--shipped-stages` and
 #   `--require-complete`, so a parent any of those stops is reported and exited on as usual. Whether
-#   the move would really have succeeded cannot be known without sending it.
+#   the move would really have succeeded cannot be known without sending it, so a non-zero exit that
+#   the parent's own failed write would have caused can be 0 or a different non-zero code. A gate that
+#   must catch a withheld parent reads the `program-withheld` segment, not the exit code.
 #
 #   ⛔ THE SPELLING IS AN EXACT, CASE-SENSITIVE, WHITESPACE-SENSITIVE MATCH ON THE TAG `program`.
 #   The board stores tags verbatim, and the bridge's `ProgramCardGuard` matches the same way: a looser
@@ -431,6 +433,7 @@ redact_userinfo() {
 # True iff <ref> is a MERGE commit (`git rev-list --parents -n1` prints "<sha> <parent1> <parent2>...").
 # A merge-commit release tip means the range carries every feature commit's subject; a squash or
 # rebase tip may have collapsed them. A git failure answers non-merge, the direction that fails loud.
+# So does a shallow clone that hides the tip's parents: git succeeds there and lists none.
 merge_commit_tip() {
   local line
   line="$(git rev-list --parents -n1 "$1" 2>/dev/null)" || return 1
