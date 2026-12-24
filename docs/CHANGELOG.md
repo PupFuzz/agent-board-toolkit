@@ -10,6 +10,8 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 - **card#14314** — **`bin/promote-released-cards` can be read top to bottom.** Seven lines in ten were comments, and much of that was history: review rounds, past incidents and what the code used to do. The comments now say what the code does that is not obvious, and why, and the `--help` text (the file's header) states the same contract in about half the length. No executable line changes, so exit codes, output and what is promoted are the same. The comments inside the embedded `jq` program are untouched, because they are part of a shell string.
   - **Upgrade:** none. **[vendor]** a byte comparison against an older copy of `bin/promote-released-cards` reports a large comment-only difference; re-vendor when convenient.
+- **card#12616** — **The pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.88.0.** `quality-ratchet` now fails a new file whose comments are over 25 % of its lines (it was 40 %) and no longer counts a comment marker inside a string as a comment. `storage-cost-guard` accepts a longer retention for an upload declared in `.github/storage-cost-exceptions.yml`.
+  - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes.
 
 ## [0.57.0] - 2026-12-23
 
