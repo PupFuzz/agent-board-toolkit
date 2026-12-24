@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # _shipped-shell-lib.sh — the ONE derivation of the shell-file populations that
 # `.github/workflows/ci.yml` shellchecks, for the gates whose population IS one of them —
-# plus `_runbook_invoked_checks`, a DERIVED NARROWING of the `tests/` half (card#10311).
+# plus `_operator_run_checks`, a DERIVED NARROWING of the `tests/` half.
 # Sourced after `_selftest-prelude.sh`, alongside it.
 #
 # WHY THIS EXISTS (card#6911). CI's shellcheck step names the population once:
@@ -21,8 +21,8 @@
 # `verdict-through-truncating-reader-selftest.sh` takes `bin/`+`hooks/` only;
 # `piped-match-gate-selftest.sh` deliberately ADDS all of `tests/*.sh`, because 44 of the 47
 # copies its class found were inside the harness; `read-outcome-collapse-selftest.sh` takes
-# `bin/`+`hooks/` plus a DERIVED NARROWING of `tests/` (`_runbook_invoked_checks`, below —
-# card#10311), because one operator-run check lives there and the rest is harness. Each
+# `bin/`+`hooks/` plus a DERIVED NARROWING of `tests/` (`_operator_run_checks`, below),
+# because operator-run checks live there and the rest is harness. Each
 # divergence is reasoned at its own call site and is not a defect to fix. So this file exports
 # CI's halves SEPARATELY, plus the narrowing, and every caller composes the population it
 # wants — the population is a PARAMETER, not a constant baked in here.
@@ -83,15 +83,11 @@ _ci_shellcheck_drift() {
 
 # ── the OPERATOR-RUN CHECKS under `tests/`, and the guards that keep that set complete ───────
 #
-# WHY A THIRD POPULATION EXISTS (card#10311). `tests/` holds two unlike things. Most of it is
-# the harness, which discards a read's status ON PURPOSE. A few files are OPERATOR-RUN CHECKS
-# that happen to live there: `framework-mirror-check.sh`, which `VERSIONING.md` release step 12
-# tells the operator to run before relaying a re-sync request to ANOTHER REPO'S OWNER, and
+# WHY A THIRD POPULATION EXISTS. `tests/` holds two unlike things. Most of it is the harness,
+# which discards a read's status ON PURPOSE. But an OPERATOR-RUN CHECK can live there too, such as
 # `install-board-hooks-capability-windows-check.sh`, which `docs/HOOKS.md` tells a Windows seat
-# to run and send the whole output of. That is shipped behaviour wearing a test's clothes, and
-# the class gates whose population is "the shipped shell" were structurally blind to it: PR #387
-# shipped a read-outcome collapse in the first of those and `read-outcome-collapse-selftest.sh`
-# ran green over it, because `bin/`+`hooks/` cannot see `tests/`.
+# to run and send the whole output of. That is shipped behaviour wearing a test's clothes,
+# and a class gate whose population is `bin/`+`hooks/` cannot see it.
 #
 # ⛔ THE ANSWER IS NOT `_selftest_shell_files`. Unioning the whole harness in was MEASURED and
 # rejected: it hands a class gate a pile of dispositions that mostly read "this is a test", and
@@ -100,14 +96,10 @@ _ci_shellcheck_drift() {
 # ⛔ AND IT IS NOT A HAND LIST. A named set checked into a gate is a restatement surface
 # (canon #16) that cannot red when the tree grows a member — card#6645's class, one layer up.
 #
-# ⛔ AND IT IS NOT "WHAT A RUNBOOK INVOKES", WHICH IS WHAT THIS FILE TRIED FIRST AND GOT WRONG.
-# That predicate has to parse markdown, and its miss is SILENT — a check whose invocation is an
-# inline-code span, or is spelled `<toolkit>/tests/…`, or sits in a blockquoted fence, simply
-# does not appear, and the gate stays green over a blind spot. `docs/HOOKS.md` invokes the
-# Windows check in exactly that shape, so the first cut of this population reached ONE of the
-# two operator-run checks in this tree while asserting there was only one. A predicate whose
-# failure mode is a silent under-count has no business being the POPULATION of a gate whose
-# whole subject is silent under-counting.
+# ⛔ AND IT IS NOT "WHAT A RUNBOOK INVOKES". That predicate has to parse markdown, and its miss is
+# SILENT: a check whose invocation is an inline-code span simply does not appear, and the gate
+# stays green over a blind spot. A predicate whose failure mode is a silent under-count has no
+# business being the POPULATION of a gate whose whole subject is silent under-counting.
 #
 # ⇒ THE POPULATION IS A NAME. This repo already carries the kind of a `tests/` file in its
 # FILENAME, and does so deliberately — `hand-enumerated-population-census.sh`'s own header
@@ -222,10 +214,9 @@ _md_fenced_grep() {
 # READ and a file being NAMED, neither of which is an operator running a check.
 #
 # ⚠ WHAT IT STILL CANNOT SEE — and this list is the reason the population is a glob, not this:
-#   * An invocation in an INLINE-CODE SPAN rather than a fence. This is not hypothetical: it is
-#     how `docs/HOOKS.md` invokes the Windows check. Admitting inline spans wholesale was
-#     measured and refused — this tree carries scores of spans that merely NAME a `tests/*.sh`
-#     as a noun, and they would drown the signal.
+#   * An invocation in an INLINE-CODE SPAN rather than a fence. Admitting inline spans wholesale
+#     was measured and refused — this tree carries scores of spans that merely NAME a
+#     `tests/*.sh` as a noun, and they would drown the signal.
 #   * A check invoked from a workflow rather than a runbook — deliberate: CI running
 #     `bash tests/X-selftest.sh` is the harness.
 #   * A check named only in flowing prose, reached through a `$VAR`, a wrapper or a glob, or

@@ -271,7 +271,13 @@ install-board-hooks --allow-copies <repo>
 
 `install-board-hooks --check <repo>` reports what a run would do, answers the **same** verdict and exit status a real run would, and installs nothing. It is not write-free: the capability probe is measurable only by creating a symlink, so the dry run creates and removes the probe's two `.ibhp*` entries. That is deliberate — a `--check` that skipped the measurement would answer "this would succeed" on precisely the seat where the real run refuses, and the session-close remedy line that consumes it would print that refusal as the fix.
 
-**Validating this on a real Windows seat:** run `bash <toolkit>/tests/install-board-hooks-capability-windows-check.sh`. It needs only the checkout, `bash`, `git` and coreutils — no network, no board config — touches nothing but its own temp directory, and prints a seat report plus one `ok`/`FAIL` line per assertion. The behaviour above was developed on Linux, where an incapable seat can only be simulated; that script is how the real one is measured.
+**Validating this on a real Windows seat:** run
+
+```bash
+bash <toolkit>/tests/install-board-hooks-capability-windows-check.sh
+```
+
+It needs only the checkout, `bash`, `git` and coreutils — no network, no board config — touches nothing but its own temp directory, and prints a seat report plus one `ok`/`FAIL` line per assertion. The behaviour above was developed on Linux, where an incapable seat can only be simulated; that script is how the real one is measured.
 
 It also carries the one thing the probe cannot do: an **end-to-end dispatch** leg that stops inferring. The probe decides by *reading* the entry; that leg makes an entry with the seat's own `ln -s`, replaces the hook source the way an upgrade does, runs a real `git checkout`, and reports which content actually **executed** — with its own control (the hook is fired once *before* the replacement), so "nothing happened" can never read as a pass. Its two trailing lines, `SEAT VERDICT:` and `SEAT DISPATCH:`, are the result: a seat the probe **refuses** whose dispatch nonetheless delivers the replacement means the refusal is **wrong** on that seat, and the script says so at length rather than just failing. Send the whole output; do not adjust anything to make it green.
 

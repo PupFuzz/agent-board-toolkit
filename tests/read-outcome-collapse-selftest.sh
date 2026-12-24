@@ -43,24 +43,14 @@
 #                            named here; the denominator below PRINTS them on every run, which
 #                            is the copy that cannot be wrong.
 #
-# ⛔ WHY THE SECOND HALF EXISTS (card#10311). This gate ran GREEN over a live instance of its
-# own class. PR #387 shipped `tests/framework-mirror-check.sh` with `_fw_cat "$DIR/$n" >
-# "$tmp/mirror"` under `set -euo pipefail`: an unreadable mirror file killed the script at rc 1,
-# which is the code that file's own header documents as STALE or DIVERGED — and `VERSIONING.md`
-# release step 12 tells the operator to answer a non-zero rc by relaying a re-sync request to
-# ANOTHER REPO'S OWNER. So an unreadable file produced a re-sync request for a file nobody ever
-# read. That is shipped behaviour, and the gate built for exactly this class could not see it.
+# ⛔ WHY THE SECOND HALF EXISTS. An operator runs these checks and acts on what they print, so a
+# collapsed read in one is shipped behaviour, and `bin/`+`hooks/` alone cannot see it.
 #
-# ⛔ WHY THE HALF IS A FILENAME GLOB AND NOT "WHAT A RUNBOOK INVOKES", which is what this gate's
-# first cut used and got wrong. That predicate parses markdown, and its miss is SILENT. This
-# tree holds TWO operator-run checks; `docs/HOOKS.md` invokes the second
-# (`install-board-hooks-capability-windows-check.sh`, which a Windows seat runs and sends the
-# whole output of) in an inline-code span spelled `<toolkit>/tests/…`, which no fence-and-
-# command-word predicate reaches — so the first cut covered one of two while asserting there
-# was one. A predicate whose failure mode is a silent under-count must not BE the population of
-# the gate whose entire subject is silent under-counting. The filename kind is a property of
-# the file, needs no parser, and cannot be shrunk by a doc's formatting. The lib states how the
-# four kinds partition `tests/*.sh`; the two guards that keep that partition honest are below.
+# ⛔ WHY THE HALF IS A FILENAME GLOB AND NOT "WHAT A RUNBOOK INVOKES". That predicate parses
+# markdown, and its miss is SILENT: an invocation in an inline-code span never appears. The
+# filename kind is a property of the file, needs no parser, and cannot be shrunk by a doc's
+# formatting. The lib states how the four kinds partition `tests/*.sh`; the two guards that keep
+# that partition honest are below.
 #
 # ⛔ THE HARNESS IS STILL OUT, AND THAT EXCLUSION IS MEASURED RATHER THAN ASSERTED. The harness
 # discards a read's status ON PURPOSE (a probe's rc IS the thing under test, and `expect_out`
@@ -797,10 +787,10 @@ EOF
 
 # ── the POPULATION control: two identical collapses under tests/, one in scope, one not ─────
 #
-# The widening this file carries (card#10311) is a claim about WHICH `tests/` files are in
-# scope, and a population claim cannot be proven by the tree it was drawn around — on the real
-# tree NEITHER operator-run check contributes a candidate today, so a green run says nothing
-# about whether the widening reaches them. These two files carry the SAME planted collapse and
+# The operator-run half is a claim about WHICH `tests/` files are in scope, and a population
+# claim cannot be proven by the tree it was drawn around — on the real tree no operator-run
+# check contributes a candidate today, so a green run says nothing about whether the scan
+# reaches them. These two files carry the SAME planted collapse and
 # differ in exactly one thing: the KIND their filename declares.
 cat > "$FIX/tests/planted-mirror-check.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -1400,6 +1390,9 @@ echo "== the runbook guard: a check a runbook RUNS must be a kind this gate can 
 # re-open the blind spot: an operator-run check landing under an unrecognised name AND being
 # wired into a runbook step. It cannot catch one that is never wired into a fenced block, which
 # is precisely why the POPULATION is the glob above and not this.
+# An empty set would satisfy the guard without examining anything, so it is asserted non-empty.
+eq "a runbook on the REAL tree invokes at least one tests/ file" "false" \
+   "$([[ -z "$RUNBOOK_INVOKED" ]] && echo true || echo false)"
 unplaceable=""
 while IFS= read -r rb; do
     [[ -n "$rb" ]] || continue
