@@ -1141,122 +1141,53 @@ CARDS="$(fetch_whole_board)"
 # The classification is done ONCE here and every later step reads `.cls`, so the move loop, the
 # reports and the summary cannot disagree about which cards matched.
 CORREL="$(printf '%s' "$CARDS" | jq -c --argjson dls "$DLS_J" --argjson prs "$PRS_J" --argjson cids "$CARDS_J" --arg qsrc "$QUALIFY_SRC" --arg prrepo "$PR_REPO" --arg rstage "$STAGE" --arg ptag "$PROGRAM_TAG" --arg xtag "$PARTIAL_TAG" '
-  # norm reads a card ref (dl_number, pr_number or id) and answers the bare-integer,
-  # zero-stripped form numlist produces for the shipped side, so "093"/93 correlate — or ""
-  # for a value that is not ONE integer, which correlates to nothing and leaves the card alone.
+  # norm reads a card ref (dl_number, pr_number or id) and answers the bare integer with leading
+  # zeros stripped, the form numlist produces, so "093" and 93 correlate. A value that is not
+  # exactly ONE run of digits answers "", which matches nothing.
   #
-  # THE ACCEPT SET IS THE RULE THE BOARD ITSELF APPLIES (kanban DL-251: `^\D*(\d+)\D*$`), and
-  # the "" arm is the whole fix (card#7587). Stripping every non-digit CONCATENATES the runs
-  # of a multi-run value — "1.5" -> 15, "2026-08-23" -> 20260823, "PR 12 of 34" -> 1234 — so a
-  # card holding "1.5" correlated against shipped PR 15, a real but UNRELATED pull request, and
-  # this sweep PATCHed it to the released stage. The provenance of that stamp is arbitrary
-  # (board UI, another tool, a human; `kbcard` refuses to MINT one, one writer of many), so the
-  # reader is where it has to be answered. Refusing is the recoverable direction: an
-  # un-promoted card is moved by hand, a card moved onto an unrelated PR is a durable event in
-  # the changelog of the board that looks legitimate afterwards.
+  # That is the rule the board itself applies (`^\D*(\d+)\D*$`). Stripping every non-digit instead
+  # would join the runs ("1.5" -> 15) and move a card onto an unrelated pull request. An un-promoted
+  # card can be moved by hand; a wrongly moved one looks legitimate afterwards.
   #
-  # ONE def FOR ALL THREE REF FIELDS, deliberately — re-splitting it per field is how they
-  # start stripping differently. A card `id` is a board integer and an id can only ever be one
-  # run, so the guard is a no-op there; it costs nothing and keeps the single source.
+  # `\A`/`\z` rather than `^`/`$`: depending on how jq was built, `^`/`$` can be LINE anchors, and a
+  # stored "1\n5" would then pass. The selftest pins that value, but not the choice of anchors.
+  # `[^0-9]` is a negated set of ASCII bytes, so no locale widens it.
   #
-  # `\A`/`\z`, NOT `^`/`$`: the jq regex engine is Oniguruma, where `^`/`$` are LINE anchors
-  # unless the syntax in force sets SINGLELINE — under one that does not, a stored "1\n5" would
-  # satisfy an `^…$` test on its first line and normalize to 15, i.e. the exact defect, straight
-  # through the guard. ⚠ HONEST SCOPE, so this is not over-cited: MEASURED on jq 1.7 the two
-  # spellings answer identically, and no jq that separates them has been exercised here, so the
-  # selftest pins the embedded-newline VALUE but CANNOT discriminate the two spellings (an
-  # `^…$` mutant of this line is green there). It is written this way because this is a vendored
-  # standalone that runs on whatever jq a consumer has, and the absolute anchors do not depend
-  # on which regex options that jq was built with.
-  # `[^0-9]` is a NEGATED set of ASCII bytes, so no locale collation widens it.
-  #
-  # ⛔ NO APOSTROPHE ANYWHERE IN THIS jq PROGRAM — the CORREL= one, whose bounds are the
-  # opening single quote on the `CORREL="$(printf ... | jq -c ...` line above and its close at
-  # the end of this block. (The variable was named PLAN= when this warning was written. PLAN=
-  # is now a DIFFERENT, one-line jq program further down, so naming it here sent the next
-  # author to the wrong bounds — and the bounds are the whole content of the warning.)
-  # These are jq comments inside a SHELL single-quoted string: an apostrophe ends
-  # that string, and everything after it is re-parsed as shell — which fails at RUNTIME, not
-  # at shellcheck time. Orientation for the next author, not the guard: every selftest that
-  # drives this tool as a process reds immediately, because no run survives it.
+  # ⛔ NO APOSTROPHE ANYWHERE IN THIS jq PROGRAM, comments included, from the `CORREL=` line above to
+  # the closing quote: it is a single-quoted shell string, and an apostrophe would end it.
   def norm: (. // "")|tostring|if test("\\A[^0-9]*[0-9]+[^0-9]*\\z") then gsub("[^0-9]";"")|sub("^0+(?=.)";"") else "" end;
 
-  # ── source derivation: a jq mirror of the kanban server source normalizer (card#8421) ──
-  # OWNER OF THE RULE, and it is NOT in the kanban repo — a locator naming it there was read
-  # live and is false. Two surfaces, both confirmed present:
-  #   * the PROSE contract — DL-SOURCE-CORRELATION.md sections 1 and 2, published by the coord
-  #     plugin at .claude/plugins/marketplaces/agent-board-framework/plugins/coord/docs/. This
-  #     is the surface a CONSUMER of this vendored script can actually reach, and it is the
-  #     only DECLARE surface this mirror has, so it has to resolve.
-  #   * the CODE source of truth it mirrors — app/Services/ExternalReferenceNormalizer.php in
-  #     the kanban-board repo.
-  # The rule is NOT restated here — read it there.
-  # This is a FOURTH runtime expressing it (server PHP, bridge PHP, the python client
-  # kanban_common._derive_card_source, and this jq), for the same reason host_ok is duplicated
-  # in this file: the script is VENDORED STANDALONE into consumer repos and may not source a
-  # lib nor shell out to python. The copy is bound BEHAVIOURALLY, not by this comment —
-  # tests/promote-source-qualify-selftest.sh drives it over a corpus covering every field of
-  # the preference order, the trailing-segment requirement and the .git trim.
+  # ── source derivation: a jq mirror of the kanban server source normalizer ──
+  # The rule is owned elsewhere: in prose by DL-SOURCE-CORRELATION.md sections 1 and 2, in the docs/
+  # of the coord plugin, and in code by app/Services/ExternalReferenceNormalizer.php in the
+  # kanban-board repo. It is a copy because this script is vendored standalone.
+  # tests/promote-source-qualify-selftest.sh drives it over a corpus.
   #
-  # ⛔ WHY NOT ASK THE SERVER, which already owns this rule — considered, and rejected on what
-  # the ENDPOINT can answer, not on effort. `GET /boards/{b}/tasks/by-ref.json?system=dl&ref=N
-  # &source=<repo>` (the query bin/adopt-to-dl step-5-verifies with) applies the qualification
-  # server-side, so a 4th runtime looks avoidable. Read live, its filter is
-  # `->where(source, $source)` — a STRICT equality, so a card whose source is another repo, and
-  # a card whose source is NULL, are both simply ABSENT from the answer, indistinguishable from
-  # "no card carries this ref". Those two rows ARE the whole report here: the ⊘ lines are the only
-  # proof the guard fired, and the unsourced one is the only thing that tells an operator to
-  # STAMP a card rather than mint one. The endpoint that answers the qualification cannot
-  # produce the report the qualification exists to make. Two lesser reasons, both measured:
-  # `external_references` is whenLoaded-gated on TaskResource (the "externalReferences" relation) and
-  # `tasks/search.json` eager-loads only `lastStageMoveChangelog`, so the paged board read this
-  # tool already makes carries no `source` at all — adopting by-ref means one request per
-  # (system, ref) in place of one paginated scan, and the scan is also where `workflow_stage_id`
-  # (idempotence, --shipped-stages) comes from; and the `--cards` leg correlates on the OWN ID of a
-  # card, which is not an external-reference system, so it has no by-ref query in the first
-  # place. Recorded in docs/CONSOLIDATION-PLAN.md as well, so the decision is not only a comment.
+  # The server is not asked instead (`GET /boards/{b}/tasks/by-ref.json`), because its answer omits a
+  # card of another repo and a card with no source alike, and the report below has to name both.
   #
-  # canonicalizeSource: trim, then empty means null, then cap 255, then lowercase.
-  # Deliberately NO .git trim and NO shape check here — both belong to repo_from_gh_url,
-  # upstream, and only for URL values.
+  # canonicalizeSource: trim, then empty means null, then cap 255, then lowercase. NO .git trim and NO
+  # shape check here: both belong to repo_from_gh_url, and only for URL values.
   #
-  # WHAT BINDS THE TWO SIDES OF THE ONE COMPARISON THIS SCRIPT MAKES — stated exactly, because
-  # the claim this comment used to make ("BOTH sides run through THIS def") is FALSE: the CONFIG
-  # side is canonicalized in SHELL, above, by `src_canon` (sed trim, 255-cap, LC_ALL=C tr — one
-  # function, both of its callers), and never reaches this def. What makes the two agree is
-  # narrower, and it is ENFORCED rather than assumed: the config side must first pass
-  # `src_charset_ok` and the shape `case`, which admit only ASCII letters, digits, `.`, `_`, `-`
-  # and the one `/` — and over exactly that set `src_canon` and this def are identical (nothing
-  # to trim, an ASCII-only fold, the same cap).
+  # The config side of the comparison goes through the shell `src_canon` instead. The two agree
+  # because the config value must first pass `src_charset_ok` and the shape check, and over the
+  # characters those admit the two are identical.
   #
-  # KNOWN DIVERGENCES FROM THE PHP, all of them on the CARD side (the config side cannot carry
-  # any of them, per the charset above):
-  #   * trim(): PHP strips NUL and does NOT strip \f; Oniguruma [[:space:]] does the opposite.
-  #     \f is the PROMOTING direction — this def trims it, the server does not, so a card source
-  #     of "acme/widget\f" matches here and would not there. NUL is the refusing direction.
-  #     Neither byte can appear in a GitHub owner/repo, nor in a URL-path capture.
-  #   * mb_strtolower vs ascii_downcase: unreachable for this comparison in either direction —
-  #     a value needing a non-ASCII fold cannot equal an ASCII-only config value either way.
-  #   * `tostring` on a non-string used to be a third, and the WORST, because it ran toward
-  #     promoting on ordinary board data rather than on a control byte. It is FIXED below:
-  #     repo_from_gh_url now type-guards exactly as the server does with `is_string`.
+  # Differences from the PHP, neither able to change a comparison with a real GitHub repo name:
+  #   * PHP trim() strips NUL and not \f; [[:space:]] does the opposite.
+  #   * PHP lowercases non-ASCII letters and ascii_downcase does not, but the config side is ASCII.
   def canon_source:
     if . == null then null
     else (tostring | sub("^[[:space:]]+";"") | sub("[[:space:]]+$";"")) as $t
       | if $t == "" then null else ($t[0:255] | ascii_downcase) end
     end;
   # repoFromGitHubUrl: a github.com URL yields a source ONLY when a
-  # /{pull|issues|commit|tree|blob}/ segment follows the repo — a BARE github.com/<owner>/<repo>
-  # yields null, and that IS the rule, not an oversight. Non-greedy repo part; a trailing .git
-  # is trimmed HERE and only here. No "g" flag, so first match only, like preg_match.
+  # /{pull|issues|commit|tree|blob}/ segment follows the repo; a BARE github.com/<owner>/<repo>
+  # yields null, as on the server. A trailing .git is trimmed HERE and only here. No "g" flag, so
+  # first match only, like preg_match.
   #
-  # ⛔ NON-STRINGS DERIVE NOTHING, and the type test is the whole of it. The server reads these
-  # fields behind `is_string` (sourceFor, and `is_string($externalLink)` for the top-level one),
-  # so a payload value that is an OBJECT or an ARRAY yields null there. This def used to
-  # `tostring` first — which renders such a value as its JSON TEXT, so a `{"u":"https://github.
-  # com/acme/widget/pull/1"}` matched the capture here and yielded a source the server says does
-  # not exist. That disagreement ran toward PROMOTING, which is the one direction this guard
-  # exists to close. The arm also keeps `capture` off a non-string, which is a jq runtime error.
+  # NON-STRINGS DERIVE NOTHING, as on the server. Turning an object or array into its JSON text would
+  # let a URL inside it match and promote the card, and `capture` on a non-string is a jq error.
   def repo_from_gh_url:
     if type != "string" then null
     else (capture("github[.]com/(?<r>[^/]+/[^/]+?)([.]git)?/(pull|issues|commit|tree|blob)/"; "i")).r // null
@@ -1276,18 +1207,14 @@ CORREL="$(printf '%s' "$CARDS" | jq -c --argjson dls "$DLS_J" --argjson prs "$PR
              | map(repo_from_gh_url) | map(select(. != null)) | .[0] ) as $u
         | if $u == null then null else ($u | canon_source) end
       end;
-  # pr_url_ref: the (repo, number) a pr_url names, or null when it names no pull request. The
-  # bridge primitive this mirrors is PrUrlRef (agent-webhook-bridge DL-429, DL-431): the repo AND
-  # the number come from ONE case-insensitive match, the value first github.com/<owner>/<repo>/
-  # <segment>/<digits> - repo_from_gh_url pattern with the segment named and the digit run
-  # appended, so the repo is the one repo_from_gh_url derives - and it names a pull request only
-  # when that segment is a case-SENSITIVE pull followed by digits. A /pull/<n> past it (under /tree/,
-  # /blob/, /issues/<m>/, or in a later URL) names none (card#10736, bridge card#10735). The
-  # .../pull/0 placeholder names a repo and NO pull request, so it is null here, exactly as a bare
-  # pr_number is. The repo is returned as derived; the caller canonicalizes it.
-  # ⚠ PINNED COPY: KB_JQ_PR_URL_REF in bin/_kb-board-lib.sh is the text of this def, and kbcard
-  # holds a write to it; tests/mirror-pair-parity-selftest.sh § 5b keeps the two identical. (No
-  # apostrophe anywhere in this program: it is a single-quoted shell string.)
+  # pr_url_ref: the (repo, number) a pr_url names, or null when it names no pull request. It mirrors
+  # the bridge primitive PrUrlRef: repo AND number come from ONE case-insensitive match, the first
+  # github.com/<owner>/<repo>/<segment>/<digits> in the value, and only a case-SENSITIVE pull segment
+  # followed by digits counts. A /pull/<n> later in the value (under /tree/, /blob/ or /issues/<m>/,
+  # or in a second URL) names none. The .../pull/0 placeholder names no pull request, so it is null.
+  # The repo is returned as derived; the caller canonicalizes it.
+  # ⚠ PINNED COPY: KB_JQ_PR_URL_REF in bin/_kb-board-lib.sh is the text of this def, and
+  # tests/mirror-pair-parity-selftest.sh § 5b keeps the two identical.
   def pr_url_ref:
     if type != "string" then null
     else (capture("github[.]com/(?<r>[^/]+/[^/]+?)([.]git)?/(?<s>pull|issues|commit|tree|blob)/(?<n>[0-9]*)"; "i")
@@ -1302,14 +1229,12 @@ CORREL="$(printf '%s' "$CARDS" | jq -c --argjson dls "$DLS_J" --argjson prs "$PR
     | ($c.id | norm) as $cid
     | ($c.payload.pr_url | pr_url_ref | if . == null then null else .repo |= canon_source end) as $pref
     | (($cdl != "") and ($dls|index($cdl) != null)) as $byDl
-    # THE PR LEG IS (repo, number) — see the header. A card tracks a shipped PR only through a
-    # pr_url naming it; its bare pr_number is read ONLY to report a card that would have matched
-    # on the number alone, and never to promote one.
+    # THE PR LEG IS (repo, number) — see the header. The bare pr_number is read ONLY to report a card
+    # that would have matched on the number alone, never to promote one.
     | (($pref != null) and ($prs|index($pref.n) != null)) as $byPr
     | (($pref == null) and ($cpr != "") and ($prs|index($cpr) != null)) as $byBare
-    # A pr_url naming ANOTHER number than the shipped pr_number: the URL decides, so the card is
-    # not promoted, but it is named rather than dropped - the two stamps disagree about which pull
-    # request the card tracks, and only an operator can say which one is wrong.
+    # A pr_url naming ANOTHER number than the shipped pr_number. The URL decides, so the card is not
+    # promoted, but it is named: only an operator can say which stamp is wrong.
     | (($pref != null) and ($byPr | not) and ($cpr != "") and ($cpr != $pref.n) and ($prs|index($cpr) != null)) as $byDiv
     | (($cid != "") and ($cids|index($cid) != null)) as $byId
     | select($byDl or $byPr or $byBare or $byDiv or $byId)
@@ -1327,62 +1252,44 @@ CORREL="$(printf '%s' "$CARDS" | jq -c --argjson dls "$DLS_J" --argjson prs "$PR
        elif $dlv == "match" or $prv == "match" then "match"
        elif $byDl                              then $dlv
        else                                         $prv end) as $verdict
-    # THE PROGRAM-PARENT PREDICATE, read HERE because this is where the row still is (card#10068).
-    # The board resource this scan already fetched projects `tags` on every row, so the predicate
-    # costs ZERO extra requests — but this projection used to drop the field, so the move loop
-    # below could not see a tag the tool had already been told. That is the whole of what made the
-    # withhold look like new I/O.
-    # EXACT string match, deliberately: see the header. `select(type == "string")` keeps a
-    # non-string member out of the compare rather than letting it decide it, and the `[…[]?]`
-    # form answers `false` for a `tags` that is absent or not a list — the degrade-toward-promoting
-    # direction the header names as a blind spot rather than hides.
+    # THE PROGRAM-PARENT PREDICATE, an exact match (header). The board read already carries `tags`, so
+    # it costs no extra request. A non-string member is ignored, and `tags` that is absent or not a list
+    # answers false.
     | (([($c.tags // [])[]? | select(type == "string")] | index($ptag)) != null) as $prog
-    # THE TERMINAL:PARTIAL PREDICATE (card#10140), off the same row: true when the list carries
-    # the tag, false when it does not or there is no list (absent / null), null when `tags` is
-    # present and not a list — UNREADABLE, which the move loop holds too (header).
+    # THE TERMINAL:PARTIAL PREDICATE: true when the list carries the tag, false when it does not or
+    # `tags` is absent or null, null when `tags` is present and not a list. The move loop holds true
+    # and null alike (header).
     | (if ($c.tags == null) then false
        elif ($c.tags | type) != "array" then null
        else ([$c.tags[] | select(type == "string")] | index($xtag)) != null end) as $part
-    # Display precedence keeps DL first so a run with no --cards renders exactly as before.
+    # DL first, so a card that matches on several legs is named by its DL.
     | { id: $c.id, stage: ($c.workflow_stage_id|tostring), program: $prog, partial: $part,
         ref: (if $byDl then "DL-\($cdl)" elif $byId then "card#\($cid)" elif $byPr then "#\($pref.n)" else "#\($cpr)" end),
         dl: (if $byDl then $cdl else null end),
         pr: (if $byPr then $pref.n elif $byBare or $byDiv then $cpr else null end),
         card: (if $byId then $cid else null end),
         src: $csrc,
-        # The leg a rejection is reported on: the DL leg when the card matched on its DL (so the
-        # DL no-card report below reads exactly what it always read), the PR leg otherwise.
+        # The leg a rejection is reported on: the DL leg when the card matched on its DL, else the PR leg.
         leg: (if $byDl then "dl" else "pr" end),
         prsrc: (if $byPr then $pref.repo else null end),
         prnamed: (if $byDiv then "\($pref.repo)#\($pref.n)" else null end),
-        # match        — promote it: a leg matched THIS repo (or, on the DL leg, qualification
-        #                is OFF), or the caller named its ID (a card id is not a repo-scoped
-        #                counter — see the header).
-        # foreign      — ref-matched, but the card belongs to a DIFFERENT repo. card#8421, and on
-        #                the PR leg the org-move collision too.
+        # match        — promote it: a leg matched THIS repo (or, on the DL leg, qualification is OFF),
+        #                or the caller named its ID, which is not a repo-scoped counter.
+        # foreign      — ref-matched, but the card belongs to a DIFFERENT repo.
         # unsourced    — DL-matched, but NO source is derivable, so it cannot be attributed.
-        # unqualified  — PR-matched by number, but it names no pull request to compare (a bare
-        #                pr_number, or the .../pull/0 placeholder).
-        # diverged     — its pr_number shipped, but the pull request the card names is a
-        #                DIFFERENT number (and that one did not ship). The named pull request
-        #                decides, so it is not promoted; it is listed, because the two stamps
-        #                contradict each other.
-        # released     — ALREADY AT THE RELEASED STAGE and rejected by every leg above. Silent:
-        #                not named, not counted. The whole board is read, every stage, and a
-        #                rejection report exists to say "not promoted, and here is the stamp" —
-        #                about a card no promotion was ever going to move, that line is noise, and
-        #                its remedy is harmful: after an org move it steers the operator to stamp
-        #                a NEW repo pull request onto an OLD card (the DL-429 collision). Compared
-        #                exactly as the already-released check in the move loop does (tostring vs
-        #                the configured id), so the two cannot disagree about which are Released.
-        #                A Released card a leg ACCEPTS stays `match` and reads `already released`.
-        #                `was` keeps the verdict it replaced, for the DL no-card accounting only.
+        # unqualified  — PR-matched by number, but it names no pull request to compare (a bare pr_number,
+        #                or the .../pull/0 placeholder).
+        # diverged     — its pr_number shipped, but its pr_url names a DIFFERENT number that did not.
+        # released     — ALREADY AT THE RELEASED STAGE and rejected by every leg above. Not named and not
+        #                counted: it was never going to move, and after an org move the stamp a rejection
+        #                asks for would put a NEW repo pull request onto an OLD card. A Released card a leg
+        #                ACCEPTS stays `match` and reads `already released`.
+        # `was` keeps the verdict that `released` replaced, for the DL no-card report only.
         was: $verdict,
         cls: (if $verdict != "match" and ($c.workflow_stage_id|tostring) == $rstage
               then "released" else $verdict end),
-        # An id-matched card the qualification WOULD have rejected. Promoted, by the --cards
-        # exemption — but the exemption is reported rather than silent, because a promote whose
-        # only justification is an explicit id is a thing an operator should see in the log.
+        # An id-matched card the qualification WOULD have rejected. It is promoted by the --cards exemption,
+        # and this flag makes the run say so.
         idxrepo: ($byId and $qsrc != "" and ($csrc == null or $csrc != $qsrc)) } ]')"
 PLAN="$(printf '%s' "$CORREL" | jq -c '[.[]|select(.cls=="match")]')"
 
