@@ -6,6 +6,11 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Removed
+
+- **card#15541** — **The check that compared our release tools with the agent-board-framework's copies is gone.** The framework's maintainer reported that its dev branch dropped its copies of `promote-released-cards`, `release-pr-body` and `card-completeness` and uses this repo's at v0.57.0, so there is nothing left to keep in step. `tests/framework-mirror-check.sh`, its selftest and `VERSIONING.md` release step 12 are removed, and the README, the `bin/card-completeness` header and the docs no longer call those copies mirrors. The gate that looks for test files a runbook runs, in `tests/read-outcome-collapse-selftest.sh`, had only that step to examine: it now reads the Windows hook check's command in `docs/HOOKS.md`, and fails if it finds no command at all.
+  - **Upgrade:** none. **[release-CI]** currently released coord plugins still carry the old copies; take these tools from this repo. **[vendor]** only comments change in `bin/card-completeness`, which its `--help` prints; re-vendor when convenient.
+
 ## [0.57.1] - 2026-12-23
 
 **Patch — the comments and `--help` text of `bin/promote-released-cards` are rewritten, with no executable line changed (card#14314); the toolkit's own CI checks are refreshed to coord v0.88.0 (card#12616).** The PRs in `v0.57.0..v0.57.1` are #540 and #541, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **patch**: docs and the toolkit's own CI only, no new `bin/` tool, flag or capability. **No narrowings this release.** `git log --oneline v0.57.0..v0.57.1` re-prints the range.
