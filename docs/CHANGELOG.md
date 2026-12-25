@@ -6,17 +6,21 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
-### Changed
-
-- **card#14314** — **`bin/promote-released-cards` can be read top to bottom.** Seven lines in ten were comments, and much of that was history: review rounds, past incidents and what the code used to do. The comments now say what the code does that is not obvious, and why, and the `--help` text (the file's header) states the same contract in about half the length. No executable line changes, so exit codes, output and what is promoted are the same. That includes the comments inside the embedded `jq` program, whose code is unchanged too.
-  - **Upgrade:** none. **[vendor]** a byte comparison against the v0.57.0 copy of `bin/promote-released-cards` reports a large comment-only difference; re-vendor when convenient. A copy older than v0.57.0 also lacks code changes, including the card#15467 fix that keeps an `api_base` password out of the log, so re-vendor that one now.
-- **card#12616** — **The pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.88.0.** `quality-ratchet` now fails a new file whose comments are over 25 % of its lines (it was 40 %) and no longer counts a comment marker inside a string as a comment. `storage-cost-guard` accepts a longer retention for an upload declared in `.github/storage-cost-exceptions.yml`.
-  - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes.
-
 ### Removed
 
 - **card#15541** — **The check that compared our release tools with the agent-board-framework's copies is gone.** The framework's maintainer reported that its dev branch dropped its copies of `promote-released-cards`, `release-pr-body` and `card-completeness` and uses this repo's at v0.57.0, so there is nothing left to keep in step. `tests/framework-mirror-check.sh`, its selftest and `VERSIONING.md` release step 12 are removed, and the README, the `bin/card-completeness` header and the docs no longer call those copies mirrors. The gate that looks for test files a runbook runs, in `tests/read-outcome-collapse-selftest.sh`, had only that step to examine: it now reads the Windows hook check's command in `docs/HOOKS.md`, and fails if it finds no command at all.
   - **Upgrade:** none. **[release-CI]** currently released coord plugins still carry the old copies; take these tools from this repo. **[vendor]** only comments change in `bin/card-completeness`, which its `--help` prints; re-vendor when convenient.
+
+## [0.57.1] - 2026-12-23
+
+**Patch — the comments and `--help` text of `bin/promote-released-cards` are rewritten, with no executable line changed (card#14314); the toolkit's own CI checks are refreshed to coord v0.88.0 (card#12616).** The PRs in `v0.57.0..v0.57.1` are #540 and #541, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **patch**: docs and the toolkit's own CI only, no new `bin/` tool, flag or capability. **No narrowings this release.** `git log --oneline v0.57.0..v0.57.1` re-prints the range.
+
+### Changed
+
+- **card#14314** — **`bin/promote-released-cards` can be read top to bottom.** Seven lines in ten were comments, and much of that was history: review rounds, past incidents and what the code used to do. The comments now say what the code does that is not obvious, and why, and the `--help` text (the file's header) states the same contract in about half the length. No executable line changes, so exit codes, output and what is promoted are the same. That includes the comments inside the embedded `jq` program, whose code is unchanged too.
+  - **Upgrade:** none. **[vendor]** a byte comparison against the v0.57.0 copy of `bin/promote-released-cards` reports a large difference, all of it comments and `--help` text apart from the version stamp; re-vendor when convenient. A copy older than v0.57.0 also lacks code changes, including the card#15467 fix that keeps an `api_base` password out of the log, so re-vendor that one now.
+- **card#12616** — **The pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.88.0.** `quality-ratchet` now fails a new file whose comments are over 25 % of its lines (it was 40 %) and no longer counts a comment marker inside a string as a comment. `storage-cost-guard` accepts a longer retention for an upload declared in `.github/storage-cost-exceptions.yml`.
+  - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes.
 
 ## [0.57.0] - 2026-12-23
 

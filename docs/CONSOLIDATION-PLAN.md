@@ -1957,14 +1957,15 @@ finding with no owner is abandoned, not filed.
   it lists. It derives its population from the tree on every run (`_shipped_shell_files` — the
   `bin`/`hooks` half of `ci.yml`'s shellcheck expression — **plus `_operator_run_checks`,
   `tests/*-check.sh`**, which card#10311 added after the gate ran green over a live instance of
-  its own class in `tests/framework-mirror-check.sh` (since removed,
-  card#15541). ⛔ That half is keyed on the FILENAME KIND, not on what a runbook says: the first cut
-  derived it from fenced invocations and reached one of the two operator-run checks then in the
-  tree while asserting there was one, because `docs/HOOKS.md` invoked the other in an inline-code span — a predicate whose miss is silent has no business
-  being the population of a gate whose subject is silent misses. Two guards keep the glob
-  complete: every `tests/*.sh` must declare one of the four kinds its name can carry, and a
-  `tests/` file a runbook invokes must be one of them. The rest of `tests/` stays a stated
-  exclusion, since the harness discards a read's status on purpose, and the price of that
+  its own class in `tests/framework-mirror-check.sh` (since removed, card#15541). ⛔ That half
+  is keyed on the FILENAME KIND, not on what a runbook says: the first cut derived it from
+  fenced invocations and reached one of the two operator-run checks then in the tree while
+  asserting there was one, because `docs/HOOKS.md` invoked the other in an inline-code span — a
+  predicate whose miss is silent has no business being the population of a gate whose subject
+  is silent misses. Two guards keep the glob complete: every `tests/*.sh` must declare one of
+  the four kinds its name can carry, and a `tests/` file a runbook invokes must be one of them.
+  The rest of `tests/` stays a stated exclusion, since the harness discards a read's status on
+  purpose, and the price of that
   exclusion is re-measured in the denominator every run rather than written down here), keys
   members on
   `<file>:<var>` rather than a line number so a disposition does not rot on the next edit above it,
