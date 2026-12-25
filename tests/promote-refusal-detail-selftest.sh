@@ -621,7 +621,7 @@ echo "== § 8 — A SECRET ENDING IN A NEWLINE OR A CR IS STILL THE ONE THE MASK
 # (as § 3b does) cannot reach this bug at all — this section is that same echoed-body scenario
 # taken through the one call site § 3b does not cover. The rule this pins is extracted and
 # driven for real, byte for byte against the lib's kb_token_file_read, at
-# tests/mirror-pair-parity-selftest.sh § 8.
+# tests/mirror-pair-parity-selftest.sh § 7.
 _S8_LABELS=('a trailing LF' 'a trailing CR')
 _S8_SUFFIXES=($'\n' $'\r')
 _s8_echoed="{\"headers\":{\"Authorization\":\"Bearer $TOKEN_VALUE\"},\"message\":\"Server Error\"}"
