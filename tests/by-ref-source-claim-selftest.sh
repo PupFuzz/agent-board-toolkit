@@ -506,7 +506,7 @@ BSC_DISPOSED=(
     ".github/pr-body-lint/pr-body-lint.py::as a CLOSED table of line shapes (card#10673)::b6404e834f8e"
     ".github/pr-body-lint/pr-body-lint.py::def rule_ai_attribution(rows):::6e2782fdaa7d"
     ".github/pr-body-lint/pr-body-lint.py::standing instruction, and the shapes are the vendored::df3707687093"
-    ".github/pr-body-lint/pr-body-lint.selftest.py::E — THE CLI, WHICH IS WHAT CI AND THE REVIEW PATH ACTUALLY RUN::01dfefd4e996"
+    ".github/pr-body-lint/pr-body-lint.selftest.py::E — THE CLI, WHICH IS WHAT CI AND THE REVIEW PATH ACTUALLY RUN::b75b5c4224c3"
 
     # ── THIS FILE ITSELF: its own prose about the trigger, the trigger, and its own control
     #    fixture. The fixture MUST be reportable — that is its job — and the other two cannot

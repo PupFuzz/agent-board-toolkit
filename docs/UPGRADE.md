@@ -662,3 +662,11 @@ kbcard show --task <some-id> | jq .id              # host -> the id, no error
 - **[vendor] re-vendor `bin/promote-released-cards`, `bin/_kb-board-lib.sh` and `bin/next-dl` (card#15467).** The first two now print `https://***` for an `api_base` whose host cannot be told apart from a password, and mask a quoted server answer's addresses; a copy that is not re-vendored keeps printing the old text. `bin/next-dl`'s curl call now passes `-g`, so a `[` or `{` in its path does not make curl print the whole URL; re-vendor it for byte parity with this release.
 - **No action for card#15352 and #534.** They correct documentation claims only (#534, the v0.56.0 notes in this file).
 - **No `PATH` symlink loop.** No tool is added or removed.
+
+### v0.57.1
+
+- **No upgrade action.**
+- **[vendor] A large diff in `bin/promote-released-cards` is expected (card#14314).** Against the v0.57.0 copy it is comments and `--help` text, plus the version stamp; no executable line changed, so re-vendor when convenient. A copy older than v0.57.0 also lacks code changes, including the card#15467 fix that keeps an `api_base` password out of the log (`docs/CHANGELOG.md` [0.57.0] § Security states its bounds): re-vendor that one now, following each §6 entry from your version forward.
+- **No action for card#12616.** It changes only the toolkit's own CI and tests.
+- **The other bins that carry a version stamp change by that line only.** Re-vendor them as usual at a bump; `git diff v0.57.0 v0.57.1 -- bin/` prints the change.
+- **No `PATH` symlink loop.** No tool is added or removed.
