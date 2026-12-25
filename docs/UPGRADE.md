@@ -665,8 +665,9 @@ kbcard show --task <some-id> | jq .id              # host -> the id, no error
 
 ### v0.57.1
 
-- **No upgrade action.**
+- **No upgrade action from v0.57.0.**
 - **[vendor] A large diff in `bin/promote-released-cards` is expected (card#14314).** Against the v0.57.0 copy it is comments and `--help` text, plus the version stamp; no executable line changed, so re-vendor when convenient. A copy older than v0.57.0 also lacks code changes, including the card#15467 fix that keeps an `api_base` password out of the log (`docs/CHANGELOG.md` [0.57.0] § Security states its bounds): re-vendor that one now, following each §6 entry from your version forward.
+- **[release-CI] A `promote/` action pin older than v0.57.0 lacks the card#15467 fix too.** The action runs the `bin/promote-released-cards` of the commit it is pinned to. Move the pin to this release now, following each §6 entry from your version forward; a pin to v0.57.0 has the fix, and re-pinning it is optional.
 - **No action for card#12616.** It changes only the toolkit's own CI and tests.
 - **The other bins that carry a version stamp change by that line only.** Re-vendor them as usual at a bump; `git diff v0.57.0 v0.57.1 -- bin/` prints the change.
 - **No `PATH` symlink loop.** No tool is added or removed.
