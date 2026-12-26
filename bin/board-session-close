@@ -307,7 +307,8 @@ _bsc_runnable() {
 # board-card-start; rc 2 (printing the target) when it chains to a hook the OS could not run.
 # Reads the file with symlinks followed, so a symlinked hook and a copied one (Windows/MSYS
 # `ln -s` yields copies) both match, and follows ONE level of chaining — a committed hook that
-# execs the toolkit hook, the remedy install-board-hooks prints for an in-tree core.hooksPath.
+# execs the toolkit hook by its absolute path. The line install-board-hooks prints for an in-tree
+# core.hooksPath needs no following: it names board-card-start itself.
 #
 # It matches TEXT, so the answer is an approximation whose bounds run in BOTH directions. They
 # are stated here and in docs/HOOKS.md, because a check whose limits are undisclosed gets
@@ -328,20 +329,22 @@ _bsc_runnable() {
 #     is unresolvable in principle — githooks(5) fixes the hook CWD at the work-tree root, so a
 #     relative target could be resolved against it (ambiguously for a shared/global hooks dir
 #     serving several repos), and a variable assigned inside the hook could be read — they are
-#     simply NOT IMPLEMENTED, and both err toward a false finding. The guidance this chain
-#     support exists for prints an absolute literal path, so the population these tools
-#     generate is covered; a hand-written variant may not be.
+#     simply NOT IMPLEMENTED, and both err toward a false finding. The line install-board-hooks
+#     prints also uses a variable, and is matched because it names board-card-start; a
+#     hand-written variant that does not name it is a finding.
 #   * a chain through a wrapper that is not itself a `hooks/<name>` path reads as a finding.
 #
 # Bounds that can produce a false OK — ACCEPTED, and NOT IMPLEMENTED rather than impossible:
+#   * the line install-board-hooks prints reads as a reach by its text, also on a host where the
+#     toolkit hook it looks up is missing or cannot run.
 #   * a mention inside a string literal (`echo "run board-card-start yourself"`) reads as a
 #     reach. Separating a string from code needs real shell parsing, not a match.
 #   * an invocation UNREACHABLE at runtime reads as a reach — most realistically a call after an
 #     early `exit 0`, which is how a hook gets "temporarily" disabled. The simplest form (an
 #     unconditional top-level `exit 0` before the call) IS catchable by a pure read; the general
 #     case — conditionals, functions, traps — is not, and only executing the hook decides it.
-# Both were reproduced against this implementation. The general case of the second, and the
-# first, are why these stay open; anything a pure READ can decide is fixed instead of disclosed
+# The last two were reproduced against this implementation. The string literal, and the general
+# case of the unreachable call, are why these stay open; anything a pure READ can decide is fixed instead of disclosed
 # (see _bsc_runnable), so that rationale is never stretched to cover what reading can catch.
 #
 # _bsc_names_start <comment-stripped-source> — does this source name board-card-start? ONE owner

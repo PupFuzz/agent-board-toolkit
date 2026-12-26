@@ -252,6 +252,17 @@ _ibh_hooks_dir() {
     printf '%s\n' "$dir"; return 0
 }
 
+# _ibh_committed_hook_line <hook>: the line that runs the toolkit's <hook> from a hook COMMITTED to
+# a repo. Every clone and CI runner executes it, so it holds no path of this machine: it finds the
+# toolkit through board-card-start on PATH, and where that or the hook is absent it does nothing
+# and has status 0. It must stay valid POSIX sh and survive `set -eu`. It does not `exec`, so a
+# line that ends up below it still runs. board-session-close recognises it by the name
+# board-card-start.
+_ibh_committed_hook_line() {
+    # shellcheck disable=SC2016  # printed for the hook to expand, not expanded here
+    printf 'kb_hook=$(readlink -f "$(command -v board-card-start)" 2>/dev/null) || kb_hook=; kb_hook=${kb_hook%%/bin/*}/hooks/%s; if [ -x "$kb_hook" ]; then "$kb_hook" "$@"; fi\n' "$1"
+}
+
 # _ibh_native_hash <path>: what the CONSUMER'S OWN BINARY sees at <path>. `git hash-object`
 # opens the path (following a symlink) and hashes the bytes it reads, so two paths that hash
 # equal deliver the same content to git — and git.exe is what dispatches hooks. rc 1 when git
@@ -637,8 +648,11 @@ _ibh_main() {
         {
             echo "install-board-hooks: core.hooksPath='$hp' resolves inside the tracked work tree ($dir)."
             echo "  Refusing: a machine-specific absolute symlink there would show as a work-tree change and break on other clones."
-            echo "  Instead, add a line to each committed hook that runs the toolkit hook — e.g.:"
-            echo "      exec \"$toolkit/hooks/post-checkout\" \"\$@\"   # and likewise for pre-push"
+            echo "  Instead, make this the LAST line of each committed hook (a check above it must exit on failure itself):"
+            for hook in "${hooks[@]}"; do
+                echo "    $hook:"
+                echo "      $(_ibh_committed_hook_line "$hook")"
+            done
             echo "  or point core.hooksPath at an out-of-tree directory."
         } >&2
         exit 1

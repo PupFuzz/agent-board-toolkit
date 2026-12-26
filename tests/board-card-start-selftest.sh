@@ -785,6 +785,67 @@ if command -v git >/dev/null 2>&1; then
         && ok "default install symlinks .git/hooks/pre-push (card-4621)" \
         || bad "default install did not create the .git/hooks/pre-push symlink"
     rm -rf "$_t"
+
+    echo "== install-board-hooks — the lines it prints for a COMMITTED hook work on every clone =="
+    # The lines come from the installer's own refusal, run from a toolkit whose hooks record what
+    # they are given. The space in its path makes an unquoted expansion fail.
+    _t="$(mktemp -d)"; _tk="$_t/tool kit"; _rec="$_t/rec"; _nokit="/usr/bin:/bin"
+    mkdir -p "$_tk/bin" "$_tk/hooks" "$_t/onpath" "$_rec"
+    cp "$IBH" "$_tk/bin/install-board-hooks"
+    printf '#!/bin/sh\nexit 0\n' > "$_tk/bin/board-card-start"
+    printf '#!/bin/sh\nprintf "[%%s]" "$@" > "%s/post-checkout"\n' "$_rec" > "$_tk/hooks/post-checkout"
+    printf '#!/bin/sh\n{ printf "[%%s]" "$@"; echo; cat; } > "%s/pre-push"\n' "$_rec" > "$_tk/hooks/pre-push"
+    chmod +x "$_tk/bin/board-card-start" "$_tk"/hooks/*
+    ln -s "$_tk/bin/board-card-start" "$_t/onpath/board-card-start"
+    _kit="$_t/onpath:$_nokit"
+    eq "witness: board-card-start is NOT on the no-toolkit PATH" "" \
+       "$(PATH="$_nokit"; command -v board-card-start)"
+    _gc() { git -c user.email=t@e -c user.name=t -c core.hooksPath=.githooks "$@"; }
+
+    for _sh in /bin/sh /bin/bash; do
+        _w="$_t/$(basename "$_sh")"; git init -q "$_w"; git init -q --bare "$_w.git"
+        git -C "$_w" config core.hooksPath .githooks
+        _out="$(bash "$_tk/bin/install-board-hooks" "$_w" 2>&1)" || true
+        mkdir "$_w/.githooks"
+        for _h in post-checkout pre-push; do
+            _line="$(grep -F "/hooks/$_h" <<< "$_out")" || true
+            eq "$_sh $_h: exactly one line is printed for it" "1" "$(grep -c . <<< "$_line")"
+            eq "$_sh $_h: the line names no path of this machine" "false" "$(has "$_t" "$_line")"
+            printf '#!%s\nset -eu\n%s\n' "$_sh" "$_line" > "$_w/.githooks/$_h"
+            chmod +x "$_w/.githooks/$_h"
+        done
+        git -C "$_w" add .githooks; _gc -C "$_w" commit -qm hooks
+        git -C "$_w" push -q --no-verify "$_w.git" HEAD:refs/heads/base
+        git clone -q -b base "$_w.git" "$_w-clone"
+
+        # Another clone, no toolkit: the toolkit's directory is gone as well as its PATH entry.
+        mv "$_tk" "$_t/gone"
+        _rc=0; _out="$(PATH="$_nokit" _gc -C "$_w-clone" checkout -q -b topic 2>&1)" || _rc=$?
+        eq "$_sh: with no toolkit, a second clone checks out a branch" "0|" "$_rc|$_out"
+        _rc=0; _out="$(PATH="$_nokit" _gc -C "$_w-clone" push -q origin topic 2>&1)" || _rc=$?
+        eq "$_sh: with no toolkit, a second clone pushes" "0|" "$_rc|$_out"
+        _rc=0; _out="$(PATH="$_kit" _gc -C "$_w-clone" push -q origin topic:dangling 2>&1)" || _rc=$?
+        eq "$_sh: with a dangling board-card-start on PATH, it pushes" "0|" "$_rc|$_out"
+        mv "$_t/gone" "$_tk"
+
+        mv "$_tk/hooks/pre-push" "$_t/pre-push.away"
+        _rc=0; _out="$(PATH="$_kit" _gc -C "$_w-clone" push -q origin topic:nohook 2>&1)" || _rc=$?
+        eq "$_sh: with a toolkit that lacks this hook, it pushes" "0|" "$_rc|$_out"
+        mv "$_t/pre-push.away" "$_tk/hooks/pre-push"
+
+        eq "$_sh: witness — no toolkit hook has run so far" "" "$(ls "$_rec")"
+        _sha="$(git -C "$_w-clone" rev-parse HEAD)"
+        PATH="$_kit" _gc -C "$_w-clone" checkout -q -b topic2 >/dev/null 2>&1 || true
+        eq "$_sh: the toolkit post-checkout runs with git's arguments" "[$_sha][$_sha][1]" \
+           "$(cat "$_rec/post-checkout" 2>/dev/null)"
+        PATH="$_kit" _gc -C "$_w-clone" push -q origin topic2 >/dev/null 2>&1 || true
+        eq "$_sh: the toolkit pre-push runs with git's arguments and stdin" \
+           "[origin][$_w.git]"$'\n'"refs/heads/topic2 $_sha refs/heads/topic2 ${_sha//?/0}" \
+           "$(cat "$_rec/pre-push" 2>/dev/null)"
+        rm -f "$_rec"/*
+    done
+    unset -f _gc
+    rm -rf "$_t"
 else
     echo "  skip (git not on PATH)"
 fi
