@@ -17,18 +17,7 @@
 # real script as a process, over a canned board, with its PATCH set observable. Adding a third
 # selftest would have meant a third bespoke `curl` stub in tests/ (this one and the shared
 # `_kb-api-stub-curl.sh` are already two, for genuinely different callers), so the cases live
-# with the harness they need. The filename is NOT renamed on purpose: it names a `selftest` matrix
-# entry, so a rename moves the reported check name `selftest (promote-stage-guard-selftest)`.
-#
-# ⚠ THIS PARAGRAPH USED TO SAY that check name "is a required status check", and that a rename
-# would leave the context permanently unreported — and then, for card#8261, that
-# `required_status_checks` answered `null` and nothing was required at all. Both were true when
-# written; neither is now. What holds across all three states is the only thing this file needs:
-# NO MATRIX ENTRY'S NAME IS REQUIRED, because the gate in front of the matrix is the aggregating
-# `ci-gate` job, which `needs:` the whole matrix and survives any entry being renamed — that is
-# what the aggregator is FOR. `tests/ci-gate-selftest.sh` declares the required set and carries the
-# command that re-prints it live; this file states no status and no name list, which is what keeps
-# it from going stale a third time. The rename is still avoided, for the reading reason above.
+# with the harness they need.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"

@@ -69,7 +69,7 @@ _need -x "$ROOT/hooks/agent-dispatch-card-start"
 # operator's HOME inherited, every probe whose guard REJECTS (which is most of this file, by
 # design) appended a fabricated record to their live triage log. Same defect as
 # tests/kbcard-field-selftest.sh; the population is "the suite writes nothing outside its
-# scratch", and tests/suite-home-containment-selftest.sh now measures it rather than trusting
+# scratch", and tests/_run-suite.sh measures it rather than trusting
 # this comment. Hoisted here rather than left at the positive control below, which is the only
 # other $TMP user and now reads the dir this call makes.
 _mktmp_scratch --home

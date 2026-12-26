@@ -6,6 +6,11 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Changed
+
+- **card#15656** — **The toolkit's own CI runs its selftests in 4 jobs instead of 73.** Each selftest had a job of its own, and one more job ran the whole suite again to check that no selftest writes to HOME, so a pull request spent most of its wait queueing for runners. `tests/_run-suite.sh` now runs the suite in shards computed from the files on disk, two selftests at a time. It gives each selftest a HOME of its own and fails one that leaves anything there, so the second run is gone and the check is not. `ci-gate` also fails when a selftest on disk was run by no shard or by more than one. Only failures print their output. To run the suite locally: `bash tests/_run-suite.sh`.
+  - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes. Contributors: a new `tests/*-selftest.sh` needs no CI entry.
+
 ## [0.57.2] - 2026-12-25
 
 **Patch — the toolkit's own check that compared its release tools with the agent-board-framework's copies is removed (card#15541), and the v0.57.1 upgrade notes and two CI workflow headers are corrected (card#12616).** The PRs in `v0.57.1..v0.57.2` are #543 and #545, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **patch**: docs, comments and the toolkit's own checks only, no new `bin/` tool, flag or capability. **No narrowings this release.** `git log --oneline v0.57.1..v0.57.2` re-prints the range.

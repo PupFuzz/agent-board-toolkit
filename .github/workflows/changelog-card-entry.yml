@@ -27,9 +27,9 @@ jobs:
     # `./changelog-gate` action exactly as a consumer repo does. The job id is unchanged — it is a
     # required context, and `tests/ci-gate-selftest.sh` already places it.
     #
-    # Deliberately its OWN job, not a `selftest` matrix entry, for a mechanical reason: the live
+    # Deliberately its OWN job, not left to a `selftest` shard, for a mechanical reason: the live
     # step derives its obligation set from the commits since the last release tag that the tag has
-    # not already shipped (card#11034), which needs full history AND tags — the matrix job checks
+    # not already shipped (card#11034), which needs full history AND tags — a shard checks
     # out at the default depth 1, whose truncated history resolves no tag at all, so the gate would
     # refuse rather than pass blindly. Being named in this `run:` block satisfies ci-matrix-parity's
     # one rule for the selftest.
