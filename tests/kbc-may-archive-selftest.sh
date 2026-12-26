@@ -23,7 +23,7 @@ KC="$(python3 - "$SHIM" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("s", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-print(m._resolve_kanban_common() or "")
+print(m._lib.resolve_kanban_common() or "")
 PY
 )"
 

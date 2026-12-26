@@ -2971,19 +2971,16 @@ _kbc_pr_named_guard() {
 # _kbc_ref_pair_preflight <task-ref> <payload-json>: the pair check's OFFLINE half, run with the
 # rest of patch's no-network preflight, ABOVE resolve_task. Prints kb_ref_pairs_alone's answer for
 # <payload-json> (the pairs _kbc_ref_pair_guard must read the card for; empty when there are none).
-# rc 2, having printed nothing on stdout, when the lib cannot answer: kb_ref_pairs_alone returning an
-# rc outside its answers, or kb_ref_pair_verdicts not being defined at all. Both are asked on EVERY
-# patch — kb_ref_pairs_alone is what decides whether there is a pair to check, so an empty answer
-# from it would read as "none" and skip the guard — so a kbcard beside a _kb-board-lib.sh that
-# predates the check refuses every patch at rc 2 having issued no request at all, not even the
+# rc 2, having printed nothing on stdout, when kb_ref_pairs_alone returned an rc outside its answers.
+# It is asked on EVERY patch — it is what decides whether there is a pair to check, so an empty
+# answer from it would read as "none" and skip the guard — so a kbcard beside a _kb-board-lib.sh
+# that predates the check refuses every patch at rc 2 having issued no request at all, not even the
 # external-id lookup or the --assign read, with the function named (card#9756's rule, card#9846).
+# kb_ref_pair_verdicts, which the guard calls later, came to the lib in the same change.
 _kbc_ref_pair_preflight() {
     local pairs lrc=0
     pairs="$(kb_ref_pairs_alone "$2")" || lrc=$?
     if (( lrc )); then _kbc_lib_unruled "patch on task $1" "the number/URL pairs" kb_ref_pairs_alone "$lrc"; return 2; fi
-    if ! declare -F kb_ref_pair_verdicts >/dev/null; then
-        _kbc_lib_unruled "patch on task $1" "the number/URL pairs" kb_ref_pair_verdicts undefined; return 2
-    fi
     printf '%s' "$pairs"
 }
 
@@ -5779,15 +5776,15 @@ _kbc_field_resolve() {
 
 # _kbc_field_option_values <csv>: the desired option VALUE list as a JSON array of
 # strings, trimmed per value (internal spaces preserved so "In Progress" is one
-# value). Four refusals, and WHOSE RULE EACH ONE IS is the load-bearing part, because
-# `retype` calls this under a stated PASSTHROUGH claim:
+# value). <csv> is never empty: every caller takes it through kb_require_value, so the
+# server's own `options => array|min:1` cannot be broken from here. Three refusals, and
+# WHOSE RULE EACH ONE IS is the load-bearing part, because `retype` calls this under a
+# stated PASSTHROUGH claim:
 #   * no line break       — THIS TOOL'S. jq -R reads its input line by line, so a list
 #                           holding an LF would become several JSON documents. CR is
 #                           refused with it: a CR inside a value would be stored.
-#   * at least one value  — the server's own (assertOptionsMatchTarget validates
-#                           `options => array|min:1`), reached by derivation, so a
+#   * no empty value      — the server's own (`options.*.value => required`), so a
 #                           caller refused here would have been refused on the wire.
-#   * no empty value      — likewise the server's (`options.*.value => required`).
 #   * no duplicate value  — ⚠ THIS TOOL'S, and the server has NO uniqueness rule at all:
 #                           assertOptionsMatchTarget validates the array, the value's
 #                           presence/type/length and an optional label, and nothing more
@@ -5811,7 +5808,6 @@ _kbc_field_option_values() {
     n_total="$(jq 'length' <<<"$desired")"
     n_empty="$(jq '[.[] | select(. == "")] | length' <<<"$desired")"
     n_uniq="$(jq 'unique | length' <<<"$desired")"
-    [[ "$n_total" -eq 0 ]] && { echo "kbcard: --options needs at least one value" >&2; return 2; }
     [[ "$n_empty" -gt 0 ]] && { echo "kbcard: --options has an empty value (check for a stray/leading/trailing comma)" >&2; return 2; }
     # Says whose rule it is, because the operator cannot otherwise tell it from the two
     # above — and being sent to argue with the server about a rule the server does not
@@ -6715,9 +6711,9 @@ _kbc_field_retype() {
     # SECOND ruling to drift: it would refuse bodies the server accepts, or accept
     # ones it refuses, and either way the operator would be arguing with a rule this
     # tool invented. So the only thing done here is the shape: _kbc_field_option_values
-    # is the shared CSV -> value-list owner. Two of its refusals — an empty list,
-    # an empty value — ARE the server's own (options => array|min:1, options.*.value =>
-    # required), so they are not a second ruling at all.
+    # is the shared CSV -> value-list owner. An empty list (refused by kb_require_value above)
+    # and an empty value ARE the server's own rules (options => array|min:1,
+    # options.*.value => required), so they are not a second ruling at all.
     #
     # THE OTHER TWO ARE, and they are named rather than counted as the server's: a list
     # containing a line break, and a DUPLICATE value, which the server has no uniqueness
@@ -6900,15 +6896,11 @@ cmd_field() {
     # server's answer. Asked for here, before that POST, rather than inside the report: no other
     # field sub-verb calls kb_mask_token, so gating at the shared dispatch above would refuse them
     # for an absence they do not depend on (card#9777).
-    # kb_xtrace_off is asked the same way: the masking line suspends xtrace around the token it
-    # expands (card#11204), and under `set -e` an undefined one would abort that report.
-    if [[ "$sub" == retype ]]; then
-        local _kbc_fn
-        for _kbc_fn in kb_mask_token kb_xtrace_off; do
-            declare -F "$_kbc_fn" >/dev/null && continue
-            _kbc_lib_unruled "field retype" "the conversion" "$_kbc_fn" undefined
-            return 2
-        done
+    # The question names kb_xtrace_off, which the masking line also calls and which is the newer
+    # of the two: a lib that defines it defines kb_mask_token.
+    if [[ "$sub" == retype ]] && ! declare -F kb_xtrace_off >/dev/null; then
+        _kbc_lib_unruled "field retype" "the conversion" kb_xtrace_off undefined
+        return 2
     fi
     case "$sub" in
         list)        _kbc_field_list "$@" ;;
@@ -6995,32 +6987,28 @@ main() {
     local cmd="$1"
     kb_require_positional "" "$cmd" "<command>" || exit 2
     shift
-    # Every stage-writing verb writes through the lib's kb_stage_write. Asked for by definedness
+    # The verbs below call lib functions an older lib lacks. Each is asked for by definedness
     # BEFORE the verb runs, so a kbcard beside a lib that predates it refuses having sent nothing,
     # rather than failing at the write with a bare `command not found` after its reads (card#9777).
     #
-    # unlink is asked the same way for kb_mask_token: its DELETE is sent, then its own errbody is
-    # masked before it can be quoted to stderr — beside a lib predating kb_mask_token that mask
-    # call is `command not found`, rc 127, AFTER the DELETE already went out (card#9777). field's
-    # own masking call is inside `retype` only, so that one is asked at cmd_field's own dispatch,
-    # not here — asking here would refuse `field list`/`create`/`delete`/`set-options`, none of
-    # which call it, before a request those verbs are free to send.
+    # create-card, move and patch write their stage through kb_stage_write. move-board writes
+    # through it too and unlink masks its answer with kb_mask_token, but both also call
+    # kb_xtrace_off, the newest of the three: a lib that defines it defines the others, so it is
+    # the one asked for. field's own masking call is inside `retype` only, so that one is asked at
+    # cmd_field's own dispatch, not here — asking here would refuse `field list`/`create`/`delete`/
+    # `set-options`, none of which call it, before a request those verbs are free to send.
     case "$cmd" in
         create-card|move|patch)
             declare -F kb_stage_write >/dev/null \
                 || { _kbc_lib_unruled "$cmd" "the write" kb_stage_write undefined; exit 2; } ;;
         move-board)
-            declare -F kb_stage_write >/dev/null \
-                || { _kbc_lib_unruled "$cmd" "the write" kb_stage_write undefined; exit 2; }
             # It suspends xtrace around the target's token-path (card#11204): beside a lib without
             # kb_xtrace_off that statement is rc 127 under `set -e`, before any request.
             # kb_path_shown, which its 401/403 lines call, arrived in the same lib.
             declare -F kb_xtrace_off >/dev/null \
                 || { _kbc_lib_unruled "$cmd" "the write" kb_xtrace_off undefined; exit 2; } ;;
         unlink)
-            declare -F kb_mask_token >/dev/null \
-                || { _kbc_lib_unruled "$cmd" "the delete" kb_mask_token undefined; exit 2; }
-            # The mask line suspends xtrace around the token (card#11204) — same rc-127 hazard.
+            # Its mask line calls kb_xtrace_off after the DELETE went out (card#11204).
             declare -F kb_xtrace_off >/dev/null \
                 || { _kbc_lib_unruled "$cmd" "the delete" kb_xtrace_off undefined; exit 2; } ;;
     esac

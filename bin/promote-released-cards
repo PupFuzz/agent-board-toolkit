@@ -1355,30 +1355,24 @@ diverged_n="$(printf '%s' "$CORREL" | jq '[.[]|select(.cls=="diverged")]|length'
 DIVERGED="$(printf '%s' "$CORREL" | jq -r '.[] | select(.cls=="diverged")
   | "  ⊘ \(.ref) (#\(.id)): pr_number \(.pr) shipped, but the card pr_url names pull request \(.prnamed) — the two stamps disagree, and the URL is what a card tracks; not promoted. Correct the wrong one — kbcard patch --task \(.id) --pr <N> --pr-url https://github.com/<owner>/<repo>/pull/<N> — and re-run, or promote by hand."')"
 if [ -n "$DIVERGED" ]; then printf '%s\n' "$DIVERGED" >&2; fi
-if [ -n "$FOREIGN" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo "### promote-released-cards — $foreign_n ref-matched card(s) belong to ANOTHER repo"
+
+# step_summary <heading> <sentence> <lines>: append one block to the step summary; no <lines>, no block.
+# Losing the summary never fails the run: stderr already carries the same lines.
+step_summary() {
+  if [ -z "$3" ] || [ -z "${GITHUB_STEP_SUMMARY:-}" ]; then return 0; fi
+  { echo "### promote-released-cards — $1"
     echo ""
-    echo "Not promoted. These cards resolve to a different \`owner/repo\` than the one this release ships (\`$PR_REPO\`), so they matched only by a colliding ref number."
+    echo "Not promoted. $2"
     echo ""
-    printf '```\n%s\n```\n' "$FOREIGN"
+    printf '```\n%s\n```\n' "$3"
   } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-fi
-if [ -n "$UNQUAL" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo "### promote-released-cards — $unqual_n PR-matched card(s) could not be qualified to the repo this release ships"
-    echo ""
-    echo "Not promoted. A card tracks a pull request only through a \`pr_url\` naming its repo, and PR numbers are per-repo counters, so a bare \`pr_number\` names no pull request."
-    echo ""
-    printf '```\n%s\n```\n' "$UNQUAL"
-  } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-fi
-if [ -n "$DIVERGED" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo "### promote-released-cards — $diverged_n card(s) carry a shipped pr_number their pr_url contradicts"
-    echo ""
-    echo "Not promoted. A card tracks the pull request its \`pr_url\` names, and these name a different number than the \`pr_number\` this release shipped."
-    echo ""
-    printf '```\n%s\n```\n' "$DIVERGED"
-  } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-fi
+}
+step_summary "$foreign_n ref-matched card(s) belong to ANOTHER repo" \
+  "These cards resolve to a different \`owner/repo\` than the one this release ships (\`$PR_REPO\`), so they matched only by a colliding ref number." "$FOREIGN"
+step_summary "$unqual_n PR-matched card(s) could not be qualified to the repo this release ships" \
+  "A card tracks a pull request only through a \`pr_url\` naming its repo, and PR numbers are per-repo counters, so a bare \`pr_number\` names no pull request." "$UNQUAL"
+step_summary "$diverged_n card(s) carry a shipped pr_number their pr_url contradicts" \
+  "A card tracks the pull request its \`pr_url\` names, and these name a different number than the \`pr_number\` this release shipped." "$DIVERGED"
 
 if [ -n "$QUALIFY_SRC" ]; then
   unsourced_n="$(printf '%s' "$CORREL" | jq '[.[]|select(.cls=="unsourced")]|length')"
@@ -1390,14 +1384,8 @@ if [ -n "$QUALIFY_SRC" ]; then
   # The --cards exemption, made visible: these cards ARE promoted.
   printf '%s' "$CORREL" | jq -r --arg q "$QUALIFY_SRC" '.[] | select(.idxrepo)
     | "  ⚠ \(.ref) (#\(.id)): promoted by EXPLICIT card id, though its source \(.src|tostring) is not \"\($q)\" — a card id is not a repo-scoped counter, so --cards is exempt from repo qualification"' >&2
-  if [ -n "$STRANDED" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-    { echo "### promote-released-cards — $unsourced_n ref-matched card(s) had NO by-ref source"
-      echo ""
-      echo "Not promoted. This board is repo-qualified (\`.promote.source\` = \`$QUALIFY_SRC\`) and these cards carry nothing to derive \`owner/repo\` from, so this run cannot tell whose they are."
-      echo ""
-      printf '```\n%s\n```\n' "$STRANDED"
-    } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-  fi
+  step_summary "$unsourced_n ref-matched card(s) had NO by-ref source" \
+    "This board is repo-qualified (\`.promote.source\` = \`$QUALIFY_SRC\`) and these cards carry nothing to derive \`owner/repo\` from, so this run cannot tell whose they are." "$STRANDED"
 fi
 
 # --- the read-back: what the board HOLDS after the write ------------------------

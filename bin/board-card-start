@@ -795,7 +795,6 @@ else
     label="#$cid_token"
     via_cardid=1
 fi
-[ -n "$cid" ] || bcs_skip "internal: no card id resolved after a token match"
 
 # Fetch the card; read its current stage AND board. The board-match guard bounds
 # the card-id path — a bare number can only move a card on the repo's own board.

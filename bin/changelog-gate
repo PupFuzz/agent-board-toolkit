@@ -496,15 +496,6 @@ _unreleased() {
     rm -rf "$sides"
 }
 
-# _obligation_subjects <repo> <tag> — the subjects of `_unreleased <repo> <tag> HEAD`.
-_obligation_subjects() {
-    local shas
-    shas="$(_unreleased "$1" "$2" HEAD)" || return 1
-    [[ -n "$shas" ]] || return 0
-    # shellcheck disable=SC2086 # one sha per word, by construction
-    git -C "$1" log --no-walk=unsorted --format='%s' $shas
-}
-
 # _squash_ends <repo> <floor> — `<base> <merged>`: the two revisions whose TREE DELTA this pull
 # request's SQUASHED commit will record on the base branch, and NOTHING off a checkout for which
 # that sentence is not true (card#10338). `exempt_paths` judges the PR's own tokens on that delta
