@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-26
+
+**Minor — `kbcard field create`, `field set-options` and `field retype` refuse an `--options` list that contains a line break (card#15747); code that nothing used or no input could reach is removed (card#15745); the toolkit's own tests lose duplicated code, and its pull-request checks are refreshed to coord v0.89.0 (card#15750, card#12616).** The PRs in `v0.57.3..v0.58.0` that carry a change are #555, #558 and #559, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **minor**, for **one acceptance narrowing:** in each of these three commands, an `--options` list with a carriage return (CR) and no line feed (LF), and with no empty or duplicate value, was `rc 0` in v0.57.3 and is `rc 2` with nothing written in v0.58.0. A list with an LF is not a narrowing: it already failed in v0.57.3, at `rc 1` in `field create` and `rc 2` in the other two, and is `rc 2` in all three now. **The removed code (card#15745, card#15750) narrows nothing:** no flag, action input, environment variable or `bin/_kb-board-lib.sh` symbol is removed, and no input that worked is refused. `git log --oneline v0.57.3..v0.58.0` re-prints the range. Upgrade actions: `docs/UPGRADE.md` §6 v0.58.0.
+
 ### Changed
 
 - **card#12616** — **The pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.89.0.** `continue-on-error-guard` now accepts one use of the key: a step whose own line reads `continue-on-error: true  # report-only by ruling: <reference>`, where the reference is a `card#<number>`, an `<owner>/<repo>#<number>` or a URL. It lists each such step on every run and still refuses every other use. `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment; it counts as code. The `pr-body-lint` job is skipped when the description of an already merged pull request is edited; it used to fail there. The `dl-traceability` check and its selftest stay at v0.88.0.
