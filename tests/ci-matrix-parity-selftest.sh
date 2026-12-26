@@ -197,9 +197,9 @@ _mktmp_scratch
 # a conditional job reads as unrun. That is deliberate and errs red: `if:` is a GitHub
 # expression this cannot evaluate, so a job gated on (say) `github.event_name == 'push'`
 # contributes nothing on a pull_request while still *naming* the test — precisely the
-# "green build, test never ran" state this guard exists to report. Today no job in these
-# workflows carries one; the day one does, the right answer is an explicit decision, not a
-# silent pass.
+# "green build, test never ran" state this guard exists to report. ONE expression is accepted, whole
+# and exact (RUNS_ON_EVERY_PR): it skips a job only when `already-green` proved the tree, and on a pull
+# request that job does not run, which `ci-gate-selftest.sh` holds.
 #
 # THE FILE POPULATION IS NOT DERIVED HERE — `_gha_workflow_files` in `tests/_gha-surface-lib.sh`
 # owns "which YAML documents does GitHub Actions execute", both extensions included, and the
@@ -218,6 +218,7 @@ import os, re, sys, yaml
 # `filter-keys` / `required-types` projections so nothing re-types either set.
 FILTER_KEYS = ('branches', 'branches-ignore', 'paths', 'paths-ignore')
 REQUIRED_TYPES = ('opened', 'synchronize')
+RUNS_ON_EVERY_PR = "${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}"
 
 # Both events populate `github.event.pull_request` and both take the same activity types.
 PR_EVENTS = ('pull_request', 'pull_request_target')
@@ -314,7 +315,7 @@ for path in sys.argv[2:]:
         continue
     files.append(base)
     for job in (doc.get('jobs') or {}).values():
-        if not isinstance(job, dict) or 'if' in job:
+        if not isinstance(job, dict) or job.get('if', RUNS_ON_EVERY_PR) != RUNS_ON_EVERY_PR:
             continue
         matrix = (job.get('strategy') or {}).get('matrix') or {}
         for step in job.get('steps') or []:
