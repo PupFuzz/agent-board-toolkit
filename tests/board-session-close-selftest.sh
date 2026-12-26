@@ -741,6 +741,17 @@ report "$r"
 eq "in-tree hooksPath: a missing hook IS a finding" "1" "$RN"
 eq "in-tree hooksPath: remediation is chain-by-hand, not install-board-hooks" \
    "true" "$(saw "chain the toolkit hook")"
+# The remedy itself: the lines the real installer prints for this checkout, in committed hooks.
+_out="$(bash "$IBH2" "$r" 2>&1)" || true
+rm -f "$r"/.githooks/*
+for hk in post-checkout pre-push; do
+    { echo '#!/bin/sh'; grep -F "/hooks/$hk" <<< "$_out"; } > "$r/.githooks/$hk"
+    chmod +x "$r/.githooks/$hk"
+    eq "in-tree hooksPath: the installer's printed $hk line reaches board-card-start" \
+       "OK" "$(state "$r/.githooks" "$hk")"
+done
+report "$r"
+eq "in-tree hooksPath: hooks holding the printed lines are ✓" "0|true" "$RN|$(saw "✓ post-checkout pre-push")"
 
 # --- linked worktree (.git is a FILE; hooks come from the MAIN checkout) ----
 r="$H/wt-main"; mkrepo "$r"

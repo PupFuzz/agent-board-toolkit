@@ -14,15 +14,13 @@
 # declaration — run it rather than trusting any sentence here, since it is a repository SETTING
 # and no file in this tree can hold it. The obvious repair at the time —
 # fill in the `contexts` list — is a hand-maintained registry of check names standing in front of
-# a `selftest` matrix that ORDINARY PULL REQUESTS EDIT (`run-coverage-check-selftest` was added
-# three PRs before this one), and such a list rots in both directions: a name dropped from the
-# matrix never reports again and deadlocks every PR (loud), while a name ADDED to it is required
-# by nothing (silent, and the direction that matters). `ci-gate` is the one context that does not
-# move when the matrix does — and everything that gate is worth then rests on the two properties
+# jobs that ORDINARY PULL REQUESTS EDIT, and such a list rots in both directions: a job or shard
+# removed never reports again and deadlocks every PR (loud), while one ADDED is required by nothing
+# (silent, and the direction that matters). `ci-gate` is the one context that does not move when
+# they do — and everything that gate is worth then rests on the two properties
 # below. ⚑ WHAT WAS EVENTUALLY SET IS NOT A COUNTER-EXAMPLE TO THAT ARGUMENT: the names now
 # required are the AGGREGATING / sibling-workflow gates — `ci-gate` plus the declaration below —
-# none of which moves when the matrix does. No matrix entry's name is required, which is what keeps
-# an ordinary PR able to add one.
+# none of which moves when the shards do.
 #
 # ⛔ AN AGGREGATOR OBSERVED ONLY GREEN IS A DECORATION, and this one stands in front of the whole
 # merge gate. Two failure shapes are specifically what leg 4 drives, because both are silent:
@@ -43,9 +41,7 @@
 # what that expression MEANS is GitHub's, not this file's.
 #
 # ⚑ THE `skipped` RULING IS A DECISION, NOT A DETAIL, and it is `ci.yml`'s to state — that job's
-# comment owns the reasoning (no job in that file can be skipped today, so the arm is a ruling
-# about the next edit; reading it as a pass would let a future `if:` drop a leg out of the merge
-# gate with no signal anywhere). This file only holds the shipped step to it. The ruling is
+# comment owns the reasoning. This file only holds the shipped step to it. The ruling is
 # deliberately NOT restated here: a second copy is a second thing to correct.
 #
 # ⛔ WHAT `needs:` STRUCTURALLY CANNOT REACH — and why leg 3 exists. `needs:` names jobs in the
@@ -134,7 +130,7 @@ NOT_A_PR_GATE=(
     promote                  # release-promote-cards.yml — push: main only, post-merge
 )
 
-# _wf <projection> <workflow-path> [job] — one parser, five projections. Each is a fact about the
+# _wf <projection> <workflow-path> [job] — one parser, one projection per line below. Each is a fact about the
 # PARSED document, never a grep: `needs:`, `if:` and `name:` are structured keys and a text match
 # for any of them would find the word in a comment or in an unrelated job.
 #   `jobs`      — every top-level job id, in file order.
@@ -145,6 +141,7 @@ NOT_A_PR_GATE=(
 #                 leg 2). Empty when no job has one.
 #   `step-run`  — the `run:` body of the step named by the fourth argument, in the named job.
 #   `step-env`  — that same step's WHOLE `env:` map as `<key>=<value>` lines.
+#   `step-if`   — that same step's `if:`, or "" when it carries none.
 #
 # A step that is not found is reported as "" rather than as a hard exit, so the premise
 # assertions in leg 4 can SAY that the step is missing. An exit there would kill the script
@@ -177,12 +174,14 @@ elif mode == 'if':
     # `if: always()` parses as the STRING; a bare `if: true` would parse as a bool. Rendering
     # whatever it is keeps a shape change visible instead of crashing on it.
     print('' if 'if' not in spec else str(spec['if']))
-elif mode in ('step-run', 'step-env'):
+elif mode in ('step-run', 'step-env', 'step-if'):
     hits = [s for s in spec.get('steps', []) if s.get('name') == sys.argv[4]]
     if len(hits) != 1:
         sys.exit(0)
     if mode == 'step-run':
         sys.stdout.write(hits[0].get('run') or '')
+    elif mode == 'step-if':
+        print(hits[0].get('if') or '')
     else:
         print('\n'.join(f'{k}={v}' for k, v in (hits[0].get('env') or {}).items()))
 PY
@@ -201,7 +200,7 @@ mapfile -t CI_JOBS < <(_wf jobs "$CI_YML" | awk 'NF')
 # and rots the day a job is added, which is the whole failure mode under discussion.
 eq "the job derivation read real data (positive control)" "false" \
    "$([[ "${#CI_JOBS[@]}" -eq 0 ]] && echo true || echo false)"
-eq "the job derivation names the matrix job (named witness)" "true" \
+eq "the job derivation names the suite job (named witness)" "true" \
    "$(has_line 'selftest' "$(printf '%s\n' "${CI_JOBS[@]}")")"
 eq "the aggregator job itself is present in ci.yml" "true" \
    "$(has_line "$GATE_JOB" "$(printf '%s\n' "${CI_JOBS[@]}")")"
@@ -225,6 +224,20 @@ echo "== leg 2: the shape that makes it report at all =="
 # suite was red. `success()` is the implicit default, so DELETING this line is the regression,
 # not just editing it.
 eq "ci-gate carries if: always()" "always()" "$(_wf if "$CI_YML" "$GATE_JOB")"
+
+# The one skip this file allows: after a merge to `dev`, on a proof. The conditions are compared whole,
+# so that neither a pull request nor `main` can come to skip a job without a red here.
+PROBE_JOB="already-green"
+eq "already-green runs on the first attempt of a push to dev, and nowhere else" \
+   "github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.run_attempt == 1" \
+   "$(_wf if "$CI_YML" "$PROBE_JOB")"
+unguarded=""
+for j in "${CI_JOBS[@]}"; do
+    [[ "$j" != "$GATE_JOB" && "$j" != "$PROBE_JOB" ]] || continue
+    [[ "$(_wf needs "$CI_YML" "$j")|$(_wf if "$CI_YML" "$j")" \
+       == "$PROBE_JOB|\${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}" ]] || unguarded+="$j "
+done
+eq "every other job runs unless already-green proved this tree" "" "$unguarded"
 
 # A `name:` REPLACES the job id in the reported check-run name. On the required job that silently
 # renames the required context and every pull request becomes permanently unmergeable; on any
@@ -350,9 +363,7 @@ _verdict "$(_j a=success b=cancelled c=success)"
 eq "a CANCELLED job ⇒ non-zero" "true" "$([[ "$VRC" -ne 0 ]] && echo true || echo false)"
 eq "  … and it is named" "true" "$(has "::error::b reported 'cancelled'" "$(cat "$TMP/verdict.out")")"
 
-# ⛔ SKIPPED — the ruling `ci.yml`'s own comment states and defends. Unreachable on today's tree
-# (no job there carries a job-level `if:` or its own `needs:`), which is exactly why it is driven
-# from a planted payload here: an arm nothing can reach is an arm nothing has ever seen fail.
+# ⛔ SKIPPED — the ruling `ci.yml`'s own comment states and defends.
 _verdict "$(_j a=success b=skipped c=success)"
 eq "a SKIPPED job ⇒ non-zero" "true" "$([[ "$VRC" -ne 0 ]] && echo true || echo false)"
 eq "  … and it is named" "true" "$(has "::error::b reported 'skipped'" "$(cat "$TMP/verdict.out")")"
@@ -363,6 +374,29 @@ _verdict "$(_j a=skipped b=skipped c=skipped)"
 eq "EVERY job skipped ⇒ non-zero" "true" "$([[ "$VRC" -ne 0 ]] && echo true || echo false)"
 eq "  … reported as 3 of 3, not as one" "true" \
    "$(has '3 of 3 needed job(s) did not succeed' "$(cat "$TMP/verdict.out")")"
+
+# _p <already-green result> <proven> <job=result>... — a payload that carries the proof job.
+_p() { _j "${@:3}" | jq -c --arg r "$1" --arg p "$2" '. + {"already-green": {result: $r, outputs: (if $p == "" then {} else {proven: $p} end)}}'; }
+_verdict "$(_p success true a=skipped b=skipped)"
+eq "every job skipped on a proven tree ⇒ rc 0, and it says why" "0 true" \
+   "$VRC $(has 'already passed on its pull request' "$(cat "$TMP/verdict.out")")"
+_verdict "$(_p skipped "" a=success b=success)"
+eq "no proof was asked for and every job succeeded ⇒ rc 0, counting only those" "0 true" \
+   "$VRC $(has 'all 2 needed job(s) succeeded' "$(cat "$TMP/verdict.out")")"
+_verdict "$(_p success "" a=success b=success)"
+eq "no proof was found and every job succeeded ⇒ rc 0" "0" "$VRC"
+while IFS='|' read -r label result proven jobs; do
+    # shellcheck disable=SC2086  # two arguments
+    _verdict "$(_p "$result" "$proven" $jobs)"
+    eq "$label ⇒ non-zero" "true" "$([[ "$VRC" -ne 0 ]] && echo true || echo false)"
+done <<'ROWS'
+a FAILED job beside a proof|success|true|a=skipped b=failure
+a CANCELLED job beside a proof|success|true|a=skipped b=cancelled
+a skipped job without a proof|success||a=success b=skipped
+a skipped job where no proof was asked for|skipped||a=success b=skipped
+a proof from a job that failed|failure|true|a=skipped b=skipped
+a proof job that failed, beside green tests|failure||a=success b=success
+ROWS
 
 # EVERY failing job is reported, not just the first: an author who fixes the one name in the
 # annotation and pushes has to be told about the other on the same run, not on the next one.
@@ -379,5 +413,45 @@ _verdict '{}'
 eq "an EMPTY needs: ⇒ non-zero (the aggregator refuses to stand in front of nothing)" "true" \
    "$([[ "$VRC" -ne 0 ]] && echo true || echo false)"
 eq "  … and it says so" "true" "$(has 'standing in front of nothing' "$(cat "$TMP/verdict.out")")"
+
+echo "== leg 5: the SHIPPED coverage step — every selftest on disk ran in exactly one shard =="
+COVER_STEP="every selftest on disk ran in exactly one shard"
+COVER="$(_wf step-run "$CI_YML" "$GATE_JOB" "$COVER_STEP")"
+eq "the '$COVER_STEP' step was extracted from ci.yml" "true" "$([[ -n "$COVER" ]] && echo true || echo false)"
+eq "it is handed toJSON(needs) as NEEDS" 'NEEDS=${{ toJSON(needs) }}' \
+   "$(_wf step-env "$CI_YML" "$GATE_JOB" "$COVER_STEP")"
+
+eq "it is left out only on a proven tree" "needs.already-green.outputs.proven != 'true'" \
+   "$(_wf step-if "$CI_YML" "$GATE_JOB" "$COVER_STEP")"
+
+# _cover <python edit of `o`, the outputs map> — run the shipped step on what the shards would report.
+CRC=0
+_cover() {
+    local shard needs
+    needs="$(for shard in 1 2 3 4; do
+                 printf 'ran_%s %s\n' "$shard" "$(bash "$HERE/_run-suite.sh" --list --shard "$shard/4" | paste -sd' ')"
+             done | python3 -c '
+import json, sys
+o = dict(line.rstrip("\n").split(" ", 1) for line in sys.stdin)
+exec(sys.argv[1])
+print(json.dumps({"selftest": {"result": "success", "outputs": o}}))' "$1")"
+    CRC=0
+    ( cd "$ROOT" && NEEDS="$needs" bash -e -o pipefail -c "$COVER" ) >"$TMP/cover.out" 2>&1 || CRC=$?
+}
+_cover 'pass'
+eq "every selftest reported once ⇒ rc 0" "0" "$CRC"
+_cover 'o = {k: v.replace("ci-matrix-parity-selftest", "") for k, v in o.items()}'
+eq "a selftest no shard ran ⇒ red, and named" "1 true" \
+   "$CRC $(has 'run by no shard: ci-matrix-parity-selftest' "$(cat "$TMP/cover.out")")"
+_cover 'o["ran_1"] += " ci-matrix-parity-selftest"'
+eq "a selftest two shards ran ⇒ red, and named" "1 true" \
+   "$CRC $(has 'run by more than one shard: ci-matrix-parity-selftest' "$(cat "$TMP/cover.out")")"
+_cover 'o["ran_2"] = ""'
+eq "a shard that ran none ⇒ red, and named" "1 true" \
+   "$CRC $(has 'shard ran_2 ran no selftest' "$(cat "$TMP/cover.out")")"
+_cover 'del o["ran_2"]'
+eq "a shard that reported nothing ⇒ red" "1" "$CRC"
+_cover 'o = None'
+eq "no outputs at all ⇒ red" "true" "$([[ "$CRC" -ne 0 ]] && echo true || echo false)"
 
 _summary ci-gate-selftest

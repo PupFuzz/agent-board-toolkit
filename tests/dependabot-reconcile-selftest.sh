@@ -729,8 +729,10 @@ mk_union "$FIX/alerts-nofilter.json" "$FIX/alerts-fixed.json" "$FIX/alerts-open.
 run_dr
 A="$(art "$REAL_ART")"
 eq "empty population + a non-empty unfiltered query ⇒ rc 1" "1" "$RC"
-eq "…blaming the filter rather than the repository" "true" \
-   "$(has 'the filter, not the repository, produced the empty population' "$(cat "$ERRF")")"
+eq "…saying that none of the repository's alerts is fixed, and which states they are in" "true" \
+   "$(has 'the repository has 6 alert(s) and none of them is fixed (open=2, dismissed=1, auto_dismissed=3)' "$(cat "$ERRF")")"
+eq "…and not blaming the filter, which the agreeing totals rule out as the cause" "false" \
+   "$(has 'filter' "$(grep 'INSTRUMENT FAILURE' "$ERRF")")"
 eq "the emitted count for open is the one MEASURED for open" "2" \
    "$(get "$A" scope.alert_states_queried.counts.open)"
 eq "…dismissed carries its own, different, count" "1" \

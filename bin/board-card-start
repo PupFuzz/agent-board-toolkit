@@ -499,7 +499,7 @@ _bcs_board_verdict_warning() {
 # that hook passes ZERO arguments, so no refusal arm here is reachable from it at all, and its
 # wrapper is `board-card-start >/dev/null 2>&1 || true`, which would swallow a non-zero exit
 # anyway. What binds is the OPERATOR-AUTHORED CHAINED hook — an explicitly supported topology
-# (docs/HOOKS.md tells operators to chain the toolkit hook into a committed hook by hand;
+# (a hook an operator writes may call board-card-start itself, not through the toolkit hook;
 # board-session-close models its CHAIN-BROKEN state and tests/board-session-close-selftest.sh
 # fixtures the unguarded `command -v board-card-start && board-card-start` shape) whose wrapper
 # carries no `|| true`. A non-zero exit there propagates: per githooks(5), post-checkout's exit

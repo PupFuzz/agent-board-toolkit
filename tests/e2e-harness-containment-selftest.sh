@@ -23,7 +23,7 @@
 # incident above was caused by this harness, but nothing makes it the only thing that can cause
 # it, and two other selftests were measured writing the operator's live ~/.kbcard-failures.log
 # while this file was green. The whole property is owned by
-# tests/suite-home-containment-selftest.sh, which re-derives its population from the tree every
+# tests/_run-suite.sh, which gives every selftest in the tree a HOME of its own on every
 # run; this file keeps the harness-specific cases (the HOME refusal, the declared host env)
 # that a suite-wide sweep cannot make. Do not widen this file to cover the suite — extend that
 # one, or the two will disagree about which is the real denominator.

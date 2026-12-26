@@ -5,24 +5,19 @@
 # workflow narrows itself with a paths/branches filter, and every workflow whose verdict can
 # read a PR field subscribes `edited` (card#6099).
 #
-# WHY THIS FILE EXISTS. The `selftest` job's `strategy.matrix.test` list and the contents of
-# tests/ were kept aligned BY HAND, behind a `# KEEP THIS LIST IN SYNC` comment. A comment is
-# not a gate. Add a selftest, forget the matrix line, and the test never runs in CI —
-# permanently, silently, and every PR stays green. The author sees it pass locally and has no
-# signal at all that CI skipped it. This was card#5339's defect shape (a hand-maintained
-# registry that silently under-covers) one layer up: the registry that decides which tests run
-# AT ALL (card#5355). Both registries are now gated — help-output-selftest.sh's CLIS by its own
-# completeness assertion — so the shape survives in neither.
+# WHY THIS FILE EXISTS. A selftest that no workflow runs is silent: its author sees it pass
+# locally, and every PR stays green without it (card#5355).
 #
 # THE RULE IS ONE RULE, WITH NO HAND-MAINTAINED EXCEPTION LIST: every tests/*-selftest.sh must
-# be run on every pull request — either as a `selftest` matrix entry, or named as a literal
-# `tests/<name>.sh` in some unconditional job's `run:` block, in any workflow that subscribes
-# `pull_request`. Both channels count because the repo genuinely uses both, and an allow-list of
-# "tests that are deliberately not in the matrix" would be a second hand-maintained registry,
-# i.e. this defect again. THIS test is wired via the second channel on purpose: it gets its own
-# top-level CI job rather than a matrix entry, because a matrix entry would be self-referential
-# — deleting the guard's own matrix line would disable the guard silently, the exact hole it
-# exists to close. Being run by a `run:` block, it still satisfies the one rule it enforces.
+# be run on every pull request — either by a shard that a job's matrix hands to
+# `tests/_run-suite.sh`, or named as a literal `tests/<name>.sh` in some unconditional job's `run:`
+# block, in any workflow that subscribes `pull_request`. And no two shards may run the same one.
+# Which selftests a shard runs is asked of `_run-suite.sh --list`, the plan CI executes, with the
+# shard strings read from the matrix; nothing here repeats it.
+#
+# This reads what the shards are ASSIGNED. What they report having RUN is compared with the files on
+# disk by `ci-gate`. This file has a CI job of its own besides its shard, so that a mistake in the
+# shards cannot take the guard over them out of the build.
 #
 # THE POPULATION IS THE WORKFLOW DIRECTORY, NOT ci.yml — and the qualifier is the TRIGGER, not
 # the filename. It read only ci.yml until card#6062 moved the `changelog-card-entry` job into
@@ -45,8 +40,8 @@
 #                  that makes this file worth having.
 #
 # WHAT A GREEN RUN HERE ACTUALLY PROVES — the weakest property the assertions support: that
-# every selftest file is REFERENCED by an unconditional job in some workflow that subscribes
-# `pull_request`. It does not prove the job succeeded, or that the reference is spelled in a
+# every selftest file is REFERENCED by an unconditional job, or assigned to one of its shards, in
+# some workflow that subscribes `pull_request`. It does not prove the job succeeded, or that the reference is spelled in a
 # form the runner can execute. Those imprecisions err RED, never green: a job gated by `if:`
 # is skipped by the extractor, and an invocation not spelled as a literal `tests/<name>.sh`
 # (`cd tests && bash foo.sh`) simply isn't seen — each reads as "unrun" and fails the build
@@ -158,7 +153,7 @@
 #     available through it today.
 #
 # THE STRUCTURE IS PARSED, NEVER GREPPED — all of it, both rules. The matrix and the trigger
-# are structured data, and a grep for `- foo` would match a `- foo` under any other key; rule
+# are structured data, and a grep for `shard:` would match it under any other key; rule
 # (b)'s "does this file refer to a PR field" is answered over the document's parsed scalars for
 # the same reason, not over the file's bytes.
 set -euo pipefail
@@ -173,10 +168,11 @@ WORKFLOWS="$HERE/../.github/workflows"
 _need -r "$WORKFLOWS"
 _mktmp_scratch
 
-# _wf_scan <workflows-dir> <projection> — ONE parser, five projections plus a constant:
+# _wf_scan <workflows-dir> <projection> — ONE parser, six projections plus two constants:
 #   `workflows`              — basenames of the workflow files that subscribe `pull_request`
 #                              and are not narrowed by a filter key.
-#   `runs`                   — every selftest basename those workflows run.
+#   `named`                  — every selftest basename those workflows name in a `run:` block.
+#   `shards`                 — every `<i>/<n>` they hand to `tests/_run-suite.sh`.
 #   `filtered`               — `<file>: <reason>[,<reason>...]` for each workflow REJECTED by
 #                              rule (a); it names the key, or the missing types, that rejected
 #                              it, because "your selftest is unrun" alone would not tell an
@@ -192,19 +188,18 @@ _mktmp_scratch
 # The trigger predicate is written once and every projection reads it, so asserting one
 # projection asserts the same code path the others filter on.
 #
-# `runs` collects through two channels. Channel 1: any job's strategy.matrix.test entries.
-# Channel 2: any `tests/<name>.sh` named in a step's `run:` text. The matrix job's own `run:`
-# is `bash "tests/${{ matrix.test }}.sh"`, whose `${{` cannot match the name pattern — so
-# channel 2 does not manufacture a fake entry from it, and the matrix job is covered by
-# channel 1 alone.
+# `shards` reads a job only in the one shape it can vouch for: a matrix whose single key is `shard`,
+# and a step whose `SHARD` is `${{ matrix.shard }}` and whose `run:` calls
+# `tests/_run-suite.sh --shard "$SHARD"`. Any other spelling, an `include:` or `exclude:` among
+# them, yields no shard, so the selftests read as unrun.
 #
-# A job carrying a job-level `if:` is SKIPPED by both channels, so a test referenced only from
+# A job carrying a job-level `if:` is SKIPPED by both, so a test referenced only from
 # a conditional job reads as unrun. That is deliberate and errs red: `if:` is a GitHub
 # expression this cannot evaluate, so a job gated on (say) `github.event_name == 'push'`
 # contributes nothing on a pull_request while still *naming* the test — precisely the
-# "green build, test never ran" state this guard exists to report. Today no job in these
-# workflows carries one; the day one does, the right answer is an explicit decision, not a
-# silent pass.
+# "green build, test never ran" state this guard exists to report. ONE expression is accepted, whole
+# and exact (RUNS_ON_EVERY_PR): it skips a job only when `already-green` proved the tree, and on a pull
+# request that job does not run, which `ci-gate-selftest.sh` holds.
 #
 # THE FILE POPULATION IS NOT DERIVED HERE — `_gha_workflow_files` in `tests/_gha-surface-lib.sh`
 # owns "which YAML documents does GitHub Actions execute", both extensions included, and the
@@ -223,6 +218,7 @@ import os, re, sys, yaml
 # `filter-keys` / `required-types` projections so nothing re-types either set.
 FILTER_KEYS = ('branches', 'branches-ignore', 'paths', 'paths-ignore')
 REQUIRED_TYPES = ('opened', 'synchronize')
+RUNS_ON_EVERY_PR = "${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}"
 
 # Both events populate `github.event.pull_request` and both take the same activity types.
 PR_EVENTS = ('pull_request', 'pull_request_target')
@@ -289,7 +285,7 @@ if mode == 'required-types':
     print('\n'.join(REQUIRED_TYPES))
     sys.exit(0)
 
-names, files, filtered, readers, stale = set(), [], [], [], []
+names, shards, files, filtered, readers, stale = set(), [], [], [], [], []
 for path in sys.argv[2:]:
     with open(path) as fh:
         doc = yaml.safe_load(fh) or {}
@@ -319,22 +315,33 @@ for path in sys.argv[2:]:
         continue
     files.append(base)
     for job in (doc.get('jobs') or {}).values():
-        if not isinstance(job, dict) or 'if' in job:
+        if not isinstance(job, dict) or job.get('if', RUNS_ON_EVERY_PR) != RUNS_ON_EVERY_PR:
             continue
-        names.update(str(t) for t in ((job.get('strategy') or {}).get('matrix') or {}).get('test') or [])
+        matrix = (job.get('strategy') or {}).get('matrix') or {}
         for step in job.get('steps') or []:
             if isinstance(step, dict) and isinstance(step.get('run'), str):
                 names.update(re.findall(r'tests/([A-Za-z0-9._-]+)\.sh', step['run']))
+                if (list(matrix) == ['shard']
+                        and (step.get('env') or {}).get('SHARD') == '${{ matrix.shard }}'
+                        and 'tests/_run-suite.sh --shard "$SHARD"' in step['run']):
+                    shards.extend(str(s) for s in matrix['shard'])
 # Codepoint order == LC_ALL=C order, so `comm` below sees two identically-collated streams.
 # A locale sort would reorder punctuated names against python's and silently corrupt the diff.
 # An unknown projection is a KeyError, not an empty line: a typo'd argument must not read as a
 # clean absence in a file whose every live assertion is an assertion of absence.
-print('\n'.join({'runs': sorted(names), 'workflows': files, 'filtered': filtered,
+print('\n'.join({'named': sorted(names), 'shards': shards, 'workflows': files, 'filtered': filtered,
                   'pr-field-readers': readers, 'stale-pr-field-readers': stale}[mode]))
 PY
 }
 
-_wf_runs()          { _wf_scan "$1" runs; }
+# _wf_sharded <workflows-dir> <tests-dir> — the selftests each shard runs, one line per run of one.
+_wf_sharded() {
+    local shard
+    while read -r shard; do
+        [[ -z "$shard" ]] || bash "$HERE/_run-suite.sh" --tests-dir "$2" --list --shard "$shard"
+    done < <(_wf_scan "$1" shards)
+}
+_wf_runs()          { { _wf_scan "$1" named; _wf_sharded "$1" "$2"; } | LC_ALL=C sort -u; }
 _pr_workflows()     { _wf_scan "$1" workflows; }
 _filtered_pr()      { _wf_scan "$1" filtered; }
 _pr_field_readers() { _wf_scan "$1" pr-field-readers; }
@@ -358,7 +365,7 @@ _disk_tests() {
 # two C-collated streams while it judges them as en_US and it reports "not in sorted order" and
 # emits an unreliable diff — observed, not hypothetical.
 # _disk_scripts <tests-dir> — every *.sh basename in the dir, C-collated. `dangling` compares
-# against THIS, not `_disk_tests`: channel 2 also collects a helper a step runs by path
+# against THIS, not `_disk_tests`: `named` also collects a helper a step runs by path
 # (`tests/_composite-step-run.sh` in ci.yml, card#9022), which is on disk but is not a selftest,
 # and comparing it against the selftest set alone reported a file that exists as missing.
 _disk_scripts() {
@@ -369,8 +376,9 @@ _disk_scripts() {
     done | LC_ALL=C sort
 }
 
-unrun()    { LC_ALL=C comm -23 <(_disk_tests "$2") <(_wf_runs "$1"); }
-dangling() { LC_ALL=C comm -13 <(_disk_scripts "$2") <(_wf_runs "$1"); }
+unrun()    { LC_ALL=C comm -23 <(_disk_tests "$2") <(_wf_runs "$1" "$2"); }
+dangling() { LC_ALL=C comm -13 <(_disk_scripts "$2") <(_wf_runs "$1" "$2"); }
+twice()    { _wf_sharded "$1" "$2" | LC_ALL=C sort | uniq -d; }
 
 # ---------------------------------------------------------------------------
 # Positive control FIRST. Every assertion below is an assertion of ABSENCE ("no unrun
@@ -379,17 +387,20 @@ dangling() { LC_ALL=C comm -13 <(_disk_scripts "$2") <(_wf_runs "$1"); }
 # both streams carry real data before trusting any emptiness.
 # ---------------------------------------------------------------------------
 echo "== positive control — both streams are non-empty and carry a known member =="
-runs="$(_wf_runs "$WORKFLOWS")"
+runs="$(_wf_runs "$WORKFLOWS" "$HERE")"
+named="$(_wf_scan "$WORKFLOWS" named)"
 disk="$(_disk_tests "$HERE")"
 wfs="$(_pr_workflows "$WORKFLOWS")"
 eq "workflow extraction is non-empty"      "false" "$([ -z "$runs" ] && echo true || echo false)"
 eq "tests/ enumeration is non-empty"       "false" "$([ -z "$disk" ] && echo true || echo false)"
 # Named members, not just counts: a count pins the check to a past value and goes stale as the
 # suite grows, whereas a member that must be present re-derives nothing and cannot rot silently.
-eq "workflow extraction contains a known matrix entry" "true" \
+eq "workflow extraction contains a known sharded selftest" "true" \
    "$(has_line 'kb-board-lib-selftest' "$runs")"
-eq "workflow extraction contains THIS test (run: channel, not matrix)" "true" \
-   "$(has_line 'ci-matrix-parity-selftest' "$runs")"
+eq "…which no run: block names (so a shard put it there)" "false" \
+   "$(has_line 'kb-board-lib-selftest' "$named")"
+eq "workflow extraction contains a selftest named in a run: block" "true" \
+   "$(has_line 'changelog-card-entry-selftest' "$named")"
 eq "tests/ enumeration contains a known file" "true" \
    "$(has_line 'kb-board-lib-selftest' "$disk")"
 
@@ -422,6 +433,7 @@ eq "a workflow that reads no PR field is outside it (ci.yml)" "false" \
 # ---------------------------------------------------------------------------
 echo "== every tests/*-selftest.sh is run by a PR-triggered workflow =="
 eq "no selftest on disk is left unrun" "" "$(unrun "$WORKFLOWS" "$HERE")"
+eq "no selftest is run by two shards" "" "$(twice "$WORKFLOWS" "$HERE")"
 eq "the workflows name no script that is absent from tests/" "" "$(dangling "$WORKFLOWS" "$HERE")"
 # The witness for `_disk_scripts`: a non-selftest helper the workflows name, present on disk, is
 # extracted AND not reported. Narrowing `dangling` back to the selftest set reds the line above.
@@ -439,24 +451,36 @@ eq "every workflow reading github.event.pull_request subscribes edited on every 
 # catch. Without this, a guard that answers "" for structural reasons reads identically to one
 # that answered "" because the repo is clean.
 # ---------------------------------------------------------------------------
-echo "== prove-it-can-fail: an unregistered selftest is REPORTED =="
-mkdir -p "$TMP/t-unrun"
-# One registered name + one that no workflow has ever heard of. The registered file is the
-# presence witness: it must NOT appear in the output, which is what shows the comparison ran
-# against real workflow data rather than against an empty set.
-touch "$TMP/t-unrun/kb-board-lib-selftest.sh" "$TMP/t-unrun/orphan-selftest.sh"
-eq "an unrun selftest is named" "orphan-selftest" "$(unrun "$WORKFLOWS" "$TMP/t-unrun")"
-eq "the REGISTERED sibling is not named (witness: the comparison saw the workflows)" "" \
-   "$(printf '%s\n' "$(unrun "$WORKFLOWS" "$TMP/t-unrun")" | grep -x 'kb-board-lib-selftest' || true)"
+echo "== prove-it-can-fail: a selftest left out of the shards is REPORTED =="
+# _shards_fixture <dir> <matrix list> — the real workflow directory with ci.yml's shard list replaced.
+_shards_fixture() {
+    cp -r "$WORKFLOWS" "$1"
+    sed "s|^        shard: \[.*\]$|        shard: [$2]|" "$WORKFLOWS/ci.yml" > "$1/ci.yml"
+    eq "the fixture's matrix is [$2]" "$(tr -d "' " <<<"$2" | tr ',' '\n')" "$(_wf_scan "$1" shards)"
+}
+_shards_fixture "$TMP/wf-dropped" "'1/4', '2/4', '4/4'"
+eq "a shard missing from the matrix leaves unrun exactly its selftests that no run: block names" \
+   "$(LC_ALL=C comm -23 <(bash "$HERE/_run-suite.sh" --list --shard 3/4 | LC_ALL=C sort) <(echo "$named"))" \
+   "$(unrun "$TMP/wf-dropped" "$HERE")"
+_shards_fixture "$TMP/wf-repeated" "'1/4', '2/4', '3/4', '4/4', '3/4'"
+eq "a shard listed twice is reported, naming its selftests" \
+   "$(bash "$HERE/_run-suite.sh" --list --shard 3/4 | LC_ALL=C sort)" "$(twice "$TMP/wf-repeated" "$HERE")"
+eq "…and leaves nothing unrun (the two legs are independent)" "" "$(unrun "$TMP/wf-repeated" "$HERE")"
 
-echo "== prove-it-can-fail: a matrix entry with no file is REPORTED =="
-# Injected as a literal matrix line into a copy of the real workflow dir — a re-dumped YAML
-# would assert this check against pyyaml's serializer rather than against the files CI reads.
+cp -r "$WORKFLOWS" "$TMP/wf-exclude"
+sed "s|^        shard: \[.*\]$|&\n        exclude: [{shard: '2/4'}]|" "$WORKFLOWS/ci.yml" > "$TMP/wf-exclude/ci.yml"
+eq "a matrix with an exclude: vouches for no shard" "" "$(_wf_scan "$TMP/wf-exclude" shards)"
+cp -r "$WORKFLOWS" "$TMP/wf-unwired"
+sed 's|SHARD: \${{ matrix.shard }}|SHARD: 1/4|' "$WORKFLOWS/ci.yml" > "$TMP/wf-unwired/ci.yml"
+eq "a step that is not handed its own shard vouches for none" "" "$(_wf_scan "$TMP/wf-unwired" shards)"
+
+echo "== prove-it-can-fail: a named selftest with no file is REPORTED =="
+# Injected as literal text into a copy of the real workflow dir — a re-dumped YAML would assert this
+# check against pyyaml's serializer rather than against the files CI reads.
 cp -r "$WORKFLOWS" "$TMP/wf-ghost"
-sed 's/^\( *\)- adopt-to-dl-selftest$/&\n\1- ghost-selftest/' "$WORKFLOWS/ci.yml" > "$TMP/wf-ghost/ci.yml"
-eq "the fixture actually injected the ghost entry" "true" \
-   "$(grep -qx ' *- ghost-selftest' "$TMP/wf-ghost/ci.yml" && echo true || echo false)"
-eq "a dangling matrix entry is named" "ghost-selftest" "$(dangling "$TMP/wf-ghost" "$HERE")"
+sed 's|tests/changelog-card-entry-selftest\.sh$|tests/ghost-selftest.sh|' \
+    "$WORKFLOWS/changelog-card-entry.yml" > "$TMP/wf-ghost/changelog-card-entry.yml"
+eq "a name with no file is reported" "ghost-selftest" "$(dangling "$TMP/wf-ghost" "$HERE")"
 eq "the unrun leg stays clean on that fixture (the two legs are independent)" "" \
    "$(unrun "$TMP/wf-ghost" "$HERE")"
 
@@ -563,7 +587,7 @@ eq "types: [closed] qualifies for nothing" "" "$(_pr_workflows "$TMP/wf-types-cl
 # The same defect PLANTED IN THE REAL DIRECTORY, because the live assertion above runs against
 # THAT and a synthetic one-file dir does not prove it can fail there. Injected as literal text
 # into a copy, never a re-dumped YAML — that would assert against pyyaml's serializer instead
-# of the files CI reads (the same reason the ghost-matrix fixture is a sed).
+# of the files CI reads (the same reason the ghost fixture is a sed).
 cp -r "$WORKFLOWS" "$TMP/wf-narrowed"
 sed "s|^  pull_request:$|  pull_request:\n    paths: ['bin/**']|" "$WORKFLOWS/ci.yml" \
     > "$TMP/wf-narrowed/ci.yml"
@@ -571,7 +595,7 @@ eq "the fixture actually injected the paths filter into ci.yml" "true" \
    "$(grep -qx "    paths: \['bin/\*\*'\]" "$TMP/wf-narrowed/ci.yml" && echo true || echo false)"
 eq "a paths filter on the REAL ci.yml is reported" "ci.yml: paths" \
    "$(_filtered_pr "$TMP/wf-narrowed")"
-eq "and the tests only ci.yml runs go unrun (the whole matrix, not one name)" "true" \
+eq "and the tests only ci.yml runs go unrun (every shard, not one name)" "true" \
    "$(has_line 'kb-board-lib-selftest' "$(unrun "$TMP/wf-narrowed" "$HERE")")"
 
 echo "== prove-it-can-fail: a PR-field reader without 'edited' is REPORTED =="
