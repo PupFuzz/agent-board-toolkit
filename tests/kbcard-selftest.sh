@@ -1491,9 +1491,7 @@ eq "render: a TAB in a header field is replaced, unlike one in the content" \
    "$(jq -nc '[{id:7,user_id:7,content:"col1\tcol2",created_at:"a\tb"}]' | _kbc_comments_render)"
 
 # --- process-level: the real kb_api, over a faked kanban --------------------
-rm -rf "$TMP"          # the earlier _mktmp_scratch's dir; its EXIT trap is replaced below
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42
 kb_stub_install
 
@@ -1953,9 +1951,7 @@ echo "== every projection refuses a 2xx it cannot read, in kbcard's words =="
 # stderr, and nothing on stdout that could be mistaken for a value. Every leg is paired with a
 # control on the SAME route with a well-formed body, so a green here is a refusal that
 # discriminates and not a verb that is broken outright.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_IN_PROGRESS=49'
 kb_stub_install
 
@@ -2407,9 +2403,7 @@ echo "== --name-file / --description-file — text that never meets a shell (car
 # that the text never passes through a shell, which a relative path delivers exactly as well;
 # absolute-required is ergonomics, and retrofitting it onto the shipped flag would change what an
 # existing caller may pass. Nor is there a `$(`-sniffing check on the inline flags — see above.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48'
 kb_stub_install
 
@@ -2755,9 +2749,7 @@ eq "render --brief: …the forged text stays inside its own header line" "true" 
 unset -f _kbs_headers; unset SR_MIX SR_FULL SR_BRIEF
 
 # --- process-level: the real paginator + kb_api, over a faked kanban ---------
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_IN_PROGRESS=49' 'export KB_TYPE_FR=7'
 # Resolved BEFORE the stub PATH exists, so it names the real jq and not a stand-in.
 KB_JQ_REAL="$(command -v jq)"; export KB_JQ_REAL
@@ -3153,9 +3145,7 @@ eq "stages: takes no arguments → rc 2"               "2" "$rc"
 KB_BOARD_ID="$KB_BOARD_ID_SAVED"; unset KB_BOARD_ID_SAVED ST_ROWS ST_ROWS2 ST_DUP ST_BAD ST_ERR _id _nm
 
 # --- process-level: the verb through the real bin, and the --board selection ----
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@}
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_SHIPPED_TO_DEV=51'
@@ -3280,9 +3270,7 @@ KB_BOARD_ID="$KB_BOARD_ID_SAVED"; unset KB_BOARD_ID_SAVED AG_ROWS AG_BAD _id _nm
 unset ${!KB_STAGE_@}
 
 # --- process-level: every verb that takes a --column, through the real bin ----
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@}
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_DONE=112' 'export KB_TYPE_FR=7'
@@ -3387,9 +3375,7 @@ echo "== unlink — the removal is the READ-BACK, never the status (card#8545) =
 # as gone from the card that was never linked by it. The entries below carry the two as DIFFERENT
 # numbers (task 506, link 9) precisely so that confusion cannot pass, and the leg that names
 # 506 as a `--link-id` is what holds it.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@}
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48'
@@ -3744,9 +3730,7 @@ echo "== delete / archive: the mutation is REPORTED from a read-back, never from
 # the trash pinning the allocation floor. Modelling the rule (rather than asserting the query
 # string as a string) is what makes that a RED here: drop `?trashed=1` from kb_card_witness
 # and the still-trashed leg below stops failing and starts reporting a purge.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42
 kb_stub_install
 
@@ -3943,9 +3927,7 @@ echo "== patch --block-reason / --unblock — the blocker a burn-down can render
 # the wire, the one end this suite owns. Sending null explicitly is the spelling that does not
 # depend on the far end's normalization: it asks for the clear rather than being rewritten into
 # one.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 \
     'export KB_STAGE_BACKLOG=48' \
     'export KB_STAGE_IN_REVIEW=50'
@@ -4142,9 +4124,7 @@ echo "== patch --clear-description — the clearer the blank refusal made necess
 # above states, for the same reason. `""` and a null collapse to one stored NULL at the board, so
 # what an EXPLICIT null buys is that the clear does not DEPEND on another repo's middleware: it
 # asks for the clear rather than being rewritten into one. This suite owns the wire.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48'
 kb_stub_install
 
@@ -4233,9 +4213,7 @@ echo "== reorder — rank cards WITHIN a column, reported from what the board RE
 # response shape, read at the kanban tag it shipped in. They measure the TOOL against that shape;
 # they measure NOTHING about the server. `bin/kbcard`'s reorder header owns which parts of that
 # shape are a claim about another repo and cannot be checked from here — read it there.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@}
 kb_stub_board_config dev 42
@@ -5032,9 +5010,7 @@ echo "== create-card: the board is the board env's, and a success SAYS which (ca
 # rt#556: three cards minted with KB_BOARD_ID=13 exported landed on another board at rc 0, and
 # nothing on either channel named the board. These drive the real bin as a process, so the
 # inherited id reaches it the way an operator's export does.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@}
 kb_stub_board_config dev 5 'export KB_STAGE_BACKLOG=100'
@@ -5105,9 +5081,7 @@ echo "== move-board — a card to ANOTHER board in place, confirmed from a re-re
 # trackers and links. Every leg below drives the REAL bin as a process against the stub; the
 # fixtures are this repo's statement of the route's contract (TaskMutator::moveToBoard) and
 # measure the TOOL against it, never the server.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@} ${!KB_TYPE_@} ${!KB_SWIMLANE_@}
 # SOURCE board 42 maps `held` (49); the TARGET board 77 deliberately does NOT — that asymmetry is
@@ -5403,9 +5377,7 @@ echo "== a REFUSED stage write says why, with the token masked — kb_stage_writ
 # with unfinished legs) as captured live on a production board (card#11790): its `message` and
 # `errors` are verbatim. The `debug.authorization` field is ADDED — the real refusal carries no
 # token — standing for a header-echoing server, so the mask has something to act on.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@} ${!KB_TYPE_@} ${!KB_SWIMLANE_@}
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_SHIPPED_TO_DEV=51' \
@@ -5474,9 +5446,7 @@ echo "== create-card: the filing bar — the description states its IMPACT (READ
 # DEFAULT ON: the `dev` board env below declares NO KB_MINT_BAR (KB_STUB_MINT_BAR empty), which
 # is the state every board env written before the bar existed is in. Every refusal is asserted
 # with ZERO requests, and the mutant control at the end is what attributes that to the bar.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 KB_STUB_MINT_BAR='' kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48'
 kb_stub_board_config offbar 43 'export KB_STAGE_BACKLOG=48'                       # KB_MINT_BAR=off
 KB_STUB_MINT_BAR=Off kb_stub_board_config oddbar 44 'export KB_STAGE_BACKLOG=48'  # not exactly `off`
@@ -5913,9 +5883,7 @@ unset -f _ere_all _kbc_titles _kbc_descs _cd _cdt _kbc_dtags
 unset _bdt
 unset _bs_hit _pt _bt _pd _bd
 
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # dev (the default board): the title rules ON (no KB_TITLE_BAR declared — the product default), filing bar OFF so the
 # title legs are about titles. dbar: the filing bar + D1 ON. The rest are the opt-out spellings, a
 # board with native card types (for `type:`), and a tag-typed board.

@@ -88,18 +88,7 @@ export GITHUB_REPOSITORY=acme/widget   # as on a runner: a range-derived run ask
 # The cross-repo spelling. See the header for why it is a literal.
 TAG='program'
 
-cat > "$TMP/release-pr.json" <<'JSON'
-{
-  "ref_token_regex": "DL-[0-9]+",
-  "tag_format": "v{{version}}",
-  "promote": {
-    "board_id": "12",
-    "released_stage_id": "85",
-    "api_base": "https://kanban.test/api/v3",
-    "source": "*"
-  }
-}
-JSON
+promote_write_config "$TMP/release-pr.json" 'v{{version}}'
 
 # ONE fixture, seven cards, every one of them DL-matched by the runs below.
 #   #1  an ORDINARY card                            → promoted        (the control arm)

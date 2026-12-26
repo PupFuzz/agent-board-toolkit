@@ -26,8 +26,8 @@
 # statement about the class, not about the caller count.
 #
 # It deliberately does NOT run `set` — each selftest keeps its own shell options
-# (board-snapshot omits -e on purpose). A selftest that needs a variant helper simply
-# defines its own after sourcing (kb-board-lib's expect_rc/expect_out delegate to eq).
+# (board-snapshot omits -e on purpose). A selftest that needs a variant helper defines its
+# own after sourcing and lists it in `prelude-shadow-selftest.sh`'s SANCTIONED array.
 
 # The suite runs OUT OF the checkout whose `bin/` is symlinked onto a maintainer's PATH, and
 # several selftests path-load `bin/*.py` with `importlib.util.spec_from_file_location` — a load

@@ -204,8 +204,7 @@ the two definitions could.
 
 **The rule this leaves, binding on every future selftest:** a helper used by more than one selftest
 lives in `_selftest-prelude.sh` and is *sourced*, never re-declared. A deliberate **variant** is
-still fine and is not what this forbids — `kb-board-lib-selftest` defines `expect_rc`/`expect_out`
-that route failures through the shared `eq`, which the prelude's docblock sanctions. The test is
+still fine and is not what this forbids, once `prelude-shadow-selftest.sh` lists it. The test is
 whether a second definition can silently **disagree** with the shared one, not whether it exists.
 
 **Deleting the copies did not close the class, and the first cut of this section said it had.**
@@ -2081,40 +2080,16 @@ finding with no owner is abandoned, not filed.
   which is an observation of what works and not a statement of what is required, and no run of
   anything has tested the alternatives.
 
-- **The `curl` stub that drives `promote-released-cards` end to end, in three selftests**
-  (card#8421) — **EXTRACTED at the second real caller; one adoption still owed, and it is a
-  DECISION, not a chore.** `bin/promote-released-cards` runs its whole subject at top level in a
-  standalone that must not be sourced, so a fake `curl` on `$PATH` is the only way to exercise the
-  correlation, the guards, the reports and the exit policy at all — which is why the fixture that
-  decides what "the board said" means had already been hand-rolled twice
-  (`promote-stage-guard-selftest.sh`, `promote-ref-canon-selftest.sh`) with a third about to land.
-  `tests/_promote-curl-stub.sh` now owns it; the stage-guard file and the new
-  `promote-source-qualify-selftest.sh` are its two callers, byte-identical stub content.
-  ⛔ **`promote-ref-canon-selftest.sh` was deliberately NOT adopted, and the reason is not
-  file scope.** Its own stub logs the PATCH **url alone**, and its `moved()` asserts whole-LINE
-  equality against that log via the prelude's `has_line`. The shared stub logs `<url>\t<body>` —
-  which the stage-guard file needs, since it asserts on the request BODY — so adopting it there
-  means rewriting a deliberately strict assertion into a substring one. That is a change to a
-  test's STRENGTH, in the file that pins the card#7587 ref-canon rule, and it belongs to whoever
-  is willing to argue it on its own. The alternative that costs nothing — a second log channel in
-  the shared stub — is worse: two ways to spell one observation is the shape being consolidated.
-
-  ⚑ **APPENDED card#9301 — the un-adopted copies have since GROWN A SHARED BLOCK, which moves this
-  from "one adoption owed" to "one adoption owed and a second-order duplicate already live".**
-  `promote-released-cards`' `api()` changed wire shape — the body now goes to curl's `-o` target
-  and the HTTP status comes back through `-w` — so a stub that writes the body to stdout hands the
-  tool an empty board and a status made of JSON. Every stub standing in for this tool had to learn
-  that, and the **`-o`/`-w` argument-parsing loop plus its `emit` exit path** is now written out in
-  `tests/_promote-curl-stub.sh`, `tests/promote-ref-canon-selftest.sh` and
-  `tests/release-pr-body-selftest.sh`. ⛔ **Deliberately NOT refactored in the card#9301 PR**, and
-  the reason is the same one that blocked the adoption above: the two copies exist precisely
-  because their callers assert something the shared stub cannot express (whole-LINE equality on a
-  url-only log; a dry-run path where any write is an error), so hoisting the block means either
-  re-opening those assertions or inventing a parameterisation nobody has argued for — a change to
-  test STRENGTH, in a PR about a tool's refusal reporting. **What the append changes is the
-  ranking**: adopting the shared stub in `promote-ref-canon-selftest.sh` would now retire a
-  duplicated *parser*, not only a duplicated fixture, and the copy that tipped it is the one that says the
-  next wire change gets edited in every copy or silently missed in the ones nobody remembered.
+- **The `curl` stub that drives `promote-released-cards` end to end** (card#8421) — **EXTRACTED;
+  every `promote-*` selftest that runs that tool as a process uses it.**
+  `bin/promote-released-cards` runs its whole subject at top level in a standalone that must not be
+  sourced, so a fake `curl` on `$PATH` is the only way to exercise the correlation, the guards, the
+  reports and the exit policy at all.
+  `tests/_promote-curl-stub.sh` owns it. It logs `<url>\t<body>` per PATCH, because
+  `promote-stage-guard-selftest.sh` asserts on the request BODY; `promote-ref-canon-selftest.sh`
+  asserts whole-LINE equality on the url alone, and takes the first column of that log to do so.
+  ⚑ **One smaller duplicate is left:** the `-o`/`-w` argument loop is also written out in
+  `tests/release-pr-body-selftest.sh`, whose stub serves a dry-run path where any write is an error.
 
 - **The source-derivation rule, expressed in a FOURTH runtime as jq** (card#8421) — **NOT
   consolidated onto the server, and the reason is what the server ENDPOINT can answer, not

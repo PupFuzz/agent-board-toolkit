@@ -43,18 +43,7 @@ export GITHUB_REPOSITORY=acme/widget   # as on a runner: a range-derived run ask
 # itself is driven by tests/promote-source-qualify-selftest.sh, including the arm that reds if
 # a config omitting this key is allowed to run. `tag_format` is declared because a DEFAULTED base
 # needs it (card#12945); the block that drives its absence derives its own config without it.
-cat > "$TMP/release-pr.json" <<'JSON'
-{
-  "ref_token_regex": "DL-[0-9]+",
-  "tag_format": "v{{version}}",
-  "promote": {
-    "board_id": "12",
-    "released_stage_id": "85",
-    "api_base": "https://kanban.test/api/v3",
-    "source": "*"
-  }
-}
-JSON
+promote_write_config "$TMP/release-pr.json" 'v{{version}}'
 
 # Two matched cards: #1 sits in a Shipped-class stage (51); #2 sits in wont_do (99). Neither
 # is at the released stage (85), so neither is an idempotent "already released" skip.

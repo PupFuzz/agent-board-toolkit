@@ -8,6 +8,9 @@ source "$BIN"   # main-guarded: defines its functions without running
 # An operator's shell may export real ids; no case may pass or fail on them.
 unset ${!KB_STAGE_@} ${!KB_USER_@}
 
+# _fresh_home — start a section in a new scratch HOME, with no board environment left from the last one.
+_fresh_home() { rm -rf "$TMP"; _mktmp_scratch --home; kb_stub_scrub_env; }
+
 # kbc <args…> — run the REAL bin as a process on a fresh request log; sets rc/out/err.
 kbc() { kb_stub_reset; rc=0; out="$("$BIN" "$@" 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"; }
 

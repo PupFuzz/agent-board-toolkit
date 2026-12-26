@@ -149,12 +149,7 @@ PRELUDE="$HERE/_selftest-prelude.sh"
 _need -r "$PRELUDE"
 
 # Sanctioned shadows: "<selftest basename>:<helper>" — one line per variant, with its reason.
-# kb-board-lib-selftest's pair route their failures through the shared `eq` so the prelude's
-# PASS/FAIL counter still sees them; they differ in reporting, not in what they assert.
-SANCTIONED=(
-    "kb-board-lib-selftest:expect_rc"
-    "kb-board-lib-selftest:expect_out"
-)
+SANCTIONED=()
 
 # _defs_in <file> — every top-level function that file defines, C-collated. ONE extractor,
 # used for the prelude and for each selftest alike: a second copy specialised to the prelude is
@@ -243,7 +238,6 @@ EXTRACTORS=(
   "tests/locale-range-guard-selftest.sh|1|RESIDUAL, OUT OF \`_fn_src\`'S REACH ENTIRELY: A NON-SHELL FILE, AND NOT AT COLUMN ZERO. It locates \`version_ok()\` inside \`.github/workflows/auto-tag-version.yml\`'s \`run:\` block — indented, with no \`^}\` line to stop at — then strips the indent and evals the one line. \`_fn_src\` anchors at column zero in a shell file and can express neither half. DERIVED ONLY SINCE THE DELIMITER SET STOPPED BEING A LIST: the \`[[:space:]]*\` between the \`^\` and the name made it invisible to the predicate this leg shipped with."
   "tests/next-dl-selftest.sh|1|RESIDUAL, OUT OF \`_fn_src\`'S REACH: WRONG BODY SHAPE, A SUBSHELL FUNCTION (card#10230). Its one-line \`max_int\` lift is \`_adopt_fn\` since card#12338 retired \`max_dl\`, the second name that lift read. \`ndl_fn_body\` lifts \`dl_sequence_call\`, which opens \`() (\` and closes on a column-zero \`)\` — \`_fn_src\` anchors \`<name>() {\` and closes on \`^}\`, so NEITHER half of its range applies and it would extract nothing. The anchor is written ONCE for the whole file and both static legs (the benign-exit scanner and the cause derivation) read that one function; the first draft spelled it in each of them and this leg caught the copy, which is the count that used to read 3."
   "tests/promote-source-qualify-selftest.sh|2|RESIDUAL, NOT AN EXTRACTION AT EITHER SITE. Both anchors address \`_ata_canon_source\`, and card#8529's one-line mode would now extract it — but neither site wants the extraction \`_fn_src\` performs: one COUNTS the definition lines carrying the fold (a there-is-exactly-one property an extractor answering one function cannot assert), the other takes the definition line as SOURCE TEXT to eval under a renamed fold in a control. Migrating either would change what the leg asserts."
-  "tests/reader-ref-canon-selftest.sh|1|RESIDUAL, NOT AN EXTRACTION: A COUNT. \`grep -E '^max_int\\(\\) \\{'\` over next-dl's one-line \`max_int\`, whose result is asserted to be exactly ONE line before it is evalled — the same there-is-exactly-one property as the two entries above, and the reason card#8529's one-line mode does not absorb it."
   "tests/promote-refusal-detail-selftest.sh|1|A SCOPE FILTER, AND THE INVERSE OF AN EXTRACTION. One awk rule naming BOTH \`api\` and \`resp_detail\` in one alternation, so the scan that follows can SKIP their bodies and report every OTHER site in \`bin/promote-released-cards\` that touches the api-failure detail files (card#9301's class leg: resp_detail must be the only renderer). \`_fn_src\` is handed one name and answers with that function's TEXT; this leg needs the complement — the lines that are NOT in either of two functions — which it cannot express, and which subtracting two extractions from the file by text would re-implement worse. Nothing is read out of either function here."
   "tests/promote-ref-canon-selftest.sh|1|A LOCATE, NOT AN EXTRACTION. It collects the DEFINITION LINES so its leg can assert there is EXACTLY ONE — an extraction that silently concatenated two definitions is the failure it exists to catch, so it must not stop at the first."
   "tests/url-userinfo-render-selftest.sh|1|A MUTATION PLANTER. \`sed\` \`i\` INSERTS a new line BEFORE the definition; the anchor addresses the site, nothing is read out of it. Migrating it to \`_fn_src\` is not expressible and would not mean anything."

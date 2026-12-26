@@ -763,12 +763,6 @@ _B_SEV='[{"id":7,"payload":{"severity":"low"}},{"id":9,"payload":{"severity":"hi
 # A string field whose server-returned options are an EMPTY ARRAY — a non-empty
 # STRING, which is what makes a string-emptiness test on it answer wrongly.
 _F_NOTE_EMPTYOPTS='[{"id":93,"board_id":1,"key":"note","label":"Note","type":"string","options":[]}]'
-# A label holding an apostrophe and option values holding spaces: the shapes that
-# break a printed remediation command that is not shell-quoted.
-_F_ODD='[{"id":30,"board_id":1,"key":"weird","label":"Owner'"'"'s team","type":"enum","options":[{"value":"in progress"},{"value":"done"}]}]'
-# An option value holding a COMMA — which `--options` (a comma list) cannot express
-# at all, so no printed create command can be correct for it.
-_F_COMMA='[{"id":31,"board_id":1,"key":"csvish","label":"CSV","type":"enum","options":[{"value":"a,b"},{"value":"c"}]}]'
 
 echo "-- create --"
 _seed "$_F_DL_STR" '[]'

@@ -11,12 +11,6 @@
 # waiting, not a style choice. This file is the copy; a caller sources it and calls
 # `promote_install_curl_stub`.
 #
-# ⚠ NOT YET THE ONLY COPY. `tests/promote-ref-canon-selftest.sh` keeps its own url-ONLY stub,
-# because its `moved()` asserts whole-LINE equality against the logged url — this stub logs
-# `<url>\t<body>`, so adopting it there would mean rewriting a deliberately strict assertion
-# into a substring one. That is a change to a test's strength, which belongs in its own PR;
-# it is recorded in docs/CONSOLIDATION-PLAN.md rather than folded in here.
-#
 # ⚠ IT MODELS `api()`'s WIRE SHAPE, WHICH CHANGED AT card#9301, AND THAT IS WHY IT HAS
 # STATUSES AT ALL. `api()` used to be `curl -fsS …`, where a non-2xx meant "curl exits 22 and
 # there is no body" — so a stub could model a refusal with a bare `exit 22`. It is now
@@ -273,4 +267,14 @@ emit 200 "$(cat "$BOARD_FILE")"
 STUB
     chmod +x "$dir/curl"
     export PATH="$dir:$PATH"
+}
+
+# promote_write_config <file> [<tag_format>] — the release-pr.json a caller with one repo on one
+# board needs: `source` "*", board 12, released stage 85. Without <tag_format> the key is absent.
+promote_write_config() {
+    jq -n --arg tag "${2:-}" '
+        {ref_token_regex: "DL-[0-9]+"}
+        + (if $tag == "" then {} else {tag_format: $tag} end)
+        + {promote: {board_id: "12", released_stage_id: "85",
+                     api_base: "https://kanban.test/api/v3", source: "*"}}' > "$1"
 }
