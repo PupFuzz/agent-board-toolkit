@@ -2,7 +2,7 @@
 # mirror-pair-census.sh — a CENSUS INSTRUMENT, not a gate. It re-derives the population of one
 # defect class across `bin/` and prints it with a per-copy verdict. It asserts nothing about that
 # population and is deliberately NOT named `*-selftest.sh`, so `ci-matrix-parity-selftest.sh`'s
-# orphan gate (whose population IS `tests/*-selftest.sh`) does not claim it, `run-suite.sh`
+# orphan gate (whose population IS `tests/*-selftest.sh`) does not claim it, `_run-suite.sh`
 # does not run it, and it is wired into no workflow. It is the
 # same shape, and for the same reason, as `readback-before-success-census.sh` and
 # `hand-enumerated-population-census.sh` beside it.

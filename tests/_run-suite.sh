@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# run-suite.sh — run the tests/*-selftest.sh suite, whole or one shard of it, printing only failures.
+# _run-suite.sh — run the tests/*-selftest.sh suite, whole or one shard of it, printing only failures.
 #
-#   tests/run-suite.sh [--shard <i>/<n>] [--jobs <j>] [--ran-file <file>] [--tests-dir <dir>]
-#   tests/run-suite.sh --list [--shard <i>/<n>] [--tests-dir <dir>]
-#   tests/run-suite.sh --verify-ran [--tests-dir <dir>]   < lines of "<shard> <selftest>..."
+#   tests/_run-suite.sh [--shard <i>/<n>] [--jobs <j>] [--ran-file <file>] [--tests-dir <dir>]
+#   tests/_run-suite.sh --list [--shard <i>/<n>] [--tests-dir <dir>]
+#   tests/_run-suite.sh --verify-ran [--tests-dir <dir>]   < lines of "<shard> <selftest>..."
 #
 # Every selftest runs once, with a HOME of its own and its TMPDIR inside that HOME. It passes only
 # if it exits 0 AND leaves nothing in that HOME but the TMPDIR. A selftest that wrote to HOME is

@@ -127,7 +127,7 @@ jobs:
         run: bash tests/ci-matrix-parity-selftest.sh
 
   selftest:
-    # The whole `tests/*-selftest.sh` suite, in shards. `tests/run-suite.sh` computes each shard from
+    # The whole `tests/*-selftest.sh` suite, in shards. `tests/_run-suite.sh` computes each shard from
     # the files on disk, so a new selftest needs no entry here. It gives every selftest a HOME of its
     # own and fails one that writes to it, and it prints the output of failures only.
     #
@@ -155,7 +155,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          bash tests/run-suite.sh --shard "$SHARD" --jobs 2 --ran-file "$RUNNER_TEMP/ran"
+          bash tests/_run-suite.sh --shard "$SHARD" --jobs 2 --ran-file "$RUNNER_TEMP/ran"
           echo "ran_${SHARD%%/*}=$(paste -sd' ' "$RUNNER_TEMP/ran")" >> "$GITHUB_OUTPUT"
 
   promote-action-selftest:
@@ -518,4 +518,4 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r '.selftest.outputs | to_entries[] | "\(.key) \(.value)"' <<<"$NEEDS" \
-            | bash tests/run-suite.sh --verify-ran
+            | bash tests/_run-suite.sh --verify-ran

@@ -10,9 +10,9 @@
 #
 # THE RULE IS ONE RULE, WITH NO HAND-MAINTAINED EXCEPTION LIST: every tests/*-selftest.sh must
 # be run on every pull request — either by a shard that a job's matrix hands to
-# `tests/run-suite.sh`, or named as a literal `tests/<name>.sh` in some unconditional job's `run:`
+# `tests/_run-suite.sh`, or named as a literal `tests/<name>.sh` in some unconditional job's `run:`
 # block, in any workflow that subscribes `pull_request`. And no two shards may run the same one.
-# Which selftests a shard runs is asked of `run-suite.sh --list`, the plan CI executes, with the
+# Which selftests a shard runs is asked of `_run-suite.sh --list`, the plan CI executes, with the
 # shard strings read from the matrix; nothing here repeats it.
 #
 # This reads what the shards are ASSIGNED. What they report having RUN is compared with the files on
@@ -172,7 +172,7 @@ _mktmp_scratch
 #   `workflows`              — basenames of the workflow files that subscribe `pull_request`
 #                              and are not narrowed by a filter key.
 #   `named`                  — every selftest basename those workflows name in a `run:` block.
-#   `shards`                 — every `<i>/<n>` they hand to `tests/run-suite.sh`.
+#   `shards`                 — every `<i>/<n>` they hand to `tests/_run-suite.sh`.
 #   `filtered`               — `<file>: <reason>[,<reason>...]` for each workflow REJECTED by
 #                              rule (a); it names the key, or the missing types, that rejected
 #                              it, because "your selftest is unrun" alone would not tell an
@@ -190,7 +190,7 @@ _mktmp_scratch
 #
 # `shards` reads a job only in the one shape it can vouch for: a matrix whose single key is `shard`,
 # and a step whose `SHARD` is `${{ matrix.shard }}` and whose `run:` calls
-# `tests/run-suite.sh --shard "$SHARD"`. Any other spelling, an `include:` or `exclude:` among
+# `tests/_run-suite.sh --shard "$SHARD"`. Any other spelling, an `include:` or `exclude:` among
 # them, yields no shard, so the selftests read as unrun.
 #
 # A job carrying a job-level `if:` is SKIPPED by both, so a test referenced only from
@@ -322,7 +322,7 @@ for path in sys.argv[2:]:
                 names.update(re.findall(r'tests/([A-Za-z0-9._-]+)\.sh', step['run']))
                 if (list(matrix) == ['shard']
                         and (step.get('env') or {}).get('SHARD') == '${{ matrix.shard }}'
-                        and 'tests/run-suite.sh --shard "$SHARD"' in step['run']):
+                        and 'tests/_run-suite.sh --shard "$SHARD"' in step['run']):
                     shards.extend(str(s) for s in matrix['shard'])
 # Codepoint order == LC_ALL=C order, so `comm` below sees two identically-collated streams.
 # A locale sort would reorder punctuated names against python's and silently corrupt the diff.
@@ -337,7 +337,7 @@ PY
 _wf_sharded() {
     local shard
     while read -r shard; do
-        [[ -z "$shard" ]] || bash "$HERE/run-suite.sh" --tests-dir "$2" --list --shard "$shard"
+        [[ -z "$shard" ]] || bash "$HERE/_run-suite.sh" --tests-dir "$2" --list --shard "$shard"
     done < <(_wf_scan "$1" shards)
 }
 _wf_runs()          { { _wf_scan "$1" named; _wf_sharded "$1" "$2"; } | LC_ALL=C sort -u; }
@@ -459,11 +459,11 @@ _shards_fixture() {
 }
 _shards_fixture "$TMP/wf-dropped" "'1/4', '2/4', '4/4'"
 eq "a shard missing from the matrix leaves unrun exactly its selftests that no run: block names" \
-   "$(LC_ALL=C comm -23 <(bash "$HERE/run-suite.sh" --list --shard 3/4 | LC_ALL=C sort) <(echo "$named"))" \
+   "$(LC_ALL=C comm -23 <(bash "$HERE/_run-suite.sh" --list --shard 3/4 | LC_ALL=C sort) <(echo "$named"))" \
    "$(unrun "$TMP/wf-dropped" "$HERE")"
 _shards_fixture "$TMP/wf-repeated" "'1/4', '2/4', '3/4', '4/4', '3/4'"
 eq "a shard listed twice is reported, naming its selftests" \
-   "$(bash "$HERE/run-suite.sh" --list --shard 3/4 | LC_ALL=C sort)" "$(twice "$TMP/wf-repeated" "$HERE")"
+   "$(bash "$HERE/_run-suite.sh" --list --shard 3/4 | LC_ALL=C sort)" "$(twice "$TMP/wf-repeated" "$HERE")"
 eq "…and leaves nothing unrun (the two legs are independent)" "" "$(unrun "$TMP/wf-repeated" "$HERE")"
 
 cp -r "$WORKFLOWS" "$TMP/wf-exclude"

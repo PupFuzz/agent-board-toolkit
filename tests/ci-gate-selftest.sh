@@ -390,7 +390,7 @@ CRC=0
 _cover() {
     local shard needs
     needs="$(for shard in 1 2 3 4; do
-                 printf 'ran_%s %s\n' "$shard" "$(bash "$HERE/run-suite.sh" --list --shard "$shard/4" | paste -sd' ')"
+                 printf 'ran_%s %s\n' "$shard" "$(bash "$HERE/_run-suite.sh" --list --shard "$shard/4" | paste -sd' ')"
              done | python3 -c '
 import json, sys
 o = dict(line.rstrip("\n").split(" ", 1) for line in sys.stdin)

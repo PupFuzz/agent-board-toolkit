@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# suite-home-containment-selftest.sh — `tests/run-suite.sh` must catch a selftest that writes to
+# suite-home-containment-selftest.sh — `tests/_run-suite.sh` must catch a selftest that writes to
 # HOME (card#7245: one overwrote the operator's live host config and its bearer token).
 #
-# The measurement itself is `run-suite.sh`: it gives every selftest a HOME of its own, on every run,
+# The measurement itself is `_run-suite.sh`: it gives every selftest a HOME of its own, on every run,
 # and fails one that leaves anything there. A clean verdict is worth nothing from an instrument that
 # cannot say anything else, so this file runs that same script over planted fixtures.
 #
@@ -20,7 +20,7 @@ RC=0 OUT=""
 suite_over() {
     local dir="$TMP/$1"
     mkdir -p "$dir"; cat >"$dir/$1-selftest.sh"; shift
-    RC=0; OUT="$(bash "$HERE/run-suite.sh" --tests-dir "$dir" "$@" 2>&1)" || RC=$?
+    RC=0; OUT="$(bash "$HERE/_run-suite.sh" --tests-dir "$dir" "$@" 2>&1)" || RC=$?
 }
 
 echo "== a selftest that writes to HOME fails the suite, and what it wrote is named =="
@@ -64,7 +64,7 @@ eq "…without its output" "false" "$(has 'chatter' "$OUT")"
 
 echo "== a run that measured nothing is not a pass =="
 mkdir -p "$TMP/empty"
-RC=0; OUT="$(bash "$HERE/run-suite.sh" --tests-dir "$TMP/empty" 2>&1)" || RC=$?
+RC=0; OUT="$(bash "$HERE/_run-suite.sh" --tests-dir "$TMP/empty" 2>&1)" || RC=$?
 eq "a directory with no selftest fails" "1 true" "$RC $(has 'has no selftest to run' "$OUT")"
 suite_over clean --shard 2/2 <<<'true'
 eq "a shard with no selftest fails" "1 true" "$RC $(has 'has no selftest to run' "$OUT")"
