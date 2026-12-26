@@ -253,9 +253,7 @@ for _verb in create-card patch; do
        "$_pf_expect" "$_pf_derived"
 done
 
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_CF_VERSION_TARGET=77'
 kb_stub_board_config nover 43 'export KB_STAGE_BACKLOG=48'
 kb_stub_install
@@ -445,9 +443,7 @@ eq "the clearable set is the ruled set, field → payload key" \
    "origin:origin version:version_target pr:pr_number pr-url:pr_url issue-url:issue_url" \
    "$(_kbc_clearable | awk '{printf "%s%s:%s", (NR > 1 ? " " : ""), $1, $2}')"
 
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_WONT_DO=60' 'export KB_CF_VERSION_TARGET=77'
 kb_stub_board_config nover 43 'export KB_STAGE_BACKLOG=48'
 kb_stub_install
@@ -617,9 +613,7 @@ eq "--tags verb derivation carries real data (positive control)" "false" \
 eq "every verb taking --tags is driven here, and nothing driven is gone" \
    "$(printf '%s\n' "${TAGS_VERBS[@]}" | LC_ALL=C sort | tr '\n' ' ')" "$_tv_derived"
 
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 # No KB_TYPE_FR: `--type fr` is tag-typed here, so create-card APPENDS `type:fr` to the list. That
 # is what makes the create-card refusals discriminate: a check reading the value AFTER the append
 # would see `   ,type:fr` and pass it.

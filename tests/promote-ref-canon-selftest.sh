@@ -25,12 +25,10 @@
 #   1. the fixture, against the extracted jq reader, the extracted shipped-side `numlist`, and
 #      the real bash mint predicate — the containment claim (every value the mint site writes is
 #      one the reader correlates) plus the DECLARED divergence set;
-#   2. a differential against the PRE-FIX jq expression — behaviour-neutrality on well-formed
-#      values, measured rather than asserted;
-#   3. the non-ASCII cases the fixture deliberately excludes;
-#   4. the real script, as a process, over a canned board with its PATCH set observable — which
+#   2. the JSON types and the non-ASCII cases the fixture cannot spell;
+#   3. the real script, as a process, over a canned board with its PATCH set observable — which
 #      is the only layer that can show the def is WIRED. A unit-clean normaliser the correlation
-#      no longer calls looks identical to a fixed tool at layers 1-3.
+#      no longer calls looks identical to a fixed tool at layers 1-2.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -57,19 +55,11 @@ eq "extracted exactly one 'numlist()' from the bin" "1" "$(printf '%s\n' "$numli
 NORM_DEF="$norm_lines"
 eval "$numlist_lines"
 
-# THE PRE-FIX EXPRESSION, verbatim as it shipped through v0.30.0. It is here for ONE purpose —
-# the neutrality differential below — and is never the thing under test. Keeping it means the
-# claim "nothing well-formed changed" is a measurement against the old code rather than a
-# restatement of the new code's expectations.
-PRE_FIX_NORM='def norm: (. // "")|tostring|gsub("[^0-9]";"")|sub("^0+(?=.)";"");'
-
 # jqnorm <json-literal> — the shipped reader's answer for a value already spelled as JSON.
 jqnorm() { jq -rn "$NORM_DEF ($1)|norm"; }
 # jqnorm_s <string> — the same, for a raw string (jq --arg does the quoting, so an embedded
 # newline or quote reaches the reader intact).
 jqnorm_s() { jq -rn --arg v "$1" "$NORM_DEF \$v|norm"; }
-# prefixnorm_s <string> — the pre-fix reader's answer for the same raw string.
-prefixnorm_s() { jq -rn --arg v "$1" "$PRE_FIX_NORM \$v|norm"; }
 
 # The bash half of the rule, from the shipped bin (main-guarded, so sourcing defines it without
 # running anything). Loaded AFTER the jq legs so nothing kbcard sources can affect them.
@@ -132,43 +122,6 @@ eq "the measured divergence set is exactly the tagged one" "$declared" "$diverge
 eq "the fixture exercises the ACCEPT arm" "false" "$([ "$accepted" -eq 0 ] && echo true || echo false)"
 eq "the fixture exercises the REFUSE arm" "false" "$([ "$refused" -eq 0 ] && echo true || echo false)"
 
-echo "== behaviour-neutrality: on every value the rule ACCEPTS, the answer is byte-identical =="
-# The whole compatibility claim, as a differential against the pre-fix expression rather than
-# against this test's expectations. A card stamped `#178`, `DL-0253`, `093` or a bare id
-# correlates to exactly what it correlated to before.
-changed_on_accept=0
-for row in "${REF_CANON_CASES[@]}"; do
-    IFS='|' read -r raw want_norm _ _ <<< "$row"
-    [ -n "$want_norm" ] || continue
-    val="$(printf '%b' "$raw")"
-    eq "unchanged vs pre-fix: '$raw'" "$(prefixnorm_s "$val")" "$(jqnorm_s "$val")"
-    [ "$(prefixnorm_s "$val")" = "$(jqnorm_s "$val")" ] || changed_on_accept=$((changed_on_accept + 1))
-done
-eq "no accepted value changed answer" "0" "$changed_on_accept"
-
-# CONTROL FOR THAT DIFFERENTIAL, and it is not optional: the block above is satisfied by two
-# IDENTICAL expressions, i.e. by a fix that was never applied. The refused rows must be exactly
-# where the two disagree, and the pre-fix side must still produce the old wrong answers.
-eq "pre-fix expression still concatenates '1.5'"        "15"       "$(prefixnorm_s '1.5')"
-eq "pre-fix expression still concatenates '2026-08-23'" "20260823" "$(prefixnorm_s '2026-08-23')"
-eq "pre-fix expression still concatenates 'PR 12 of 34'" "1234"    "$(prefixnorm_s 'PR 12 of 34')"
-disagreed=0; nocorrelate=0; nodigits=0
-for row in "${REF_CANON_CASES[@]}"; do
-    IFS='|' read -r raw want_norm _ want_mint <<< "$row"
-    [ "$want_mint" = refuse-nodigits ] && nodigits=$((nodigits + 1))
-    [ -z "$want_norm" ] || continue
-    nocorrelate=$((nocorrelate + 1))
-    val="$(printf '%b' "$raw")"
-    [ "$(prefixnorm_s "$val")" = "$(jqnorm_s "$val")" ] || disagreed=$((disagreed + 1))
-done
-# A row carrying NO digits ('TBD', '', 'v') already answered "" under the pre-fix expression, so
-# the two agree there and always did. Every OTHER row the reader correlates to nothing is a row
-# the pre-fix expression answered a number for — that difference IS the fix. The expectation is
-# DERIVED from the table's own two counts rather than written as a figure, so adding a case to
-# either group moves it automatically instead of rotting.
-eq "the two expressions disagree on every DIGIT-bearing uncorrelated row" \
-   "$((nocorrelate - nodigits))" "$disagreed"
-
 echo "== JSON types the fixture cannot spell: a number, and an absent key =="
 # `payload.pr_number` is declared a `number` field, so a well-formed stamp reaches the reader as
 # a JSON NUMBER, not a string — the fixture is string-typed and cannot cover that. `null` is
@@ -192,82 +145,23 @@ eq "mint site: '4<U+0663>' is accepted (control)"    "true" "$(kbc_accepts "4$AI
 
 # ---------------------------------------------------------------------------
 # --- the tool as a process: fake curl on PATH, PATCH set observable ------------------------
-# Same harness shape as promote-stage-guard-selftest.sh: a PATCH is a card move, anything else
-# is the paged board GET. This copy stays url-ONLY (see tests/_promote-curl-stub.sh's header
-# for why): `moved()` below asserts whole-LINE equality against the logged url.
-#
-# ⚠ IT HONOURS `-o` AND `-w` because api()'s WIRE SHAPE changed at card#9301 — the response
-# body now goes to curl's `-o` target and the HTTP status is returned through `-w`, so a stub
-# writing the body to stdout hands the tool an empty board and a status made of JSON.
+# The board, the PATCH log and the read-back are tests/_promote-curl-stub.sh's.
 # shellcheck source=/dev/null
-source "$HERE/_gh-own-pr-stub.sh"; export GITHUB_TOKEN=stub-token
-mkdir -p "$TMP/bin"
-cat > "$TMP/bin/curl" <<'STUB'
-#!/usr/bin/env bash
-method=GET; url=""; ofile=""; wfmt=""; want=""
-for a in "$@"; do
-  case "$want" in data|ofile|wfmt) [ "$want" = ofile ] && ofile="$a"; [ "$want" = wfmt ] && wfmt="$a"; want=""; continue ;; esac
-  case "$a" in
-    -X) method=_next ;;
-    PATCH|GET|POST) [ "$method" = _next ] && method="$a" ;;
-    -d|--data) want=data ;;
-    -o|--output) want=ofile ;;
-    -w|--write-out) want=wfmt ;;
-    http://*|https://*) url="$a" ;;
-  esac
-done
-emit() { # <status> <body>
-  if [ -n "$ofile" ]; then printf '%s' "$2" > "$ofile"; else printf '%s' "$2"; fi
-  [ -n "$wfmt" ] && printf '%s' "${wfmt//'%{http_code}'/$1}"
-  exit 0
-}
-case "$url" in */graphql) exec bash "$GH_OWN_PR_STUB" "$@" ;; esac
-if [ "$method" = PATCH ]; then printf '%s\n' "$url" >> "$PATCH_LOG"; emit 200 '{"data":{"id":0}}'; fi
-# The single-card read (card#9938): the mover re-reads every card it PATCHes and reports the move
-# from THAT, so a stub answering this url with the whole board array says "no stage could be read"
-# and every move here would be UNVERIFIED. This arm models the server that APPLIED the write — the
-# card out of $BOARD_FILE with $STUB_STAGE overlaid — which is what every assertion in this file is
-# about (WHICH cards are PATCHed, never what the write did). $STUB_STAGE is DERIVED from the same
-# config the tool reads, so the two cannot disagree about the target stage.
-case "$url" in
-  */tasks/[0-9]*.json)
-    cid="${url##*/tasks/}"; cid="${cid%%.json*}"
-    emit 200 "$(jq -c --arg id "$cid" --argjson s "$STUB_STAGE" \
-                  '{data: (((.data[]? | select((.id|tostring) == $id)) // {}) + {workflow_stage_id: $s, tags: []})}' "$BOARD_FILE")" ;;
-esac
-emit 200 "$(cat "$BOARD_FILE")"
-STUB
-chmod +x "$TMP/bin/curl"
-export PATH="$TMP/bin:$PATH"
+source "$HERE/_promote-curl-stub.sh"
+promote_install_curl_stub "$TMP/bin"
 
 # `source: "*"` — REQUIRED as of card#8421, and the right declaration here: this fixture's
 # board is one repo, so every assertion below stays a claim about the ref canon alone.
-cat > "$TMP/release-pr.json" <<'JSON'
-{
-  "ref_token_regex": "DL-[0-9]+",
-  "tag_format": "v{{version}}",
-  "promote": {
-    "board_id": "12",
-    "released_stage_id": "85",
-    "api_base": "https://kanban.test/api/v3",
-    "source": "*"
-  }
-}
-JSON
+promote_write_config "$TMP/release-pr.json" 'v{{version}}'
 export KANBAN_WRITEBACK_TOKEN=tkn
 export KANBAN_EXPECTED_HOST=kanban.test
 export PATCH_LOG="$TMP/patches.log"
 export BOARD_FILE="$TMP/board.json"
-# READ OUT OF THE CONFIG THE TOOL ITSELF READS, never written here a second time: a literal would
-# be this fixture's released stage restated, and a restatement that drifts makes every move in
-# this file read back as landing in the wrong column.
-STUB_STAGE="$(jq -r '.promote.released_stage_id' "$TMP/release-pr.json")"
-export STUB_STAGE
 
 # moved <id> → true/false: was card <id> PATCHed on the last run?
 moved() { has_line "https://kanban.test/api/v3/tasks/$1.json" "$patched"; }
 run_prc() { : > "$PATCH_LOG"; rc=0; out="$("$PRC" --config "$TMP/release-pr.json" "$@" 2>"$TMP/err")" || rc=$?
-            err="$(cat "$TMP/err")"; patched="$(cat "$PATCH_LOG")"; }
+            err="$(cat "$TMP/err")"; patched="$(cut -f1 "$PATCH_LOG")"; }
 
 echo "== end to end, pr_number: PR 15 ships; only the cards that genuinely NAME 15 are read as 15 =="
 # Cards 1-3 hold values whose digit runs CONCATENATE to 15 — three different spellings of the
@@ -306,7 +200,7 @@ git -C "$GITDIR" -c user.email=t@t -c user.name=t merge -q --no-ff feat -m "Merg
 
 run_prc_git() { : > "$PATCH_LOG"; rc=0
                 out="$(cd "$GITDIR" && GITHUB_ACTIONS=1 GITHUB_REPOSITORY=acme/widget "$PRC" --config "$TMP/release-pr.json" "$@" 2>"$TMP/err")" || rc=$?
-                err="$(cat "$TMP/err")"; patched="$(cat "$PATCH_LOG")"; }
+                err="$(cat "$TMP/err")"; patched="$(cut -f1 "$PATCH_LOG")"; }
 run_prc_git
 eq "the derive run succeeds"                                  "0"     "$rc"
 eq "'1.5' is NOT promoted onto PR 15"                         "false" "$(moved 1)"

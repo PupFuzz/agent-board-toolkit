@@ -99,7 +99,7 @@ _ci_shellcheck_drift() {
 # business being the POPULATION of a gate whose whole subject is silent under-counting.
 #
 # ⇒ THE POPULATION IS A NAME. This repo already carries the kind of a `tests/` file in its
-# FILENAME, and does so deliberately — `hand-enumerated-population-census.sh`'s own header
+# FILENAME, and does so deliberately — `mirror-pair-census.sh`'s own header
 # records being named `*-census.sh` so `ci-matrix-parity-selftest.sh`'s orphan gate, whose
 # population is `tests/*-selftest.sh`, does not claim it. Four kinds, and they PARTITION
 # `tests/*.sh` exhaustively: `_*` libs and stubs, `*-selftest.sh` harness, `*-census.sh`

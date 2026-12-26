@@ -4,7 +4,7 @@
 # population and is deliberately NOT named `*-selftest.sh`, so `ci-matrix-parity-selftest.sh`'s
 # orphan gate (whose population IS `tests/*-selftest.sh`) does not claim it, `_run-suite.sh`
 # does not run it, and it is wired into no workflow. It is the
-# same shape, and for the same reason, as `hand-enumerated-population-census.sh` beside it.
+# same shape, and for the same reason, as `mirror-pair-census.sh` beside it.
 #
 # THE DEFECT CLASS (card#8556). A mutating verb reports success it never READ BACK: it issues
 # its write, the status class says 2xx, and it prints a success built out of what it SENT rather

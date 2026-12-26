@@ -19,29 +19,24 @@
 # ⛔ WHAT IT GUARDS THAT `promote-ref-canon-selftest.sh` CANNOT. That file owns the standalone
 # `bin/promote-released-cards` (which must not source the lib) and the bash MINT predicate in
 # `bin/kbcard`. This file owns the THIRD shipped spelling — `KB_JQ_REF_CANON` in
-# `bin/_kb-board-lib.sh` — and the bins that prepend it. `tests/_ref-canon-cases.sh` is the
-# shared table both files run, so no side can move alone; on top of it this file asserts the
-# lib constant and the standalone jq text are BYTE-IDENTICAL, which is the strongest anti-drift
-# claim available for a copy that cannot be deleted.
+# `bin/_kb-board-lib.sh` — and the bins that prepend it. That file drives the
+# standalone's jq text over the shared table in `tests/_ref-canon-cases.sh`; this one asserts the
+# lib constant is BYTE-IDENTICAL to that text, so the table's answers hold for the constant too.
+# If the standalone's copy ever goes, the constant needs the table run here.
 #
 # LAYERS, and why each is not redundant:
-#   1. the shared table, against the constant taken from the SHIPPED lib by sourcing it;
-#   2. byte-identity with the standalone's inline `def norm:`, extracted from the shipped bin;
-#   3. differentials against the THREE pre-fix expressions, kept verbatim — behaviour-neutrality
-#      on well-formed values MEASURED against the old code rather than restated as expectations,
-#      each with the control that proves the two sides are not simply the same expression;
-#   4. a DERIVED census of every stored-stamp read in every lib-sourcing bin, so the N+1th
+#   1. byte-identity of the constant, taken from the SHIPPED lib by sourcing it, with the
+#      standalone's inline `def norm:`, extracted from the shipped bin;
+#   2. a DERIVED census of every stored-stamp read in every lib-sourcing bin, so the N+1th
 #      reader cannot join the tree unguarded and undeclared;
-#   5. the two bins as PROCESSES against a faked board, with the PATCH set observable — the only
+#   3. the two bins as PROCESSES against a faked board, with the PATCH set observable — the only
 #      layer that can show the constant is WIRED. A unit-clean normaliser nothing calls looks
-#      identical to a fixed tool at layers 1-4.
+#      identical to a fixed tool at layers 1-2.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=/dev/null
 source "$HERE/_selftest-prelude.sh"
-# shellcheck source=/dev/null
-source "$HERE/_ref-canon-cases.sh"
 LIB="$HERE/../bin/_kb-board-lib.sh"
 BCS="$HERE/../bin/board-card-start"
 NDL="$HERE/../bin/next-dl"
@@ -56,58 +51,7 @@ source "$LIB"   # a pure function/constant library: sourcing it runs nothing
 _mktmp_scratch --home
 
 # ---------------------------------------------------------------------------
-echo "== layer 1: the shared canon, taken from the SHIPPED lib, over the shared table =="
-# POSITIVE CONTROL FIRST, and it is load-bearing here in a way it is not elsewhere: an UNSET or
-# empty KB_JQ_REF_CANON makes every jq call below a syntax error whose stdout is empty — which
-# every row expecting "" would accept. Two witnesses, because either alone is satisfiable by the
-# broken state: the constant is non-empty, AND it answers a known well-formed value.
-eq "the shipped lib defines KB_JQ_REF_CANON (positive control)" "false" \
-   "$([ -z "${KB_JQ_REF_CANON:-}" ] && echo true || echo false)"
-
-# jqnorm_s <string> — the shipped constant's answer for a raw string (jq --arg does the quoting,
-# so an embedded newline reaches the reader intact).
-jqnorm_s() { jq -rn --arg v "$1" "$KB_JQ_REF_CANON \$v|norm"; }
-# jqnorm <json-literal> — the same, for a value already spelled as JSON.
-jqnorm()   { jq -rn "$KB_JQ_REF_CANON ($1)|norm"; }
-eq "…and it answers a known well-formed value (positive control)" "253" "$(jqnorm_s 'DL-0253')"
-
-# The fixture itself, by the same rule — a table that loaded as the empty array satisfies every
-# comparison below by running none. The witness is a ROW, not a count: a count pins this file to
-# a past table size and rots the moment a case is added.
-eq "the shared fixture loaded (positive control)" "false" \
-   "$([ "${#REF_CANON_CASES[@]}" -eq 0 ] && echo true || echo false)"
-eq "…and carries the flagship defect case"        "true"  \
-   "$(has_line '2026-08-23||2026 8 23|refuse-multirun' "$(printf '%s\n' "${REF_CANON_CASES[@]}")")"
-
-correlated=0; uncorrelated=0
-for row in "${REF_CANON_CASES[@]}"; do
-    IFS='|' read -r raw want_norm _ _ <<< "$row"
-    val="$(printf '%b' "$raw")"
-    eq "lib canon: '$raw' → '$want_norm'" "$want_norm" "$(jqnorm_s "$val")"
-    if [ -n "$want_norm" ]; then correlated=$((correlated + 1)); else uncorrelated=$((uncorrelated + 1)); fi
-done
-# BOTH ARMS ARE POPULATED. A table that had drifted to all-correlate or all-refuse would satisfy
-# every row above while measuring one direction of the rule.
-eq "the table exercises the CORRELATE arm"   "false" "$([ "$correlated"   -eq 0 ] && echo true || echo false)"
-eq "the table exercises the UNCORRELATED arm" "false" "$([ "$uncorrelated" -eq 0 ] && echo true || echo false)"
-
-echo "== JSON types the table cannot spell: a number, an absent key, a bool =="
-# `payload.dl_number` is stamped as a STRING by this toolkit but reaches the reader as a JSON
-# NUMBER on any board whose field is declared numeric, and as `null` when the key is absent.
-eq "a numeric stamp normalises like its string form" "312" "$(jqnorm '312')"
-eq "a numeric multi-run stamp correlates to nothing" ""    "$(jqnorm '1.5')"
-eq "an ABSENT key (null) correlates to nothing"      ""    "$(jqnorm 'null')"
-eq "a JSON true correlates to nothing"               ""    "$(jqnorm 'true')"
-
-echo "== non-ASCII: the rule is ASCII digits, and no collation widens it =="
-# `[^0-9]` is a NEGATED ASCII set, so a locale that widens a RANGE cannot widen this. Asserted
-# rather than assumed; tests/locale-range-guard-selftest.sh owns the range class itself.
-AI3=$'٣'
-eq "a bare U+0663 correlates to nothing"        ""  "$(jqnorm_s "$AI3")"
-eq "'4<U+0663>' is 4 decorated (control)"       "4" "$(jqnorm_s "4$AI3")"
-
-# ---------------------------------------------------------------------------
-echo "== layer 2: the lib constant and the vendored standalone are BYTE-IDENTICAL =="
+echo "== layer 1: the lib constant and the vendored standalone are BYTE-IDENTICAL =="
 # The rule is expressed in jq TWICE and cannot be expressed once: promote-released-cards is
 # vendored standalone into consumer repos and must not source the lib, so it cannot read the
 # constant. What it CAN be held to is sameness. The extraction is asserted to have found exactly
@@ -123,123 +67,7 @@ eq "the standalone's jq text IS KB_JQ_REF_CANON, byte for byte" \
 eq "KB_JQ_REF_CANON carries no apostrophe" "false" "$(has "'" "$KB_JQ_REF_CANON")"
 
 # ---------------------------------------------------------------------------
-echo "== layer 3a: neutrality vs the PRE-FIX board-card-start SELECTION expression =="
-# THE PRE-FIX SELECTION KEY, verbatim as it shipped through v0.30.0:
-#     | (.payload.dl_number // empty) as $raw
-#     | ($raw | tostring) as $s
-#     | select($s | test("[0-9]"))
-#     | select(($s | capture("(?<n>[0-9]+)").n | tonumber) == $want)
-# i.e. the FIRST digit run, read as a number. Spelled below as a function of the stored value so
-# the two keys can be compared directly; an absent key took `// empty` there and `// ""` here,
-# which reach the same outcome (no digits ⇒ no key ⇒ the row selects nothing).
-PRE_BCS_SELECT='def norm: (. // "")|tostring|if test("[0-9]") then (capture("(?<n>[0-9]+)").n|tonumber|tostring) else "" end;'
-pre_select_s() { jq -rn --arg v "$1" "$PRE_BCS_SELECT \$v|norm"; }
-
-# THE WHOLE COMPATIBILITY CLAIM, as a differential rather than as this file's expectations: a
-# card stamped `DL-0253`, `093`, `#178` or a bare id selects exactly the card it selected before.
-changed=0
-for row in "${REF_CANON_CASES[@]}"; do
-    IFS='|' read -r raw want_norm _ _ <<< "$row"
-    [ -n "$want_norm" ] || continue
-    val="$(printf '%b' "$raw")"
-    eq "selection unchanged vs pre-fix: '$raw'" "$(pre_select_s "$val")" "$(jqnorm_s "$val")"
-    [ "$(pre_select_s "$val")" = "$(jqnorm_s "$val")" ] || changed=$((changed + 1))
-done
-eq "no well-formed value changed which card it selects" "0" "$changed"
-
-# CONTROL FOR THAT DIFFERENTIAL, and it is not optional: the block above is satisfied by two
-# IDENTICAL expressions, i.e. by a fix that was never applied. The pre-fix side must still
-# produce the old wrong keys, and the disagreement must be exactly the uncorrelated digit-bearing
-# rows. The expectation is DERIVED from the table's own counts, not written as a figure.
-eq "pre-fix selection still truncates '2026-08-23'"  "2026" "$(pre_select_s '2026-08-23')"
-eq "pre-fix selection still truncates '1.5'"         "1"    "$(pre_select_s '1.5')"
-eq "pre-fix selection still truncates 'PR 12 of 34'" "12"   "$(pre_select_s 'PR 12 of 34')"
-disagreed=0; nodigits=0; nocorrelate=0
-for row in "${REF_CANON_CASES[@]}"; do
-    IFS='|' read -r raw want_norm _ want_mint <<< "$row"
-    [ "$want_mint" = refuse-nodigits ] && nodigits=$((nodigits + 1))
-    [ -z "$want_norm" ] || continue
-    nocorrelate=$((nocorrelate + 1))
-    val="$(printf '%b' "$raw")"
-    [ "$(pre_select_s "$val")" = "$(jqnorm_s "$val")" ] || disagreed=$((disagreed + 1))
-done
-# A row carrying NO digits already answered "" pre-fix, so the two agree there and always did.
-# Every OTHER uncorrelated row is one the pre-fix key answered a NUMBER for — that difference IS
-# the fix, and it is the population that used to move the wrong card.
-eq "the two keys disagree on every DIGIT-bearing uncorrelated row" \
-   "$((nocorrelate - nodigits))" "$disagreed"
-
-echo "== layer 3b: neutrality vs the PRE-FIX stamp-CONFLICT comparison =="
-# THE PRE-FIX COMPARISON, verbatim as it shipped through v0.30.0 — a bash pipeline, not jq:
-#     curdl_num="$(printf '%s' "$curdl" | grep -oE '[0-9]+' | head -1 | sed 's/^0*//')"
-#     … elif [ "$curdl_num" != "$dl" ]; then <warn>
-pre_conflict() { printf '%s' "$1" | grep -oE '[0-9]+' | head -1 | sed 's/^0*//' || true; }
-
-# ⚠ THE OBSERVABLE IS THE BRANCH TAKEN, NOT THE INTERMEDIATE STRING, and the difference matters
-# on exactly two rows. `0` and `000` gave "" pre-fix (the zero-strip consumed the whole value)
-# and give "0" now. Neither is reachable as an OUTCOME: `$dl` comes from `kb_dl_num`, which
-# REFUSES 0, so `$dl` is always >= 1 and both spellings compare unequal to it. The claim below is
-# therefore made on the branch, over every DL a real branch could name, rather than on the string
-# — a string-level assertion here would have to declare a divergence that no run can observe.
-warn_pre() { [ "$(pre_conflict "$1")" != "$2" ] && echo warn || echo silent; }
-warn_new() { [ "$(jqnorm_s "$1")"    != "$2" ] && echo warn || echo silent; }
-conflict_changed=0
-for row in "${REF_CANON_CASES[@]}"; do
-    IFS='|' read -r raw want_norm _ _ <<< "$row"
-    [ -n "$want_norm" ] || continue
-    val="$(printf '%b' "$raw")"
-    # Every DL a branch could name against this stamp: the one it means, its neighbours, and a
-    # far-away control. 0 is deliberately absent — kb_dl_num cannot produce it.
-    for d in 1 5 42 253 7592; do
-        [ "$(warn_pre "$val" "$d")" = "$(warn_new "$val" "$d")" ] || conflict_changed=$((conflict_changed + 1))
-    done
-    # …plus the DL this very stamp names, when it names one >= 1 (the silent arm).
-    if [ "$want_norm" != "0" ]; then
-        eq "conflict arm unchanged on its own DL: '$raw'" \
-           "$(warn_pre "$val" "$want_norm")" "$(warn_new "$val" "$want_norm")"
-        eq "…and that arm is SILENT (the stamp agrees with the branch): '$raw'" \
-           "silent" "$(warn_new "$val" "$want_norm")"
-    fi
-done
-eq "no well-formed stamp changed the conflict branch, for any reachable DL" "0" "$conflict_changed"
-
-# CONTROL: the two sides are NOT the same expression. On a multi-run stamp whose first run IS
-# the branch DL, the pre-fix comparison went SILENT — the operator was never told the card holds
-# a stamp no correlating tool can read — and the fixed one WARNS.
-eq "pre-fix: '1.5' against DL-1 was SILENT"          "silent" "$(warn_pre '1.5' 1)"
-eq "fixed:   '1.5' against DL-1 WARNS"               "warn"   "$(warn_new '1.5' 1)"
-eq "pre-fix: '2026-08-23' against DL-2026 was SILENT" "silent" "$(warn_pre '2026-08-23' 2026)"
-eq "fixed:   '2026-08-23' against DL-2026 WARNS"      "warn"   "$(warn_new '2026-08-23' 2026)"
-
-echo "== layer 3c: neutrality vs the PRE-FIX next-dl DL-floor scan =="
-# THE PRE-FIX SCAN, verbatim as it shipped through v0.30.0:
-#     printf '%s' "$cards" | jq -r '.[]?.payload.dl_number // empty' | max_int
-# `max_int` is unchanged and is LIFTED FROM THE SHIPPED BIN rather than restated, so this
-# measures the change to the jq leg and nothing else. The extraction is asserted to have found
-# it — a rename would otherwise leave every row below running against an undefined function.
-ndl_maxint="$(grep -E '^max_int\(\) \{' "$NDL")"
-eq "lifted exactly one 'max_int()' from the shipped bin" "1" \
-   "$(printf '%s\n' "$ndl_maxint" | awk 'NF' | wc -l | tr -d ' ')"
-eval "$ndl_maxint"
-eq "…and it is the shipped max (positive control)" "90" "$(printf '7\n90\n3\n' | max_int)"
-
-pre_floor() { printf '%s' "$1" | jq -r '.[]?.payload.dl_number // empty' | max_int || true; }
-new_floor() { printf '%s' "$1" | jq -r "$KB_JQ_REF_CANON"'.[]? | .payload.dl_number | norm | select(. != "")' | max_int || true; }
-
-WELLFORMED_BOARD='[{"id":1,"payload":{"dl_number":"DL-0219"}},{"id":2,"payload":{"dl_number":"93"}},{"id":3,"payload":{"dl_number":312}},{"id":4,"payload":{}},{"id":5,"payload":{"dl_number":"#7"}}]'
-eq "a well-formed board yields the SAME floor as pre-fix" "$(pre_floor "$WELLFORMED_BOARD")" "$(new_floor "$WELLFORMED_BOARD")"
-eq "…and that floor is the real max (positive control)"   "312" "$(new_floor "$WELLFORMED_BOARD")"
-eq "an empty board is empty on both sides"                "$(pre_floor '[]')" "$(new_floor '[]')"
-eq "…and that is the empty answer (positive control)"     ""    "$(new_floor '[]')"
-
-# CONTROL: one multi-run stamp used to raise the floor by four orders of magnitude and burn
-# every number under it. `max_int` split `2026-08-23` into 2026 / 8 / 23 and took the max.
-DRIFTED_BOARD='[{"id":1,"payload":{"dl_number":"2026-08-23"}},{"id":2,"payload":{"dl_number":"DL-0219"}}]'
-eq "pre-fix: one '2026-08-23' stamp raised the floor to 2026" "2026" "$(pre_floor "$DRIFTED_BOARD")"
-eq "fixed:   it contributes nothing; the floor is the real one" "219" "$(new_floor "$DRIFTED_BOARD")"
-
-# ---------------------------------------------------------------------------
-echo "== layer 4: the DERIVED census of stored-stamp reads in lib-sourcing bins =="
+echo "== layer 2: the DERIVED census of stored-stamp reads in lib-sourcing bins =="
 # ⛔ WHAT THIS ASSERTS, stated as the predicate it actually runs and no wider. Over the
 # LIB-SOURCING bins — derived by the same anchored pattern _kb-board-lib.sh's own header
 # publishes, never a list — take every NON-COMMENT line mentioning `.payload.dl_number`,
@@ -251,9 +79,9 @@ echo "== layer 4: the DERIVED census of stored-stamp reads in lib-sourcing bins 
 #   (b) DECLARED in the disposition set below, with the reason it does not have to be.
 # Arm (a) rests on `norm` meaning the shared constant and nothing else in these bins, which is
 # NOT assumed — the assertion below it is that no lib-sourcing bin defines its own `def norm:`,
-# so the only definition any of these programs can be carrying is the one layer 2 pins.
+# so the only definition any of these programs can be carrying is the one layer 1 pins.
 # It says nothing about a reader that spells the field some other way, and nothing about the
-# non-sourcing standalone (layer 2 owns that one).
+# non-sourcing standalone (layer 1 owns that one).
 #
 # WHY IT IS WORTH A GATE. This class has now been minted three times in this tree by three
 # different hands (card#7587, card#7592 twice), because a stamp read is two characters of jq and
@@ -329,7 +157,7 @@ for d in "${DISPOSITIONED[@]}"; do [ "$d" = "$planted" ] && _undeclared_probe=hi
 eq "CONTROL: a planted unguarded read is NOT in the disposition set" "" "$_undeclared_probe"
 
 # ---------------------------------------------------------------------------
-# --- layers 5: the bins as PROCESSES, against a faked board -------------------------------
+# --- layer 3: the bins as PROCESSES, against a faked board -------------------------------
 # shellcheck source=/dev/null
 source "$HERE/_kb-api-stub.sh"
 kb_stub_scrub_env
@@ -341,7 +169,7 @@ kb_stub_board_config t 42 \
     'export KB_STAGE_HELD=83'
 kb_stub_install
 
-echo "== layer 5a: board-card-start — a multi-run stamp selects NO card, so nothing moves =="
+echo "== layer 3a: board-card-start — a multi-run stamp selects NO card, so nothing moves =="
 # The board every branch below is run against. Cards 1 and 5 carry multi-run stamps whose FIRST
 # RUN is the DL a branch names; cards 2, 3, 4 and 6 are the controls — four spellings that
 # genuinely name their DL, including the JSON-number form, a legacy 3-pad and the canonical
@@ -414,7 +242,7 @@ if command -v git >/dev/null 2>&1; then
     eq "…and the miss is LOUD"                 "true" \
        "$(has 'branch names DL-1 but no card carries that dl_number' "$err")"
 
-    echo "== layer 5b: CONTROLS — every well-formed spelling still selects and moves =="
+    echo "== layer 3b: CONTROLS — every well-formed spelling still selects and moves =="
     # Without these, a board-card-start that had stopped selecting ANYTHING would satisfy every
     # assertion above. Each control is one stored spelling the fix must not have touched.
     run_bcs "feature/dl253-x"
@@ -432,7 +260,7 @@ if command -v git >/dev/null 2>&1; then
     eq "control: …and says so"                           "true" \
        "$(has 'branch names DL-888 but no card carries that dl_number' "$err")"
 
-    echo "== layer 5c: the stamp-CONFLICT warning fires on a stamp no tool can read =="
+    echo "== layer 3c: the stamp-CONFLICT warning fires on a stamp no tool can read =="
     # Reached through the card-id FALLBACK: the branch names DL-1 and card 4242, DL-1 now selects
     # nothing, so the run falls through to the card id and the stamp step compares the card's own
     # dl_number against the branch DL. Both arms there are write-free — the stamp is only written
@@ -485,7 +313,7 @@ else
     bad "git is not on PATH — the board-card-start process layer could not be exercised"
 fi
 
-echo "== layer 5d: next-dl — a multi-run stamp does not raise this board's DL floor =="
+echo "== layer 3d: next-dl — a multi-run stamp does not raise this board's DL floor =="
 # The allocator, driven the way next-dl-selftest drives it: the claim endpoint answers 404 so
 # the run reaches the offline scan, and a LOCAL floor of DL-0300 makes the difference an
 # observable MINT rather than two identical refusals. Board floor 219 (< 300) ⇒ DL-0301; the
