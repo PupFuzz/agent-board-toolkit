@@ -4,8 +4,7 @@
 # population and is deliberately NOT named `*-selftest.sh`, so `ci-matrix-parity-selftest.sh`'s
 # orphan gate (whose population IS `tests/*-selftest.sh`) does not claim it, `_run-suite.sh`
 # does not run it, and it is wired into no workflow. It is the
-# same shape, and for the same reason, as `readback-before-success-census.sh` and
-# `hand-enumerated-population-census.sh` beside it.
+# same shape, and for the same reason, as `readback-before-success-census.sh` beside it.
 #
 # THE DEFECT CLASS (card#8529). `bin/` ships four tools vendored STANDALONE into consumer repos
 # that must not source `bin/_kb-board-lib.sh` — `docs/CONSOLIDATION-PLAN.md` § Stage D DECIDED
