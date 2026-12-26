@@ -46,7 +46,7 @@ command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 python3 -c 'import yaml' 2>/dev/null || { echo "python3 PyYAML is required" >&2; exit 2; }
 _mktmp_scratch
 # The pinned analyser caches a downloaded binary under $HOME by default, and this file runs the
-# wrapper — so under `suite-home-containment-selftest.sh`'s sacrificial HOME it wrote `.cache`
+# wrapper — so under the sacrificial HOME `run-suite.sh` gives it, it wrote `.cache`
 # into it and that gate correctly reported the escape. Contained in the scratch instead. On a
 # host or runner that already carries the pinned version on PATH the wrapper resolves it there
 # and this directory is never created; where it is not, the download lands here and dies with

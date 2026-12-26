@@ -938,8 +938,7 @@ eq "…and prints the target dir"                   "$r/.git/hooks" "$_out"
 echo "== the standalone Windows check still RUNS on this seat =="
 # `tests/install-board-hooks-capability-windows-check.sh` is a deliverable: it is handed to an
 # agent on a real Windows seat, which is the surface neither this suite nor CI can reach. It is
-# deliberately NOT a `*-selftest.sh` (the CI matrix-parity registry's population is exactly that
-# glob, and a matrix entry with no matching file is reported as dangling), so nothing else would
+# deliberately NOT a `*-selftest.sh` (that glob is what `run-suite.sh` runs), so nothing else would
 # notice it rotting. Running it here is that guard: on this seat it takes its CAPABLE arm, which
 # proves the script executes and self-reports — not that it says anything about Windows.
 wc_rc=0

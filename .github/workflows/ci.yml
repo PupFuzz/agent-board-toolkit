@@ -113,23 +113,13 @@ jobs:
         run: ./bin/agent-board-toolkit-drift-check . .
 
   ci-matrix-parity:
-    # Asserts every tests/*-selftest.sh is actually RUN by some pull-request-triggered workflow
-    # — the guard for the matrix list below, which was hand-aligned behind a comment until
-    # card#5355. Its population is the whole workflow directory, not this file: card#6062 moved
-    # the `changelog-card-entry` job into its own workflow (for a trigger this file cannot
-    # give it), and a scan of ci.yml alone would report that test as unrun.
+    # Holds the `selftest` shards below to the files in tests/, so that no selftest is left out or run
+    # by two shards, and holds the trigger contract over the whole workflow directory: no workflow
+    # narrows its `pull_request`, and one that reads a PR field subscribes `edited`. The reasoning,
+    # the bounds and the fixtures are in the selftest's own header.
     #
-    # It also holds the TRIGGER CONTRACT over that directory (card#6099): no workflow observes
-    # fewer than all pull requests (a `paths:`/`branches:` filter, or a `types:` list missing
-    # `opened`/`synchronize`), and every workflow that reads a `github.event.pull_request.*`
-    # field subscribes `edited` on every PR trigger it has. Neither rule has an instance on
-    # this tree — the reasoning, the bounds, and the fixtures that keep both from being
-    # decorations are in the selftest's own header rather than restated here.
-    #
-    # Deliberately its OWN job, not a `selftest` matrix entry: a matrix entry would be
-    # self-referential, so deleting that one line would disable the guard silently — the exact
-    # hole it closes. Being named in this `run:` block is also how it satisfies the rule it
-    # enforces (matrix entry OR named in a run: block), with no exception list.
+    # Its own job as well as a member of the suite, so that a mistake in the shards cannot take the
+    # guard over them out of the build.
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -137,134 +127,36 @@ jobs:
         run: bash tests/ci-matrix-parity-selftest.sh
 
   selftest:
-    # The network-free `tests/*-selftest.sh` scripts, one matrix job each — they were 10
-    # byte-for-byte-identical checkout+`bash tests/X.sh` jobs whose only difference was the
-    # filename (dedup-audit D6-CI). Each selftest documents WHAT it guards (and the regression
-    # that motivated it) in its own file header, so that context is not lost by collapsing the
-    # per-job CI comments. fail-fast:false keeps every selftest running independently, exactly
-    # as the separate jobs did — one failure must never cancel the siblings. The `drift-check`,
-    # `shellcheck`, and `promote-action` jobs stay separate: they do NOT run a selftest.
+    # The whole `tests/*-selftest.sh` suite, in shards. `tests/run-suite.sh` computes each shard from
+    # the files on disk, so a new selftest needs no entry here. It gives every selftest a HOME of its
+    # own and fails one that writes to it, and it prints the output of failures only.
     #
-    # A new selftest needs a matrix entry here, the same as it needed its own job before.
-    # This list is no longer kept in sync by diligence alone: the `ci-matrix-parity` job above
-    # fails the build when a `tests/*-selftest.sh` exists that no PR-triggered workflow runs
-    # (card#5355). An intentionally non-matrix test is wired by naming it in its own job's
-    # `run:` block — in this file or in a sibling workflow (card#6062) — which satisfies the
-    # guard too, so there is no exception list to maintain.
+    # Four shards of two at a time: `kbcard-selftest` alone takes about two minutes, so more shards
+    # cannot finish sooner, and every job waits for a runner of its own. To add one, add it to the
+    # matrix (with the new total) and to `outputs:`; `tests/ci-matrix-parity-selftest.sh` fails
+    # when the matrix leaves a selftest out, and `ci-gate` when a shard did not report it.
+    #
+    # fail-fast is off so that one failure does not hide another.
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
-        test:
-          - adopt-to-dl-selftest
-          - agent-dispatch-card-start-selftest
-          - bin-artifact-hygiene-selftest
-          - board-card-start-selftest
-          - board-hooks-check-selftest
-          - board-session-close-selftest
-          - board-snapshot-selftest
-          - board-stats-selftest
-          - bsc-same-dir-selftest
-          - by-ref-source-claim-selftest
-          - card-completeness-selftest
-          - ci-gate-selftest
-          - composite-action-wiring-selftest
-          - composite-step-run-selftest
-          - decision-log-selftest
-          - dependabot-reconcile-selftest
-          - dl-a0-backfill-triaged-selftest
-          - dl-a1-register-field-selftest
-          - dl-collision-gate-selftest
-          - drift-check-fixture-selftest
-          - e2e-harness-containment-selftest
-          - fetch-board-cards-caller-claims-selftest
-          - gh-code-search-selftest
-          - gitignore-secret-family-selftest
-          - help-output-selftest
-          - install-board-hooks-capability-selftest
-          - kb-board-lib-selftest
-          - kb-host-guard-selftest
-          - kb-positional-guard-selftest
-          - kbc-archive-eligible-selftest
-          - kbc-may-archive-selftest
-          - kbc-stale-blocker-selftest
-          - kbcard-field-selftest
-          - kbcard-selftest
-          - kbcard-twin-selftest
-          - kbcard-contract-selftest
-          - lib-set-derivation-selftest
-          - locale-range-guard-selftest
-          - mirror-pair-parity-selftest
-          - next-dl-selftest
-          - no-task-wrapper-selftest
-          - path-link-recipe-selftest
-          - piped-match-gate-selftest
-          - pipeline-free-match-selftest
-          - pr-base-snapshot-selftest
-          - prelude-shadow-selftest
-          - promote-completeness-gate-selftest
-          - promote-move-readback-selftest
-          - promote-pagination-selftest
-          - promote-program-withhold-selftest
-          - promote-ref-canon-selftest
-          - promote-refusal-detail-selftest
-          - promote-revert-selftest
-          - promote-source-qualify-selftest
-          - promote-stage-guard-selftest
-          - promote-token-role-selftest
-          - python-syntax-gate-selftest
-          - read-outcome-collapse-selftest
-          - reader-ref-canon-selftest
-          - readme-bin-coverage-selftest
-          - release-artifacts-selftest
-          - release-pr-body-selftest
-          - release-tag-check-selftest
-          - run-coverage-check-selftest
-          - runtime-check-selftest
-          - shellcheck-pin-selftest
-          - token-duplication-selftest
-          - tool-version-stamp-selftest
-          - url-userinfo-render-selftest
-          - value-flag-derivation-selftest
-          - verdict-through-truncating-reader-selftest
-          - xtrace-token-selftest
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    # One output per shard: legs of a matrix that set the same output overwrite each other.
+    outputs:
+      ran_1: ${{ steps.suite.outputs.ran_1 }}
+      ran_2: ${{ steps.suite.outputs.ran_2 }}
+      ran_3: ${{ steps.suite.outputs.ran_3 }}
+      ran_4: ${{ steps.suite.outputs.ran_4 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: bash tests/${{ matrix.test }}.sh
-        run: bash "tests/${{ matrix.test }}.sh"
-
-  suite-home-containment:
-    # Runs EVERY tests/*selftest*.sh under a sacrificial HOME and asserts nothing is left in it
-    # — the property card#7245's incident actually violated ("the suite writes nothing outside
-    # its scratch"), as opposed to the sub-population the e2e-harness containment test declares.
-    #
-    # ⛔ NOT a `selftest` matrix entry, for the mechanical reason in 1 below — the one that put
-    # `ci-matrix-parity` in its own job. 2 is the reason this job was given full history, kept
-    # as the record of why its checkout reads as it does:
-    #
-    #   1. SELF-REFERENCE. It runs the suite, so as a matrix entry it would be handed itself
-    #      and recurse. It excludes itself by name, and that exclusion is asserted — but a
-    #      meta-check that must skip one member of the list it is generated from does not
-    #      belong in that list.
-    #   2. fetch-depth: 0 — HISTORICAL. It was added because `changelog-card-entry-selftest`
-    #      derived its obligation set from this checkout's own history since the last release
-    #      tag and REFUSED when no tag resolved, so under a depth-1 checkout its containment was
-    #      never measured. Since card#11698 that file is fixtures-only (the live judgement is
-    #      `bin/changelog-gate`, run by the `changelog-card-entry` job), and no subject reads this
-    #      checkout's history any more. The depth is left as it was rather than changed in that
-    #      card; it is no longer load-bearing.
-    #
-    # ~4 min: it is the suite, once more. That is the price of measuring the property instead
-    # of asserting it, and the incident it exists to prevent cost a hand-restored credential.
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          # Full history + tags: see 2 above — historical since card#11698; no subject reads
-          # this checkout's history now.
-          fetch-depth: 0
-      - name: every selftest writes nothing outside its own scratch
-        run: bash tests/suite-home-containment-selftest.sh
+      - name: run this shard's selftests, each in a HOME of its own
+        id: suite
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          bash tests/run-suite.sh --shard "$SHARD" --jobs 2 --ran-file "$RUNNER_TEMP/ran"
+          echo "ran_${SHARD%%/*}=$(paste -sd' ' "$RUNNER_TEMP/ran")" >> "$GITHUB_OUTPUT"
 
   promote-action-selftest:
     # Guards the composite action's wiring: SHA-pinned consumers get no
@@ -447,7 +339,7 @@ jobs:
     # `tests/composite-action-wiring-selftest.sh`, which derives its population from every
     # `action.yml` OR `action.yaml` in the tree — both spellings, because GitHub honours both —
     # so this action, the two above, and any later one are all covered by one guard, and it runs
-    # as a `selftest` matrix entry. What this job adds is the part no local
+    # in the `selftest` job. What this job adds is the part no local
     # test can stand in for — the RUNNER actually executing the composite on the path expected to
     # pass, and the action's shipped run step refusing on the path expected to fail.
     runs-on: ubuntu-26.04
@@ -532,12 +424,11 @@ jobs:
     # status is restated here: it is a repository SETTING, so no comment can hold it (canon #16).
     #
     # WHY THE OBVIOUS FIX IS NOT AVAILABLE. A protection `contexts` list is a hand-maintained
-    # registry of check names, and the `selftest` matrix above is edited by ordinary pull
-    # requests — `run-coverage-check-selftest` was added three PRs before this job. An
-    # enumerated list rots in BOTH directions, and only one of them is loud: a name dropped from
-    # the matrix never reports again and deadlocks every PR (loud), while a name ADDED to it is
-    # required by nothing at all (silent, and the direction that matters). This job is the one
-    # context that does not move when the matrix does.
+    # registry of check names, and the jobs above are edited by ordinary pull requests. An
+    # enumerated list rots in BOTH directions, and only one of them is loud: a job or shard removed
+    # never reports again and deadlocks every PR (loud), while one ADDED is required by nothing at
+    # all (silent, and the direction that matters). This job is the one context that does not move
+    # when they do.
     #
     # ⛔ RENAMING THIS JOB — or giving it a `name:`, which REPLACES the context string GitHub
     # reports — leaves branch protection waiting on a context that can never report again, i.e.
@@ -580,7 +471,6 @@ jobs:
       - drift-check-selftest
       - ci-matrix-parity
       - selftest
-      - suite-home-containment
       - promote-action-selftest
       - release-artifacts-action-selftest
       - release-tag-check-action-selftest
@@ -622,3 +512,10 @@ jobs:
 
           print(f"all {len(needs)} needed job(s) succeeded")
           PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: every selftest on disk ran in exactly one shard
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r '.selftest.outputs | to_entries[] | "\(.key) \(.value)"' <<<"$NEEDS" \
+            | bash tests/run-suite.sh --verify-ran

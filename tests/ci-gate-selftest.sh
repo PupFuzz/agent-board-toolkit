@@ -14,15 +14,13 @@
 # declaration — run it rather than trusting any sentence here, since it is a repository SETTING
 # and no file in this tree can hold it. The obvious repair at the time —
 # fill in the `contexts` list — is a hand-maintained registry of check names standing in front of
-# a `selftest` matrix that ORDINARY PULL REQUESTS EDIT (`run-coverage-check-selftest` was added
-# three PRs before this one), and such a list rots in both directions: a name dropped from the
-# matrix never reports again and deadlocks every PR (loud), while a name ADDED to it is required
-# by nothing (silent, and the direction that matters). `ci-gate` is the one context that does not
-# move when the matrix does — and everything that gate is worth then rests on the two properties
+# jobs that ORDINARY PULL REQUESTS EDIT, and such a list rots in both directions: a job or shard
+# removed never reports again and deadlocks every PR (loud), while one ADDED is required by nothing
+# (silent, and the direction that matters). `ci-gate` is the one context that does not move when
+# they do — and everything that gate is worth then rests on the two properties
 # below. ⚑ WHAT WAS EVENTUALLY SET IS NOT A COUNTER-EXAMPLE TO THAT ARGUMENT: the names now
 # required are the AGGREGATING / sibling-workflow gates — `ci-gate` plus the declaration below —
-# none of which moves when the matrix does. No matrix entry's name is required, which is what keeps
-# an ordinary PR able to add one.
+# none of which moves when the shards do.
 #
 # ⛔ AN AGGREGATOR OBSERVED ONLY GREEN IS A DECORATION, and this one stands in front of the whole
 # merge gate. Two failure shapes are specifically what leg 4 drives, because both are silent:
@@ -201,7 +199,7 @@ mapfile -t CI_JOBS < <(_wf jobs "$CI_YML" | awk 'NF')
 # and rots the day a job is added, which is the whole failure mode under discussion.
 eq "the job derivation read real data (positive control)" "false" \
    "$([[ "${#CI_JOBS[@]}" -eq 0 ]] && echo true || echo false)"
-eq "the job derivation names the matrix job (named witness)" "true" \
+eq "the job derivation names the suite job (named witness)" "true" \
    "$(has_line 'selftest' "$(printf '%s\n' "${CI_JOBS[@]}")")"
 eq "the aggregator job itself is present in ci.yml" "true" \
    "$(has_line "$GATE_JOB" "$(printf '%s\n' "${CI_JOBS[@]}")")"
@@ -379,5 +377,42 @@ _verdict '{}'
 eq "an EMPTY needs: ⇒ non-zero (the aggregator refuses to stand in front of nothing)" "true" \
    "$([[ "$VRC" -ne 0 ]] && echo true || echo false)"
 eq "  … and it says so" "true" "$(has 'standing in front of nothing' "$(cat "$TMP/verdict.out")")"
+
+echo "== leg 5: the SHIPPED coverage step — every selftest on disk ran in exactly one shard =="
+COVER_STEP="every selftest on disk ran in exactly one shard"
+COVER="$(_wf step-run "$CI_YML" "$GATE_JOB" "$COVER_STEP")"
+eq "the '$COVER_STEP' step was extracted from ci.yml" "true" "$([[ -n "$COVER" ]] && echo true || echo false)"
+eq "it is handed toJSON(needs) as NEEDS" 'NEEDS=${{ toJSON(needs) }}' \
+   "$(_wf step-env "$CI_YML" "$GATE_JOB" "$COVER_STEP")"
+
+# _cover <python edit of `o`, the outputs map> — run the shipped step on what the shards would report.
+CRC=0
+_cover() {
+    local shard needs
+    needs="$(for shard in 1 2 3 4; do
+                 printf 'ran_%s %s\n' "$shard" "$(bash "$HERE/run-suite.sh" --list --shard "$shard/4" | paste -sd' ')"
+             done | python3 -c '
+import json, sys
+o = dict(line.rstrip("\n").split(" ", 1) for line in sys.stdin)
+exec(sys.argv[1])
+print(json.dumps({"selftest": {"result": "success", "outputs": o}}))' "$1")"
+    CRC=0
+    ( cd "$ROOT" && NEEDS="$needs" bash -e -o pipefail -c "$COVER" ) >"$TMP/cover.out" 2>&1 || CRC=$?
+}
+_cover 'pass'
+eq "every selftest reported once ⇒ rc 0" "0" "$CRC"
+_cover 'o = {k: v.replace("ci-matrix-parity-selftest", "") for k, v in o.items()}'
+eq "a selftest no shard ran ⇒ red, and named" "1 true" \
+   "$CRC $(has 'run by no shard: ci-matrix-parity-selftest' "$(cat "$TMP/cover.out")")"
+_cover 'o["ran_1"] += " ci-matrix-parity-selftest"'
+eq "a selftest two shards ran ⇒ red, and named" "1 true" \
+   "$CRC $(has 'run by more than one shard: ci-matrix-parity-selftest' "$(cat "$TMP/cover.out")")"
+_cover 'o["ran_2"] = ""'
+eq "a shard that ran none ⇒ red, and named" "1 true" \
+   "$CRC $(has 'shard ran_2 ran no selftest' "$(cat "$TMP/cover.out")")"
+_cover 'del o["ran_2"]'
+eq "a shard that reported nothing ⇒ red" "1" "$CRC"
+_cover 'o = None'
+eq "no outputs at all ⇒ red" "true" "$([[ "$CRC" -ne 0 ]] && echo true || echo false)"
 
 _summary ci-gate-selftest

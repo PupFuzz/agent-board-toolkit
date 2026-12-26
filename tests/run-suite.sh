@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# run-suite.sh — run the tests/*-selftest.sh suite, whole or one shard of it, printing only failures.
+#
+#   tests/run-suite.sh [--shard <i>/<n>] [--jobs <j>] [--ran-file <file>] [--tests-dir <dir>]
+#   tests/run-suite.sh --list [--shard <i>/<n>] [--tests-dir <dir>]
+#   tests/run-suite.sh --verify-ran [--tests-dir <dir>]   < lines of "<shard> <selftest>..."
+#
+# Every selftest runs once, with a HOME of its own and its TMPDIR inside that HOME. It passes only
+# if it exits 0 AND leaves nothing in that HOME but the TMPDIR. A selftest that wrote to HOME is
+# reported as a LEAK even when it also failed.
+#
+# The shards are computed from the files on disk, so a new selftest needs no registration.
+# --verify-ran compares what the shards say they ran with the files on disk.
+#
+# Exit: 0 all passed, 1 a failure, a leak or a coverage gap, 2 usage.
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+TESTS="$(dirname "$SELF")"
+
+usage() { printf 'run-suite: %s\n' "$1" >&2; exit 2; }
+
+# Seconds on a GitHub-hosted runner, for balance only: a missing or stale row costs time, not coverage.
+DEFAULT_SECONDS=3
+measured_seconds() {
+    cat <<'ROWS'
+kbcard-selftest 123
+release-pr-body-selftest 59
+release-tag-check-selftest 22
+board-card-start-selftest 17
+promote-source-qualify-selftest 17
+dependabot-reconcile-selftest 15
+read-outcome-collapse-selftest 15
+board-session-close-selftest 14
+next-dl-selftest 12
+dl-a1-register-field-selftest 11
+board-hooks-check-selftest 10
+card-completeness-selftest 10
+promote-refusal-detail-selftest 10
+tool-version-stamp-selftest 9
+kbcard-field-selftest 8
+promote-stage-guard-selftest 8
+release-artifacts-selftest 8
+ROWS
+}
+
+on_disk() {
+    local f
+    for f in "$TESTS"/*-selftest.sh; do
+        [[ -e "$f" ]] || continue
+        basename "$f" .sh
+    done | LC_ALL=C sort
+}
+
+# plan <n> — "<shard> <selftest>" for every selftest on disk, longest first, each given to the shard
+# with the least work so far.
+plan() {
+    awk -v other="$DEFAULT_SECONDS" 'NR == FNR { s[$1] = $2; next } { print ($1 in s ? s[$1] : other), $1 }' \
+        <(measured_seconds) <(on_disk) \
+        | LC_ALL=C sort -k1,1nr -k2,2 \
+        | awk -v n="$1" '{ b = 1; for (i = 2; i <= n; i++) if (load[i] + 0 < load[b] + 0) b = i
+                           load[b] += $1; print b, $2 }'
+}
+
+# probe <results-dir> <script> — run one selftest and record "<rc> <seconds> <left in HOME>".
+# The verdict file is written last, so a probe that dies leaves none and is reported as a failure.
+probe() {
+    local results="$1" script="$2" name home left rc=0 started="$SECONDS"
+    name="$(basename "$script" .sh)"
+    home="$(mktemp -d "$results/home.XXXXXX")"
+    mkdir "$home/.tmpdir"
+    env HOME="$home" TMPDIR="$home/.tmpdir" bash "$script" >"$results/$name.log" 2>&1 || rc=$?
+    left="$(find "$home" -mindepth 1 -maxdepth 1 ! -name .tmpdir -printf '%f,')"
+    printf '%s\t%s\t%s\n' "$rc" "$((SECONDS - started))" "${left%,}" >"$results/$name.verdict"
+    rm -rf "$home"
+}
+
+# report <results-dir> <selftest>... — one line each, and the whole output of any that did not pass.
+report() {
+    local results="$1" name rc secs left verdict bad=0
+    shift
+    for name in "$@"; do
+        rc=none secs='?' left=''
+        [[ ! -s "$results/$name.verdict" ]] || IFS=$'\t' read -r rc secs left <"$results/$name.verdict"
+        if [[ -n "$left" ]]; then verdict="LEAK (rc $rc) wrote to HOME: $left"
+        elif [[ "$rc" != 0 ]]; then verdict="FAIL (rc $rc)"
+        else printf '  ok    %4ss  %s\n' "$secs" "$name"; continue
+        fi
+        bad=$((bad + 1))
+        printf '  %s  %s\n' "$name" "$verdict"
+        printf -- '---- output of %s ----\n' "$name"
+        cat "$results/$name.log" || true
+        printf -- '---- end of %s ----\n' "$name"
+    done
+    printf 'run-suite: %d of %d selftest(s) did not pass\n' "$bad" "$#"
+    [[ "$bad" -eq 0 ]]
+}
+
+run() {
+    local jobs="$1" ran_file="$2" results rc=0 name
+    shift 2
+    results="$(mktemp -d "${TMPDIR:-/tmp}/run-suite.XXXXXX")"
+    # shellcheck disable=SC2064  # expanded now: `results` is local to this function
+    trap "rm -rf '$results'" EXIT
+    printf 'run-suite: running %d selftest(s), %d at a time:\n' "$#" "$jobs"
+    printf '  %s\n' "$@"
+    for name in "$@"; do printf '%s\0' "$TESTS/$name.sh"; done \
+        | xargs -0 -n 1 -P "$jobs" bash "$SELF" --probe "$results" || rc=$?
+    [[ -z "$ran_file" ]] || for name in "$@"; do
+        [[ ! -s "$results/$name.verdict" ]] || printf '%s\n' "$name"
+    done >"$ran_file"
+    report "$results" "$@" && [[ "$rc" -eq 0 ]]
+}
+
+# complain <what> <names> — one line per name; false when there was any.
+complain() {
+    [[ -n "$2" ]] || return 0
+    awk -v what="$1" '{ print "run-suite: " what ": " $0 }' <<<"$2"
+    return 1
+}
+
+verify_ran() {
+    local shard names all='' bad=0 gap
+    while read -r shard names; do
+        [[ -n "$names" ]] || { printf 'run-suite: shard %s ran no selftest\n' "$shard"; bad=1; }
+        all+="${names// /$'\n'}"$'\n'
+    done
+    all="$(awk 'NF' <<<"$all" | LC_ALL=C sort)"
+    gap="$(LC_ALL=C comm -23 <(on_disk) <(uniq <<<"$all"))"
+    complain 'run by no shard' "$gap" || bad=1
+    gap="$(uniq -d <<<"$all")"
+    complain 'run by more than one shard' "$gap" || bad=1
+    gap="$(LC_ALL=C comm -13 <(on_disk) <(uniq <<<"$all") | awk 'NF')"
+    complain 'reported by a shard but not on disk' "$gap" || bad=1
+    [[ "$bad" -eq 0 ]] || return 1
+    printf 'run-suite: each of the %d selftest(s) on disk ran in exactly one shard\n' "$(on_disk | wc -l)"
+}
+
+mode=run shard=1/1 jobs=2 ran_file=''
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --probe) [[ $# -eq 3 ]] || usage '--probe is internal'; probe "$2" "$3"; exit ;;
+        --list|--verify-ran) mode="${1#--}"; shift ;;
+        --shard|--jobs|--ran-file|--tests-dir)
+            [[ -n "${2:-}" ]] || usage "$1 needs a value"
+            case "$1" in
+                --shard) shard="$2" ;; --jobs) jobs="$2" ;;
+                --ran-file) ran_file="$2" ;; --tests-dir) TESTS="$(readlink -f "$2")" ;;
+            esac
+            shift 2 ;;
+        *) usage "unknown argument '$1'" ;;
+    esac
+done
+[[ "$jobs" =~ ^[1-9][[:digit:]]*$ ]] || usage "--jobs takes a positive number, not '$jobs'"
+[[ "$shard" =~ ^([1-9][[:digit:]]*)/([1-9][[:digit:]]*)$ && "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]] \
+    || usage "--shard takes <i>/<n> with i from 1 to n, not '$shard'"
+
+if [[ "$mode" == verify-ran ]]; then verify_ran; exit; fi
+mapfile -t selected < <(plan "${shard#*/}" | awk -v i="${shard%/*}" '$1 == i { print $2 }')
+[[ "${#selected[@]}" -gt 0 ]] || { printf 'run-suite: shard %s has no selftest to run\n' "$shard" >&2; exit 1; }
+if [[ "$mode" == list ]]; then printf '%s\n' "${selected[@]}"; exit; fi
+run "$jobs" "$ran_file" "${selected[@]}"

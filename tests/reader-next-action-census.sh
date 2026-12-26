@@ -3,7 +3,7 @@
 # of one defect class across a tree's shipped shell and prints it, bucketed. It asserts nothing
 # about that population and is deliberately NOT named `*-selftest.sh`, so
 # `ci-matrix-parity-selftest.sh`'s orphan gate (whose population IS `tests/*-selftest.sh`) does
-# not claim it, `suite-home-containment`'s `*selftest*` glob does not run it, and it is wired
+# not claim it, `run-suite.sh` does not run it, and it is wired
 # into no workflow. Same shape, and for the same reason, as `readback-before-success-census.sh`,
 # `single-row-projection-census.sh` and `mirror-pair-census.sh` beside it.
 #
