@@ -3009,17 +3009,15 @@ _kbc_ref_pair_names() {
 #   rc 3  an invariant returned an rc outside its declared set — the lib could not rule (rc 127 is
 #         a _kb-board-lib.sh older than this kbcard, lacking the function), so neither could this
 _kbc_card_start_guard() {
-    local task="$1" backlog="$2" prioritized="$3" held="$4" inprog="$5" got http body cur col where pinned=0 sv=0
-    # kb_api_status, not kb_api: the STATUS is half the diagnostic here, and kb_api strands it in
-    # the command substitution the caller reads the body through.
-    got="$(kb_api_status GET "/tasks/$task.json")"
-    http="${got%%$'\n'*}"; body=""
-    [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+    local task="$1" backlog="$2" prioritized="$3" held="$4" inprog="$5" http body cur col where pinned=0 sv=0 _kbx
+    # kb_api_status_var, not kb_api: the STATUS is half the diagnostic here, and kb_api strands it
+    # in the command substitution the caller reads the body through.
+    kb_api_status_var http body GET "/tasks/$task.json"
     if [[ "$http" != 2* ]]; then
         echo "kbcard: move --card-start on task $task: the card could NOT be read (HTTP $http), so nothing here can say whether this move would pull a finished or pinned card back to In Progress — refusing before the write. Re-run when the board reads." >&2
         return 2
     fi
-    kb_card_pinned "$body" || pinned=$?
+    kb_xtrace_off _kbx; kb_card_pinned "$body" || pinned=$?; kb_xtrace_restore _kbx
     case "$pinned" in
         0) echo "kbcard: move --card-start on task $task: the card is PINNED — a non-empty block_reason or a no-automove tag — so an automated work-start move is refused whatever its stage, and NOTHING was written. Clear the pin (kbcard patch --unblock, or drop the tag) to let it move." >&2
            return 1 ;;
@@ -3028,7 +3026,7 @@ _kbc_card_start_guard() {
         1) ;;
         *) _kbc_lib_unruled "move --card-start on task $task" "the move" kb_card_pinned "$pinned"; return 3 ;;
     esac
-    cur="$(kb_parse_resp "$body" -r '.data.workflow_stage_id // empty')"
+    cur="$(kb_xtrace_off; kb_parse_resp "$body" -r '.data.workflow_stage_id // empty')"
     if [[ -z "$cur" ]]; then
         echo "kbcard: move --card-start on task $task: the read returned success but no workflow stage could be read out of its body, so the card was NOT confirmed startable — refusing before the write." >&2
         return 2
@@ -3104,6 +3102,10 @@ cmd_move() {
     # unguarded move this flag exists to remove.
     local cs_backlog="" cs_prioritized="" cs_held=""
     if [[ -n "$card_start" ]]; then
+        if ! declare -F kb_api_status_var >/dev/null; then
+            _kbc_lib_unruled "move --card-start" "the move" kb_api_status_var undefined
+            return 2
+        fi
         if [[ "$column" != "in_progress" ]]; then
             echo "kbcard: --card-start is the guard on the work-start promotion to in_progress, and has no policy to apply to a move to '$column' — pass one or the other" >&2
             return 2
@@ -3436,7 +3438,7 @@ cmd_reorder() {
     # file's own ladder that is the rc 3 case. ⛔ IT IS A CLASS, NOT THIS VERB'S: the identical
     # `|| return 1` sits on every other mutating kb_api call site in this file, so the fix is one
     # shared idiom and not six hand-edits (canon #5/#7) — re-derive the set with
-    # `command grep -n 'kb_api\(_status\)\? \(POST\|PUT\|PATCH\|DELETE\)' bin/kbcard` rather than
+    # `command grep -n 'kb_api\(_status\(_var [^ ]* [^ ]*\)\?\)\? \(POST\|PUT\|PATCH\|DELETE\)' bin/kbcard` rather than
     # trusting a count here. `reorder` is idempotent under retry, which is why it is NAMED here
     # and left level with its siblings rather than silently diverging from them.
     resp="$(kb_api PUT "/tasks/reorder.json" "$body")" || return 1
@@ -3729,13 +3731,17 @@ cmd_move_board() {
     # THE READ BEFORE THE WRITE. What the move destroys is a property of THIS card, so it is read,
     # and a card that cannot be read is refused: the disclosure would otherwise be a guess, and a
     # guess of "nothing to lose" is the silent field loss this verb exists to prevent.
+    # The witness is a whole card, and so is its .card: neither assignment is traced.
     local pre card from_id held uid
+    kb_xtrace_off _kbmb_x
     pre="$(kb_card_witness "$task")" || {
+        kb_xtrace_restore _kbmb_x
         echo "kbcard: move-board on task $task: the card could not be READ, so what this move would clear from it is unknown — refusing before the write. Nothing was sent." >&2
         return 1
     }
-    [[ "$(jq -r '.state' <<<"$pre")" == "present" ]] || { echo "kbcard: move-board: the board does not know card $task (404) — nothing was sent" >&2; return 1; }
+    [[ "$(jq -r '.state' <<<"$pre")" == "present" ]] || { kb_xtrace_restore _kbmb_x; echo "kbcard: move-board: the board does not know card $task (404) — nothing was sent" >&2; return 1; }
     card="$(jq -c '.card' <<<"$pre")"
+    kb_xtrace_restore _kbmb_x
     from_id="$(jq -r '.board_id // "?"' <<<"$card")"
     # Values, not just keys: the board keeps none of them, so this is the caller's only copy.
     # Both are board-writer text printed just above the [y/N] prompt, so a C0 control in either
@@ -3806,7 +3812,7 @@ cmd_move_board() {
     local pred w crc=0 exp
     exp="$(jq -c '{board_id, workflow_stage_id, card_type_id: (.card_type_id // null), swimlane_id: (.swimlane_id // null)}' <<<"$body")"
     pred=".state == \"present\" and (.card | {board_id, workflow_stage_id, card_type_id, swimlane_id}) == $exp"
-    w="$(kb_confirm_card "$task" "$pred")" || crc=$?
+    kb_xtrace_off _kbmb_x; w="$(kb_confirm_card "$task" "$pred")" || crc=$?; kb_xtrace_restore _kbmb_x
     if [[ "$crc" -eq "$KBC_RC_UNVERIFIED" ]]; then
         _kbc_unverified move-board "on task $task" "After the write ($lead), card $task could not be re-read, so whether it now reads on board $to_id is UNKNOWN. Re-read it (kbcard show --task $task) before re-issuing." || return $?
     fi
@@ -4396,6 +4402,11 @@ cmd_owner_migrate() {
             *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
         esac
     done
+    # Only --apply sends anything through it, so a dry run is not refused for its absence.
+    if [[ -n "$apply" ]] && ! declare -F kb_api_status_var >/dev/null; then
+        _kbc_lib_unruled "owner-migrate --apply" "the assignments" kb_api_status_var undefined
+        return 2
+    fi
     local cfg host
     cfg="$(kb_coord_config_path)"
     if [[ ! -f "$cfg" || ! -r "$cfg" ]] || ! jq -e 'type == "object"' "$cfg" >/dev/null 2>&1; then
@@ -4442,15 +4453,13 @@ cmd_owner_migrate() {
     }
 
     # --apply: one fresh read, one assignment write, one read-back per migratable card.
-    local oc='{}' id uid got http body cur crc outcome
+    local oc='{}' id uid http body cur crc outcome
     if [[ -n "$apply" ]]; then
         while IFS=$'\t' read -r id uid; do
             [[ -n "$id" ]] || continue
-            got="$(kb_api_status GET "/tasks/$id.json")"
-            http="${got%%$'\n'*}"; body=""
-            [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+            kb_api_status_var http body GET "/tasks/$id.json"
             cur=""
-            [[ "$http" == 2* ]] && cur="$(kb_parse_resp "$body" -r '.data | select(type == "object") | (.assigned_user_id // "none") | tostring')"
+            [[ "$http" == 2* ]] && cur="$(kb_xtrace_off; kb_parse_resp "$body" -r '.data | select(type == "object") | (.assigned_user_id // "none") | tostring')"
             if [[ -z "$cur" || "$cur" == *$'\n'* ]]; then
                 outcome=read-failed
                 echo "kbcard: owner-migrate: card $id NOT assigned — its fresh read failed (HTTP $http), so this run cannot say it is still unassigned; nothing was written to it" >&2
@@ -4458,15 +4467,13 @@ cmd_owner_migrate() {
                 outcome=assigned-since-scan
                 echo "kbcard: owner-migrate: card $id skipped — it was assigned to kanban user $cur after the scan, and an assignee is never overwritten here" >&2
             else
-                got="$(kb_api_status PATCH "/tasks/$id.json" "$(jq -cn --argjson u "$uid" '{assigned_user_id: $u}')")"
-                http="${got%%$'\n'*}"; body=""
-                [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+                kb_api_status_var http body PATCH "/tasks/$id.json" "$(jq -cn --argjson u "$uid" '{assigned_user_id: $u}')"
                 if [[ "$http" == 000 ]]; then
                     outcome=unverified
                     echo "kbcard: owner-migrate: card $id assignment UNVERIFIED — the write did not complete (no HTTP status came back), so whether it landed is UNKNOWN" >&2
                 elif [[ "$http" != 2* ]]; then
                     outcome=refused
-                    echo "kbcard: owner-migrate: card $id NOT assigned — $(kb_render_refusal "$http" "$body")" >&2
+                    echo "kbcard: owner-migrate: card $id NOT assigned — $(kb_render_refusal_var "$http" body)" >&2
                 else
                     crc=0
                     kb_confirm_card "$id" ".card.assigned_user_id == $uid" >/dev/null || crc=$?
@@ -4773,18 +4780,13 @@ cmd_unlink() {
            return 2 ;;
     esac
 
-    # kb_api_status, not kb_api, for the reason `field retype`'s conversion call gives: the
+    # kb_api_status_var, not kb_api, for the reason `field retype`'s conversion call gives: the
     # statuses here are DIFFERENT OUTCOMES an operator acts on differently — a policy refusal
     # at either end, a link the server does not know, a request that never left — and kb_api
     # collapses every one of them to rc 1 with KB_HTTP stranded in a subshell.
-    local del http errbody=""
-    del="$(kb_api_status DELETE "/task_links/$link_id.json")"
-    http="${del%%$'\n'*}"
-    # The body only exists if the capture still HOLDS a newline: kb_api_status emits
-    # "<status>\n<body>", and `$()` strips the trailing newline of an EMPTY body — so the
-    # unguarded `${del#*\n}` yields the STATUS and would be quoted back as the server's
-    # own message. A 204 and a policy 403 both routinely carry no body at all.
-    [[ "$del" == *$'\n'* ]] && errbody="${del#*$'\n'}"
+    # A 204 and a policy 403 both routinely carry no body at all; $errbody is "" then.
+    local http errbody
+    kb_api_status_var http errbody DELETE "/task_links/$link_id.json"
     # Quoted to stderr below, so masked first (card#9777): the DELETE sent $KB_TOKEN in its
     # Authorization header, and a server echoing request headers hands it back in this body.
     local _kbx; kb_xtrace_off _kbx; kb_mask_token errbody "${KB_TOKEN:-}" "$errbody"; kb_xtrace_restore _kbx
@@ -5490,9 +5492,9 @@ cmd_archive() {
     # The PATCH's status is the server saying it accepted the request; `archived_at` on a
     # re-read is the card being off the board. This verb's whole claim — "off-board, live row,
     # DL ref kept" — is a claim about a state, so it is made from a read of that state.
-    local w
+    local w _kbx
     local rc=0
-    w="$(kb_confirm_card "$task" '.state == "present" and .card.archived_at != null')" || rc=$?
+    kb_xtrace_off _kbx; w="$(kb_confirm_card "$task" '.state == "present" and .card.archived_at != null')" || rc=$?; kb_xtrace_restore _kbx
     if [[ "$rc" -eq "$KBC_RC_UNVERIFIED" ]]; then
         _kbc_unverified archive "on task $task" "Whether card $task is off the board is UNKNOWN; re-read it before deciding whether to re-run."
         return $?
@@ -5556,9 +5558,9 @@ cmd_delete() {
     # which is why it is not skipped there to save a request: force-delete 422s unless the card
     # is already trashed, so a soft leg this run could not confirm is not a leg to send an
     # IRREVERSIBLE request behind.
-    local w
+    local w _kbx
     local rc=0
-    w="$(kb_confirm_card "$task" '.state == "present" and .card.deleted_at != null')" || rc=$?
+    kb_xtrace_off _kbx; w="$(kb_confirm_card "$task" '.state == "present" and .card.deleted_at != null')" || rc=$?; kb_xtrace_restore _kbx
     if [[ "$rc" -eq "$KBC_RC_UNVERIFIED" ]]; then
         _kbc_unverified delete "on task $task" "Whether task $task is in the trash is UNKNOWN.${hard:+ NO force-delete was sent: this tool does not send an irreversible request behind a precondition it could not read. Re-read the card, then re-run --hard.}"
         return $?
@@ -5587,7 +5589,7 @@ cmd_delete() {
     # the next DL mint (docs/DL-COUNTER-RECOVERY.md § Why it strands), so the wrong answer
     # propagates into the numbering. The 204 is the server saying it acted; it is not the purge.
     rc=0
-    w="$(kb_confirm_card "$task" '.state == "absent"')" || rc=$?
+    kb_xtrace_off _kbx; w="$(kb_confirm_card "$task" '.state == "absent"')" || rc=$?; kb_xtrace_restore _kbx
     if [[ "$rc" -eq "$KBC_RC_UNVERIFIED" ]]; then
         _kbc_unverified "delete --hard" "on task $task" "Do NOT treat the DL ref as released on the strength of the 204: a release that did not happen is the input to the next DL mint, so the wrong answer would propagate into the numbering rather than stopping here."
         return $?
@@ -6190,10 +6192,10 @@ _kbc_field_delete() {
 # survive, which delete-and-recreate could never do. The apparatus is therefore
 # DELETED rather than kept in step: this verb holds no opinion the server holds.
 #
-# _kbc_field_change_type_call <field-id> <body>: the ONE POST site for the
-# conversion route, emitting "<http>\n<body>".
+# _kbc_field_change_type_call <http-var> <body-var> <field-id> <body>: the ONE POST site for the
+# conversion route, answering in the caller's two variables as kb_api_status_var does.
 #
-# kb_api_status, not kb_api, for two reasons that are both load-bearing:
+# kb_api_status_var, not kb_api, for two reasons that are both load-bearing:
 #   * FIVE statuses are five different boards — 200 converted · 412 the type moved
 #     under us (CAS), nothing written · 413 over one of the server's two resource
 #     rails, nothing written · 422 refused (a type PAIR that has no conversion, or
@@ -6203,7 +6205,7 @@ _kbc_field_delete() {
 #     second call has to acknowledge), and kb_api sends an error body to stderr,
 #     where no caller can capture it.
 _kbc_field_change_type_call() {
-    kb_api_status POST "/custom_fields/$1/change-type.json" "$2"
+    kb_api_status_var "$1" "$2" POST "/custom_fields/$3/change-type.json" "$4"
 }
 
 # _kbc_unfinished_write_note <re-run-sentence>: the ONE wording for a write whose
@@ -6741,14 +6743,13 @@ _kbc_field_retype() {
     body="$(jq -nc --arg t "$to" --arg f "$ftype" '{type: $t, from_type: $f}')"
     [[ -n "$opts" ]] && body="$(jq -c --argjson o "$opts" '. + {options: $o}' <<<"$body")"
 
-    local out http resp ref_ids=""
-    out="$(_kbc_field_change_type_call "$fid" "$body")"
-    http="${out%%$'\n'*}"; resp="${out#*$'\n'}"
+    local http resp ref_ids="" _kbx
+    _kbc_field_change_type_call http resp "$fid" "$body"
 
     # Read on the FIRST response only: this is the set the handshake may acknowledge,
     # and the second call's own refusal (if any) reports its own, freshly derived set.
     if [[ "$http" == "422" ]]; then
-        ref_ids="$(kb_parse_resp "$resp" -c '.meta.ref_impact_task_ids // empty')"
+        ref_ids="$(kb_xtrace_off; kb_parse_resp "$resp" -c '.meta.ref_impact_task_ids // empty')"
     fi
 
     # THE REF-IMPACT HANDSHAKE IS TWO CALLS, and the first one is never skipped —
@@ -6761,7 +6762,7 @@ _kbc_field_retype() {
     # the flag acknowledges EXACTLY the ids THIS run was just shown, and nothing else.
     if [[ -n "$accept_ref" && -n "$ref_ids" && "$ref_ids" != "[]" ]]; then
         echo "kbcard: --accept-ref-impact: the server's refusal names $(jq 'length' <<<"$ref_ids") card(s) whose external-reference correlation this conversion MOVES — re-sending with exactly that set acknowledged." >&2
-        kb_parse_resp "$resp" -r '.meta.offenders[]? | select(.category == "ref_impact") | "kbcard:   card \(.task_id): \((.refs_before // []) | join(" "))  ->  \((.refs_after // []) | join(" "))"' >&2
+        ( kb_xtrace_off; kb_parse_resp "$resp" -r '.meta.offenders[]? | select(.category == "ref_impact") | "kbcard:   card \(.task_id): \((.refs_before // []) | join(" "))  ->  \((.refs_after // []) | join(" "))"' ) >&2
         # THE TWO META KEYS ARE CAPPED DIFFERENTLY: meta.offenders is truncated at the
         # server's MAX_REPORTED_OFFENDERS, meta.ref_impact_task_ids is not. This path
         # acknowledges the UNCAPPED set and prints from the CAPPED one, and it does not
@@ -6772,18 +6773,22 @@ _kbc_field_retype() {
         # meta.offenders_truncated: that flag is about the offender list as a whole,
         # while what matters here is the ref-impact rows against the set being sent.
         local shown_ref n_ref
-        shown_ref="$(kb_parse_resp "$resp" -r '[.meta.offenders[]? | select(.category == "ref_impact")] | length')"
+        shown_ref="$(kb_xtrace_off; kb_parse_resp "$resp" -r '[.meta.offenders[]? | select(.category == "ref_impact")] | length')"
         n_ref="$(jq 'length' <<<"$ref_ids")"
         if kb_is_uint "$shown_ref" && [[ "$shown_ref" -lt "$n_ref" ]]; then
             echo "kbcard:   ⚠ the server CAPS the list it names: $shown_ref of the $n_ref moves being acknowledged are shown above, and the acknowledgement covers all $n_ref — including the ones no run has printed (the cap applies to the refusal itself, so re-running does not widen it)." >&2
         fi
         body="$(jq -c --argjson ids "$ref_ids" '. + {acknowledge_ref_impact: $ids}' <<<"$body")"
-        out="$(_kbc_field_change_type_call "$fid" "$body")"
-        http="${out%%$'\n'*}"; resp="${out#*$'\n'}"
+        _kbc_field_change_type_call http resp "$fid" "$body"
     fi
 
     if [[ ! "$http" =~ ^2 ]]; then
+        # The report takes the body as an argument and reads it throughout, so all of it is untraced.
+        # A refusal with no body is echoed there as its status.
+        kb_xtrace_off _kbx
+        [[ -n "$resp" ]] || resp="$http"
         _kbc_field_change_type_report "$fid" "$http" "$resp" "$fkey" "$ftype" "$to" "$have_options"
+        kb_xtrace_restore _kbx
         if [[ -z "$accept_ref" && -n "$ref_ids" && "$ref_ids" != "[]" ]]; then
             echo "kbcard:   To accept exactly those moves, re-run with --accept-ref-impact: it makes this same un-acknowledged call FIRST and acknowledges the set the server reports on THAT run — never a set carried over from this one." >&2
         fi
@@ -6791,10 +6796,10 @@ _kbc_field_retype() {
     fi
 
     local row from_t to_t n_conv
-    row="$(kb_parse_resp "$resp" "$_KBC_FIELD_JQ .data | kbc_field_row")"
-    from_t="$(kb_parse_resp "$resp" -r '.meta.from_type // empty')"
-    to_t="$(kb_parse_resp "$resp" -r '.meta.to_type // empty')"
-    n_conv="$(kb_parse_resp "$resp" -r '.meta.converted_task_count // empty')"
+    row="$(kb_xtrace_off; kb_parse_resp "$resp" "$_KBC_FIELD_JQ .data | kbc_field_row")"
+    from_t="$(kb_xtrace_off; kb_parse_resp "$resp" -r '.meta.from_type // empty')"
+    to_t="$(kb_xtrace_off; kb_parse_resp "$resp" -r '.meta.to_type // empty')"
+    n_conv="$(kb_xtrace_off; kb_parse_resp "$resp" -r '.meta.converted_task_count // empty')"
     # A 2xx nothing can be read out of. The conversion LANDED (the server does not
     # answer 2xx for a refusal), so this refuses the ECHO, not the write — and it
     # must not go on to restamp, because it has not read which conversion happened.
@@ -6802,8 +6807,10 @@ _kbc_field_retype() {
         # A definition whose carried-over option set kbcard cannot read is the one 2xx body
         # that parses and still projects to nothing; name it rather than call it unreadable.
         local unread_why="nothing could be read out of its body"
+        kb_xtrace_off _kbx
         _kbc_field_opts_check "[$(kb_parse_resp "$resp" -c '.data | objects')]" \
             || unread_why="the definition it echoes carries option entries kbcard cannot read (named above)"
+        kb_xtrace_restore _kbx
         # The re-run sentence is the shared owner's, fed all three predicates: it names
         # the restamp pass only where the flag was passed (without it there is no pass to
         # re-run, and naming one asserts a thing that did not happen — see the rule in
@@ -6891,15 +6898,13 @@ cmd_field() {
     local sub="${1:-}"
     [[ -z "$sub" ]] && { echo "kbcard: field requires a sub-verb: list | create | delete | retype | set-options" >&2; return 2; }
     shift
-    # retype's own non-2xx report, _kbc_field_change_type_report, masks through kb_mask_token —
-    # after the conversion POST already went out, since which arm to report depends on the
-    # server's answer. Asked for here, before that POST, rather than inside the report: no other
-    # field sub-verb calls kb_mask_token, so gating at the shared dispatch above would refuse them
-    # for an absence they do not depend on (card#9777).
-    # The question names kb_xtrace_off, which the masking line also calls and which is the newer
-    # of the two: a lib that defines it defines kb_mask_token.
-    if [[ "$sub" == retype ]] && ! declare -F kb_xtrace_off >/dev/null; then
-        _kbc_lib_unruled "field retype" "the conversion" kb_xtrace_off undefined
+    # retype sends its conversion through kb_api_status_var and reports a refusal through
+    # kb_mask_token, after that POST already went out. Both are asked for here, before it, by the
+    # newer of the two: a lib that defines kb_api_status_var defines the other. No other field
+    # sub-verb calls either, so gating at main's dispatch would refuse them for an absence they do
+    # not depend on (card#9777).
+    if [[ "$sub" == retype ]] && ! declare -F kb_api_status_var >/dev/null; then
+        _kbc_lib_unruled "field retype" "the conversion" kb_api_status_var undefined
         return 2
     fi
     case "$sub" in
@@ -6991,26 +6996,25 @@ main() {
     # BEFORE the verb runs, so a kbcard beside a lib that predates it refuses having sent nothing,
     # rather than failing at the write with a bare `command not found` after its reads (card#9777).
     #
-    # create-card, move and patch write their stage through kb_stage_write. move-board writes
-    # through it too and unlink masks its answer with kb_mask_token, but both also call
-    # kb_xtrace_off, the newest of the three: a lib that defines it defines the others, so it is
-    # the one asked for. field's own masking call is inside `retype` only, so that one is asked at
+    # create-card, move and patch write their stage through kb_stage_write. Each other arm asks for
+    # the newest function its verb calls: a lib that defines that one defines the older ones. A
+    # function only ONE FORM of a verb calls is asked for by that form (move --card-start,
+    # owner-migrate --apply). field's own is inside `retype` only, so that one is asked at
     # cmd_field's own dispatch, not here — asking here would refuse `field list`/`create`/`delete`/
     # `set-options`, none of which call it, before a request those verbs are free to send.
     case "$cmd" in
         create-card|move|patch)
             declare -F kb_stage_write >/dev/null \
                 || { _kbc_lib_unruled "$cmd" "the write" kb_stage_write undefined; exit 2; } ;;
-        move-board)
-            # It suspends xtrace around the target's token-path (card#11204): beside a lib without
-            # kb_xtrace_off that statement is rc 127 under `set -e`, before any request.
-            # kb_path_shown, which its 401/403 lines call, arrived in the same lib.
+        move-board|archive|delete)
+            # Each suspends xtrace around the card it reads back, after its write: beside a lib
+            # without kb_xtrace_off that statement is rc 127 under `set -e`. kb_path_shown, which
+            # move-board's 401/403 lines call, arrived in the same lib.
             declare -F kb_xtrace_off >/dev/null \
                 || { _kbc_lib_unruled "$cmd" "the write" kb_xtrace_off undefined; exit 2; } ;;
         unlink)
-            # Its mask line calls kb_xtrace_off after the DELETE went out (card#11204).
-            declare -F kb_xtrace_off >/dev/null \
-                || { _kbc_lib_unruled "$cmd" "the delete" kb_xtrace_off undefined; exit 2; } ;;
+            declare -F kb_api_status_var >/dev/null \
+                || { _kbc_lib_unruled "$cmd" "the delete" kb_api_status_var undefined; exit 2; } ;;
     esac
     case "$cmd" in
         create-card) cmd_create_card "$@" ;;

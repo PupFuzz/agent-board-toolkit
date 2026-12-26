@@ -36,6 +36,9 @@
 #          every line a sourced env file holds, so the pair suspends `-v` too.
 #   § 9    A REFUSAL body that echoes the token, under `bash -x` (card#12177): kbcard's move
 #          (kb_api → kb_stage_write → kb_render_refusal_var) and next-dl's claim (resp_excerpt).
+#   § 10   ANY body read through kb_api_status, refusal or success, that echoes the token, under
+#          `bash -x` (card#15847): every kb_api_status_var caller, and every verb that captures the
+#          card witness.
 #
 # WHAT A GREEN RUN DOES NOT COVER — read before citing it:
 #   * § 4 IS A HEURISTIC OVER COMMON SHAPES, NOT A PROOF. The gate on a leak is the `bash -x`
@@ -69,10 +72,14 @@
 #     path is held only by § 6's message rule, which does not look at traces.
 #   * A server that ECHOES the request's Authorization header into its response body (a debug
 #     error page, measured once — card#9301) hands the token back in a body. § 9 holds the
-#     non-2xx body on the two paths it drives. NOT held, and still traced: any body the tool
-#     counts as success (1xx–3xx in promote-released-cards, 2xx in kb_api and next-dl), traced
-#     where it is printed and captured; and EVERY body kb_api_status returns, refusals included, since it crosses on
-#     stdout the same way (its callers: `grep -n 'kb_api_status ' bin/`).
+#     non-2xx body on the two paths it drives, § 10 the refusal and success bodies on the paths it
+#     drives. NOT held, and still traced:
+#       - any body the tool counts as success (1xx–3xx in promote-released-cards, 2xx in kb_api and
+#         next-dl), where it is printed and captured;
+#       - a single value read out of a § 10 body (a stage, a tag list, a field definition), at the
+#         assignment that keeps it: the body and the whole card object are held, not each value;
+#       - a kb_api_status call a vendored caller captures itself, at that caller's own assignment.
+#         No tool here does; kb_api_status_var is the form that traces nothing.
 #   * The standalone bins that cannot source the lib — promote-released-cards, card-completeness,
 #     agent-board-toolkit-runtime-check — suspend xtrace by hand (`case $- in *x*) V=x; set +x`),
 #     which § 4 reads as a region. The `bash -x` legs of the first two live in their own selftests
@@ -1085,7 +1092,7 @@ _x9_leg() {
     bash -x "$bin" "$@" >"$TMP/x9.all" 2>&1 || rc_x=$?
     n="$({ grep -oF "$TOK" "$TMP/x9.all" || true; } | wc -l | tr -d ' ')"
     eq "$label: the token appears 0 times in the traced run's stdout+stderr" "0" "$n"
-    eq "$label: control — the refusal was rendered, token masked" "true" "$(_contains "$needle" "$TMP/x9.all")"
+    eq "$label: control — the answer was read (its line was printed, any token in it masked)" "true" "$(_contains "$needle" "$TMP/x9.all")"
     eq "$label: control — tracing resumed after the capture: \`$call\` is traced" "true" \
         "$(grep -qxE "\\++ $call" "$TMP/x9.all" && echo true || echo false)"
     eq "$label: the traced run exits as the plain one does ($rc_plain)" "$rc_plain" "$rc_x"
@@ -1097,7 +1104,201 @@ eq "kbcard move: control — the PATCH was really sent" "true" \
 _x9_leg "next-dl claim" 'Response: {"message":"Unauthenticated.","headers":{"Authorization":"Bearer ***"}}' \
     'resp_excerpt body' "$ROOT/bin/next-dl" --board dev
 eq "next-dl claim: control — the claim was really sent" "1" "$(kb_stub_count POST /boards/42/dl-sequence/claim.json)"
-unset -f _x9_leg
-unset X9_ECHO
+
+echo "== § 10. a body read through kb_api_status is not traced, refusal or success (card#15847) =="
+# The same echoing server, on the paths that read a status AND a body: kb_api_status_var's callers,
+# and the card witness every confirmed write is re-read through. Each leg is _x9_leg, whose <call>
+# is the capture's own trace line, so a run that never reached the request cannot pass. The token
+# sits inside `.data` as well as beside it, so a success leg also holds the card object the witness
+# prints. Bodies read through kb_api are clean here: a 2xx one IS traced (file header).
+kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_PRIORITIZED=49' \
+    'export KB_STAGE_IN_PROGRESS=84'
+kb_stub_board_config other 43 'export KB_STAGE_BACKLOG=58'
+printf '%s\n' "$TOK" > "$KB_STUB_TOKEN_FILE"
+jq -cn --arg h "$KB_STUB_HOST" '{project: "acme", roster: [{name: "builder", kanban_user_id: {($h): 7}}]}' > "$TMP/coord.json"
+export COORD_CONFIG="$TMP/coord.json" COORD_AGENT=builder
+# _x10_card <overrides> — a 200 whose card, and whose envelope, carry the echoed token.
+_x10_card() {
+    printf '200\n'
+    jq -cn --arg t "Bearer $TOK" --argjson over "$1" '
+        {data: ({id: 505, name: "probe", board_id: 42, workflow_stage_id: 48, card_type_id: null,
+                 swimlane_id: null, tags: [], comments: [], echo: $t} + $over), echo: $t}'
+}
+export X10_READ X10_WITNESS X10_ASSIGN X10_COMMENT X10_CONVERT X10_REGISTER
+export X10_401=$'401\n'"$X9_ECHO" X10_403=$'403\n'"$X9_ECHO" X10_422=$'422\n'"$X9_ECHO"
+_x10_reset() {
+    X10_READ="$(_x10_card '{}')"; X10_WITNESS="$X10_READ"
+    X10_ASSIGN="$X10_READ"; X10_COMMENT="$X10_READ"
+    X10_CONVERT="$X10_401"; X10_REGISTER="$X10_422"
+}
+kb_stub_route() {
+    local type=number
+    case "$1 $2" in
+        "GET "*/tasks/505.json\?trashed=1)  printf '%s' "$X10_WITNESS" ;;
+        "GET "*/tasks/505.json)             printf '%s' "$X10_READ" ;;
+        "GET "*/tasks/search.json*)
+            printf '200\n{"data":[{"id":505,"name":"probe","workflow_stage_id":48,"assigned_user_id":null,"tags":["owner:acme/builder"]}],"meta":{"total":1,"last_page":1}}' ;;
+        "PATCH "*/tasks/505.json)
+            if [[ "$3" == *assigned_user_id* ]]; then printf '%s' "$X10_ASSIGN"
+            else printf '200\n{"data":{"id":505,"name":"probe","workflow_stage_id":84}}'; fi ;;
+        "POST "*/tasks/505/comments.json)   printf '%s' "$X10_COMMENT" ;;
+        "POST "*/tasks/505/move-board.json|"POST "*/tasks/505/force-delete.json)
+            printf '200\n{"data":{"id":505}}' ;;
+        "DELETE "*/task_links/9.json)       printf '%s' "$X10_403" ;;
+        "POST "*/custom_fields/91/change-type.json) printf '%s' "$X10_CONVERT" ;;
+        "POST "*/boards/42/custom_fields.json)      printf '%s' "$X10_REGISTER" ;;
+        "GET "*/boards/42/custom_fields.json)
+            [[ "$X10_CONVERT" == 200* && "$(kb_stub_count POST /change-type.json)" != 0 ]] && type=string
+            printf '200\n{"data":[{"id":91,"board_id":42,"key":"probe","label":"Probe","type":"%s","options":null}]}' "$type" ;;
+    esac
+}
+export -f kb_stub_route kb_stub_count kb_stub_lines
+X10_MASKED='server said: {"message":"Unauthenticated.","headers":{"Authorization":"Bearer ***"}}'
+# _x10_call <method> <path-ere> — the capture's trace line, whichever variables it fills.
+_x10_call() { printf 'kb_api_status_var [^ ]+ [^ ]+ %s %s( .*)?' "$1" "$2"; }
+X10_CARD="$(_x10_call GET /tasks/505.json)"
+X10_CLAIM="$(_x10_call PATCH /tasks/505.json)"
+X10_TYPE="$(_x10_call POST /custom_fields/91/change-type.json)"
+
+_x10_reset; X10_ASSIGN="$X10_401"
+_x9_leg "owner-migrate, refused assignment" "card 505 NOT assigned — HTTP 401, $X10_MASKED" "$X10_CLAIM" \
+    "$KBC" --board dev owner-migrate --apply
+_x10_reset; X10_WITNESS="$(_x10_card '{"assigned_user_id":7}')"
+_x9_leg "owner-migrate, success bodies" '"assigned": 1' "$X10_CLAIM" "$KBC" --board dev owner-migrate --apply
+
+_x10_reset; X10_READ="$X10_403"
+_x9_leg "move --card-start, refused read" 'the card could NOT be read (HTTP 403)' "$X10_CARD" \
+    "$KBC" --board dev move --task 505 --column in_progress --card-start
+_x10_reset; X10_ASSIGN="$X10_401"
+_x9_leg "move --card-start --stamp-owner, card read then refused claim" \
+    "HTTP 401, $X10_MASKED" "$X10_CARD" \
+    "$KBC" --board dev move --task 505 --column in_progress --card-start --stamp-owner
+_x10_reset; X10_READ="$(_x10_card '{"assigned_user_id":9}')"
+X10_WITNESS="$(_x10_card '{"assigned_user_id":7}')"; X10_COMMENT="$X10_403"
+_x9_leg "--stamp-owner takeover, refused comment" "HTTP 403, $X10_MASKED" \
+    "$(_x10_call POST /tasks/505/comments.json)" "$KBC" --board dev move --task 505 --column in_progress --stamp-owner
+X10_COMMENT="$(_x10_card '{"id":13}')"
+X10_WITNESS="$(_x10_card '{"assigned_user_id":7,"comments":[{"id":13}]}')"
+_x9_leg "--stamp-owner takeover, success bodies" 'owner comment 13 on' \
+    "$(_x10_call POST /tasks/505/comments.json)" "$KBC" --board dev move --task 505 --column in_progress --stamp-owner
+X10_WITNESS="$X10_403"
+_x9_leg "--stamp-owner, refused read-back" 'owner assignment UNVERIFIED on' "$X10_CLAIM" \
+    "$KBC" --board dev move --task 505 --column in_progress --stamp-owner
+
+_x10_reset
+X10_READ=$'200\n{"data":{"id":505,"linked_tasks":[{"id":506,"task_link_id":9,"relation_type":"blocks","direction":"outgoing"}],"linked_tasks_truncated":false}}'
+_x9_leg "unlink, refused delete" "$X10_MASKED" "$(_x10_call DELETE /task_links/9.json)" \
+    "$KBC" --board dev unlink --link-id 9 --on 505
+
+_x10_reset
+_x9_leg "field retype, refused" '"Authorization":"Bearer ***"' "$X10_TYPE" \
+    "$KBC" --board dev field retype --field probe --to string
+X10_CONVERT=$'422\n'"$(jq -cn --arg t "Bearer $TOK" '{message: "refs move", echo: $t, meta: {offender_count: 1,
+    offenders: [{task_id: 505, category: "ref_impact", reason: "moves", value: "1"}], ref_impact_task_ids: [505]}}')"
+_x9_leg "field retype, acknowledged and refused again" '1 card value(s) block this conversion' "$X10_TYPE" \
+    "$KBC" --board dev field retype --field probe --to string --accept-ref-impact
+_x10_converted() {
+    printf '200\n'
+    jq -cn --arg t "Bearer $TOK" --argjson meta "$1" '
+        {data: {id: 91, key: "probe", label: "Probe", type: "string", options: null, echo: $t}, meta: $meta, echo: $t}'
+}
+X10_CONVERT="$(_x10_converted '{"from_type":"number","to_type":"string","converted_task_count":1}')"
+_x9_leg "field retype, success body" 'converted number -> string' "$X10_TYPE" \
+    "$KBC" --board dev field retype --field probe --to string
+X10_CONVERT="$(_x10_converted null)"
+_x9_leg "field retype, success body carrying no conversion" 'nothing could be read out of its body' "$X10_TYPE" \
+    "$KBC" --board dev field retype --field probe --to string
+
+_x10_reset
+_x9_leg "dl-a1-register-field, refused registration" \
+    'The response body was: {"message":"Unauthenticated.","headers":{"Authorization":"Bearer ***"}}' \
+    "$(_x10_call POST /boards/42/custom_fields.json)" "$ROOT/bin/dl-a1-register-field" --board dev
+
+# The verbs that capture the witness object, which is a whole card. They run that call untraced, so
+# <call> here is the ruling on its rc, the first line traced after it, and the request is counted.
+X10_RULED='\[\[ [01] -eq 3 \]\]'
+_x10_witnessed() { eq "$1: control — the card was re-read" "$2" "$(kb_stub_count GET '/tasks/505.json?trashed=1')"; }
+_x10_reset; X10_WITNESS="$(_x10_card '{"archived_at":"t","deleted_at":"t"}')"
+X10_READ=$'200\n{"data":{"id":505,"name":"probe","board_id":42,"workflow_stage_id":48,"tags":[]}}'
+_x9_leg "archive, read-back" 'task 505 archived' "$X10_RULED" "$KBC" --board dev archive --task 505 --force
+_x10_witnessed "archive" 1
+_x9_leg "delete, read-back" 'task 505 soft-deleted' "$X10_RULED" "$KBC" --board dev delete --task 505
+_x10_witnessed "delete" 1
+_x9_leg "delete --hard, card still there" 'STILL READABLE' "$X10_RULED" \
+    "$KBC" --board dev delete --task 505 --hard --yes
+_x10_witnessed "delete --hard" 2
+_x10_reset
+_x9_leg "move-board, card read and read-back" 'still re-reads on board 42' "$X10_RULED" \
+    "$KBC" --board dev move-board --task 505 --to-board other --column backlog --yes
+_x10_witnessed "move-board" 2
+
+if command -v git >/dev/null 2>&1; then
+    git init -q "$TMP/bcs-repo"
+    git -C "$TMP/bcs-repo" config kanban.board-id 42
+    export KB_BCS_LOG="$TMP/bcs.log"
+    cd "$TMP/bcs-repo" || exit 1
+    _x10_reset; X10_READ="$X10_403"
+    _x9_leg "board-card-start, refused read" 'the kanban API rejected the token' "$X10_CARD" \
+        "$ROOT/bin/board-card-start" fix/card-505-dl-77-x
+    _x10_reset; X10_WITNESS="$(_x10_card '{"workflow_stage_id":84}')"; X10_ASSIGN="$X10_401"
+    _x9_leg "board-card-start, card read, move read-back, refused claim" "HTTP 401, $X10_MASKED" "$X10_CARD" \
+        "$ROOT/bin/board-card-start" fix/card-505-dl-77-x
+    eq "board-card-start: control — the move was read back and confirmed" "true" \
+        "$(_contains 'In Progress (read back: workflow_stage_id=84)' "$TMP/x9.all")"
+    cd "$ROOT" || exit 1
+    unset KB_BCS_LOG
+else
+    echo "  skip board-card-start (git not on PATH)"
+fi
+
+# IN-PROCESS: what a caller gets back, and its own trace state after each way the call can return.
+# `curl` is a function here, so one arm can be a transfer cut off after part of the body arrived.
+cat > "$TMP/status-var.sh" <<'CHILD'
+set -euo pipefail
+source "$1"
+KB_API="$2"; KB_TOKEN="$3"
+curl() {
+    cat >/dev/null
+    case "$*" in
+        */cut*)   printf 'partial Bearer %s' "$KB_TOKEN"; return 28 ;;
+        */empty*) printf '\n__HTTP__204' ;;
+        */no*)    printf '{"e":"Bearer %s"}\n\n__HTTP__403' "$KB_TOKEN" ;;
+        *)        printf '{"ok":\n"Bearer %s"}\n__HTTP__200' "$KB_TOKEN" ;;
+    esac
+}
+row() {
+    local state=off
+    case $- in *x*) state=on ;; esac
+    printf '%s|%s|%s|%s\n' "$1" "$http" "${body//"$KB_TOKEN"/TOK}" "$state"
+}
+for mode in on off; do
+    if [[ "$mode" == on ]]; then set -x; else set +x; fi
+    KB_HTTP=untouched
+    for path in /yes /no /empty /cut; do
+        http=stale body=stale
+        kb_api_status_var http body GET "$path"
+        { row "$mode$path"; } 2>/dev/null
+    done
+    echo "KB_HTTP=$KB_HTTP"
+    http=direct body=""
+    kb_api_status GET /no >"$4"; row "$mode/direct-no"
+    kb_api_status GET /cut >"$4"; row "$mode/direct-cut"
+done
+CHILD
+rc=0
+bash "$TMP/status-var.sh" "$LIB" "$KB_STUB_API" "$TOK" "$TMP/direct.out" >"$TMP/sv.out" 2>"$TMP/sv.err" || rc=$?
+_x10_rows() {
+    printf '%s\n' "$1/yes|200|{\"ok\":" "\"Bearer TOK\"}|$1" "$1/no|403|{\"e\":\"Bearer TOK\"}|$1" "$1/empty|204||$1" \
+        "$1/cut|000|partial Bearer TOK|$1" "KB_HTTP=untouched" "$1/direct-no|direct||$1" "$1/direct-cut|direct||$1"
+}
+eq "kb_api_status_var: status, body and trace state after a 2xx, a refusal, an empty body and a failed curl" \
+    "0|$(_x10_rows on; _x10_rows off)" "$rc|$(cat "$TMP/sv.out")"
+eq "kb_api_status and kb_api_status_var: no body in the trace" "false" "$(_contains "$TOK" "$TMP/sv.err")"
+eq "control: every traced call is in that trace" "4|2" \
+    "$(grep -cE '^\+ kb_api_status_var http body GET /(yes|no|empty|cut)$' "$TMP/sv.err")|$(grep -cE '^\+ kb_api_status GET /(no|cut)$' "$TMP/sv.err")"
+eq "kb_api_status still prints <http>, a newline and the body" "000|partial Bearer $TOK" "$(paste -sd'|' "$TMP/direct.out")"
+
+unset -f _x9_leg _x10_card _x10_converted _x10_reset _x10_call _x10_rows _x10_witnessed
+unset X9_ECHO ${!X10_@} COORD_CONFIG COORD_AGENT
 
 _summary "xtrace-token-selftest"

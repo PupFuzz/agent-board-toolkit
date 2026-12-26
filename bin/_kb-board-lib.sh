@@ -1450,8 +1450,8 @@ KB_API_RC_TRANSPORT=7
 #                     enumerated, not recalled:
 #                       kbcard                 POST + PATCH
 #                       dl-a0-backfill-triaged PATCH
-#                       dl-a1-register-field   POST + PATCH, and the sole
-#                                              kb_api_status caller
+#                       dl-a1-register-field   POST + PATCH
+#                       board-card-start       PATCH + POST
 #                     (next-dl and adopt-to-dl are not themselves on that list:
 #                     next-dl's dl-sequence claim is a raw curl outside this lib, so
 #                     the knob never reaches it. adopt-to-dl stamps via a `kbcard`
@@ -1543,9 +1543,13 @@ kb_api() {
 #
 # GIVING THIS FUNCTION A NON-ZERO rc TOO WOULD BREAK ITS CALLERS, which is why the one
 # distinction is spelled two ways here rather than one: they capture it with a BARE
-# assignment under `set -e` (`reg_out="$(kb_api_status …)"`, dl-a1-register-field), where
+# assignment under `set -e` (`x="$(kb_api_status …)"`, as kb_api_status_var does), where
 # any non-zero rc kills the script before the status line is ever read. "ALWAYS returns 0"
 # is load-bearing, not incidental.
+#
+# ⛔ `x="$(kb_api_status …)"` TRACES THE BODY under `bash -x`: the capture and the print here run
+# with xtrace suspended, but that assignment is the caller's own line. A server can echo the bearer
+# token into any body (see kb_api), so a caller that keeps the body uses kb_api_status_var.
 kb_api_status() {
     local method="$1" path="$2" body="${3:-}"
     local args=(-sS -g -X "$method" -H "Accept: application/json")
@@ -1555,7 +1559,7 @@ kb_api_status() {
     # covers two of three is just a wrong claim.
     [[ -n "${KB_CURL_MAX_TIME:-}" ]] && args+=(--max-time "$KB_CURL_MAX_TIME")
     [[ -n "$body" ]] && args+=(-H "Content-Type: application/json" --data "$body")
-    local out hdr _kbx
+    local out hdr _kbx _kbb
     # Auth via stdin herestring (-H @- <<<) — token stays out of argv (#3569) + portable
     # (no /dev/fd process-sub dependency that breaks native mingw64 curl, #34). The header is
     # built untraced, as kb_api builds it (card#11204).
@@ -1564,10 +1568,34 @@ kb_api_status() {
     # status line said 000 — two answers to one question, from one call (card#6680).
     kb_xtrace_off _kbx; hdr="$(kb_auth_header "$KB_TOKEN")"; kb_xtrace_restore _kbx
     local t0="${EPOCHREALTIME:-}"
-    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || { KB_HTTP="000"; kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"; printf '000\n%s' "$out"; return 0; }
+    kb_xtrace_off _kbb
+    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || {
+        KB_HTTP="000"; kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"
+        printf '000\n%s' "$out"; kb_xtrace_restore _kbb; return 0
+    }
     KB_HTTP="${out##*__HTTP__}"
     kb_debug_request "$method" "$KB_API" "$path" "$KB_HTTP" "$t0"
     printf '%s\n%s' "$KB_HTTP" "${out%__HTTP__*}"
+    kb_xtrace_restore _kbb
+}
+
+# kb_api_status_var <http-var> <body-var> <method> <path> [body]: kb_api_status, with the status and
+# the body set in the CALLER's two named variables, and the body in no traced word. <body-var> is ""
+# when the answer carried no body; trailing newlines are dropped, as `$(…)` drops them. Returns 0,
+# with the caller's trace state as it was. KB_HTTP is NOT set in the caller, because the request
+# still runs in a `$(…)`: <http-var> is the status.
+#
+# The body is RAW. A caller that passes it on as an ARGUMENT, or assigns a whole object cut out of
+# it, suspends xtrace on that line (`$(kb_xtrace_off; kb_parse_resp "$body" …)`); one that shows it
+# goes through kb_render_refusal_var or kb_mask_token.
+kb_api_status_var() {
+    local _kbas_x _kbas_r _kbas_b=""
+    kb_xtrace_off _kbas_x
+    _kbas_r="$(kb_api_status "${@:3}")"
+    if [[ "$_kbas_r" == *$'\n'* ]]; then _kbas_b="${_kbas_r#*$'\n'}"; fi
+    printf -v "$1" '%s' "${_kbas_r%%$'\n'*}"
+    printf -v "$2" '%s' "$_kbas_b"
+    kb_xtrace_restore _kbas_x
 }
 
 # KB_API_ERR_EXCERPT_MAX — the bound, in BYTES, on the server body kb_render_refusal quotes. The
@@ -1774,15 +1802,15 @@ KB_RC_UNVERIFIED=3
 # allocation floor (docs/DL-COUNTER-RECOVERY.md § Why it strands). The whole point of reading
 # back a hard delete is to tell those two boards apart, and the bare read cannot.
 #
-# kb_api_status, not kb_api, for the reason unlink's DELETE gives: the statuses here are
+# kb_api_status_var, not kb_api, for the reason unlink's DELETE gives: the statuses here are
 # DIFFERENT OUTCOMES — a 404 is this function's answer, a 403 is its refusal — and kb_api
 # collapses both to rc 1 with KB_HTTP stranded in a subshell.
+#
+# The object is a WHOLE card, so it is printed untraced, and a caller that captures it, from here or
+# from kb_confirm_card, suspends xtrace around that assignment (kb_api_status_var says why).
 kb_card_witness() {
-    local task="$1" resp http body data
-    resp="$(kb_api_status GET "/tasks/$task.json?trashed=1")"
-    http="${resp%%$'\n'*}"
-    body=""
-    [[ "$resp" == *$'\n'* ]] && body="${resp#*$'\n'}"
+    local task="$1" http body data _kcw_x
+    kb_api_status_var http body GET "/tasks/$task.json?trashed=1"
     case "$http" in
         404) printf '{"state":"absent","http":"404"}\n'; return 0 ;;
         2*)  : ;;
@@ -1798,12 +1826,15 @@ kb_card_witness() {
     # is, a card crosses that by accreting comments, and exec failing there would report a
     # perfectly readable card as UNMEASURED — rc 3 for a write that landed. A body carrying more
     # than one JSON text yields one line per text, which is not ONE card, so it stays refused.
+    kb_xtrace_off _kcw_x
     data="$(kb_parse_resp "$body" -c --arg h "$http" '.data | select(type == "object") | {state: "present", http: $h, card: .}')"
     [[ -n "$data" && "$data" != *$'\n'* ]] || {
+        kb_xtrace_restore _kcw_x
         echo "$(_kb_prog): the re-read of card $task returned success but no card could be read out of its body — its state is UNMEASURED (nothing was read)" >&2
         return 1
     }
     printf '%s\n' "$data"
+    kb_xtrace_restore _kcw_x
 }
 
 # kb_confirm_card <task> <predicate>: re-read card <task> and RULE on <predicate>, a jq
@@ -1830,9 +1861,11 @@ kb_card_witness() {
 # spliced; board-card-start passes its expected values through the environment instead)
 # — so the diagnostic says whose fault it is rather than describing the board.
 kb_confirm_card() {
-    local task="$1" pred="$2" w jrc=0
-    w="$(kb_card_witness "$task")" || return "$KB_RC_UNVERIFIED"
+    local task="$1" pred="$2" w jrc=0 _kcc_x
+    kb_xtrace_off _kcc_x
+    w="$(kb_card_witness "$task")" || { kb_xtrace_restore _kcc_x; return "$KB_RC_UNVERIFIED"; }
     printf '%s\n' "$w"
+    kb_xtrace_restore _kcc_x
     jq -e "$pred" <<<"$w" >/dev/null 2>&1 || jrc=$?
     case "$jrc" in
         0) return 0 ;;
@@ -2082,7 +2115,7 @@ _kb_owner_render() {
 _kb_owner_warn() { printf '%s\n' "$1" >&2; }
 
 kb_owner_claim() {
-    local task="$1" label="$2" got http body card cur prev="" me who crc=0 cid content
+    local task="$1" label="$2" got http body card cur prev="" me who crc=0 cid content _kbx
     local -a notes=()
     KB_OWNER_NOTE=""
     if ! kb_owner_resolve; then
@@ -2090,12 +2123,10 @@ kb_owner_claim() {
         return 0
     fi
     me="$KB_OWNER_USER_ID"; who="$(_kb_owner_render "$me")"
-    # kb_api_status, not kb_api: the status is the report, and kb_api strands it in a subshell.
-    got="$(kb_api_status GET "/tasks/$task.json")"
-    http="${got%%$'\n'*}"; body=""
-    [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+    # kb_api_status_var, not kb_api: the status is the report, and kb_api strands it in a subshell.
+    kb_api_status_var http body GET "/tasks/$task.json"
     card=""
-    [[ "$http" == 2* ]] && card="$(kb_parse_resp "$body" -c '.data | select(type == "object") | {a: (.assigned_user_id // null), tags: (if (.tags | type) == "array" then .tags else [] end)}')"
+    [[ "$http" == 2* ]] && card="$(kb_xtrace_off; kb_parse_resp "$body" -c '.data | select(type == "object") | {a: (.assigned_user_id // null), tags: (if (.tags | type) == "array" then .tags else [] end)}')"
     if [[ -z "$card" || "$card" == *$'\n'* ]]; then
         KB_OWNER_NOTE="$(_kb_prog): owner NOT assigned on $label — the card could not be read (HTTP $http), so nothing here can say whose claim this would replace; no assignment was written. The card was moved."
         return 0
@@ -2111,9 +2142,7 @@ kb_owner_claim() {
     if [[ -n "$prev" ]]; then
         "${KB_OWNER_WARN:-_kb_owner_warn}" "$(_kb_prog): owner TAKING $label from $prev for $who — a card already held is warned about, then taken, and the holder it replaced is recorded in a card comment"
     fi
-    got="$(kb_api_status PATCH "/tasks/$task.json" "$(jq -cn --argjson u "$me" '{assigned_user_id: $u}')")"
-    http="${got%%$'\n'*}"; body=""
-    [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+    kb_api_status_var http body PATCH "/tasks/$task.json" "$(jq -cn --argjson u "$me" '{assigned_user_id: $u}')"
     case "$http" in
         2*) ;;
         000)
@@ -2126,7 +2155,7 @@ kb_owner_claim() {
     # `me` is a jq-validated positive integer, so splicing it into the predicate is safe. stderr is
     # captured WITH stdout: on rc 0 / 1 kb_confirm_card says nothing on stderr and its stdout is the
     # witness; on rc 3 what it said is the only account of why nothing was measured.
-    got="$(kb_confirm_card "$task" ".card.assigned_user_id == $me" 2>&1)" || crc=$?
+    kb_xtrace_off _kbx; got="$(kb_confirm_card "$task" ".card.assigned_user_id == $me" 2>&1)" || crc=$?; kb_xtrace_restore _kbx
     case "$crc" in
         0) notes+=("$(_kb_prog): owner assigned: $label → $who — read back") ;;
         1)
@@ -2139,11 +2168,9 @@ kb_owner_claim() {
     esac
     if [[ -n "$prev" ]]; then
         content="Claimed by $who through $(_kb_prog); this replaced the previous holder, $prev."
-        got="$(kb_api_status POST "/tasks/$task/comments.json" "$(jq -cn --arg c "$content" '{content: $c}')")"
-        http="${got%%$'\n'*}"; body=""
-        [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+        kb_api_status_var http body POST "/tasks/$task/comments.json" "$(jq -cn --arg c "$content" '{content: $c}')"
         cid=""
-        [[ "$http" == 2* ]] && cid="$(kb_parse_resp "$body" -r '.data.id // empty')"
+        [[ "$http" == 2* ]] && cid="$(kb_xtrace_off; kb_parse_resp "$body" -r '.data.id // empty')"
         if [[ "$http" == 000 ]]; then
             notes+=("$(_kb_prog): owner comment UNVERIFIED on $label — the POST DID NOT COMPLETE (no HTTP status came back), so whether the record of the replaced holder, $prev, is on the card is UNKNOWN. The card IS assigned to $who")
         elif [[ "$http" != 2* ]]; then

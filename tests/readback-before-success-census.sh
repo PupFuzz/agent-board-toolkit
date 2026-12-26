@@ -28,7 +28,7 @@
 # ─────────────────────────── THE PREDICATE, STATED ───────────────────────────
 #
 # UNIT — the CALL SITE. A line in `bin/` that names a mutating HTTP method: the shared lib
-# invoked with one (`kb_api`/`kb_api_status` with POST, PUT, PATCH or DELETE), or a `-X` carrying
+# invoked with one (`kb_api`/`kb_api_status`/`kb_api_status_var` with POST, PUT, PATCH or DELETE), or a `-X` carrying
 # POST, PUT, PATCH, DELETE **or a variable** (`-X "$method"`). Comment lines are excluded and
 # NOTHING ELSE IS — the denominator has no exemption list, which is what lets it equal the
 # predicate exactly. It is re-derived on every run.
@@ -117,7 +117,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 
-MUT_RE='kb_api(_status)?[[:space:]]+(POST|PUT|PATCH|DELETE)|-X[[:space:]]+"?(POST|PUT|PATCH|DELETE|\$)'
+# kb_api_status_var's method follows the two variable names it fills.
+MUT_RE='kb_api(_status)?[[:space:]]+(POST|PUT|PATCH|DELETE)|kb_api_status_var([[:space:]]+[^[:space:]]+){2}[[:space:]]+(POST|PUT|PATCH|DELETE)|-X[[:space:]]+"?(POST|PUT|PATCH|DELETE|\$)'
 # The file-local read owners, by name. They are named rather than pattern-matched because each
 # one IS a read of the mutated subject: the card, the card's links, the board's field index, the
 # board's cards, the by-ref index.
@@ -129,7 +130,7 @@ MUT_RE='kb_api(_status)?[[:space:]]+(POST|PUT|PATCH|DELETE)|-X[[:space:]]+"?(POS
 # tool that had just adopted the read-back as still owing one. It is the READ spelling only: a
 # write through the same wrapper carries `-X PATCH` between the two, so this cannot credit a
 # PATCH as its own confirmation.
-READ_RE='kb_api(_status)?[[:space:]]+GET|api "\$API/tasks/|kb_card_witness|_kbc_link_witness|kb_confirm_card|_kbc_fetch_fields|_kbc_field_populated|fetch_board_cards|by_ref_state'
+READ_RE='kb_api(_status)?[[:space:]]+GET|kb_api_status_var([[:space:]]+[^[:space:]]+){2}[[:space:]]+GET|api "\$API/tasks/|kb_card_witness|_kbc_link_witness|kb_confirm_card|_kbc_fetch_fields|_kbc_field_populated|fetch_board_cards|by_ref_state'
 
 # _classify <file> <line> — prints "<scope>\t<verdict>\t<emits>" for one call site.
 # <verdict> is CONFIRMED or CANDIDATE; <emits> is stdout / stderr-only / silent, the R3 attribute.
@@ -194,7 +195,7 @@ _control() {
     # by name: its confirming read lives in its caller, so the classifier must report the
     # primitive as a candidate. Flip the classifier to CONFIRMED-by-default and this reds.
     f="bin/kbcard"
-    ln="$(_ctl_line "$f" '^[[:space:]]*kb_api_status POST "/custom_fields/\$1/change-type\.json"')" || {
+    ln="$(_ctl_line "$f" '^[[:space:]]*kb_api_status_var "\$1" "\$2" POST "/custom_fields/\$3/change-type\.json"')" || {
         echo "control: LEG 1's anchor (the change-type POST in $f) no longer matches exactly one line — the control cannot address the site it exists to classify" >&2
         return 1
     }

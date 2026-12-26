@@ -143,7 +143,7 @@ _bcs_verdict() {
 # Reads KB_API / KB_TOKEN (pinned once above, before the first call).
 _bcs_patch() {
     local cid="$1" json="$2" field="$3" want="$4" okmsg="$5" failreason="$6"
-    local http pred proj w crc=0 errf why got detail=""
+    local http pred proj w crc=0 errf why got detail="" _bcs_wx
     BCS_WRITE=failed
     # The write is the lib's kb_stage_write (card#9777), so a refusal carries the server's own
     # token-masked explanation, not a bare status. Its stderr is CAPTURED rather than discarded:
@@ -173,7 +173,7 @@ _bcs_patch() {
     # The witness's own diagnostic says WHY a re-read measured nothing; it is captured so the
     # durable log carries it, not only a stderr the installed hook discards.
     errf="$(mktemp 2>/dev/null)" || errf=/dev/null
-    w="$(BCS_WANT="$want" kb_confirm_card "$cid" "$pred" 2>"$errf")" || crc=$?
+    kb_xtrace_off _bcs_wx; w="$(BCS_WANT="$want" kb_confirm_card "$cid" "$pred" 2>"$errf")" || crc=$?; kb_xtrace_restore _bcs_wx
     why=""; [ "$errf" = /dev/null ] || { why="$(tr '\n' ' ' <"$errf")"; rm -f "$errf"; }
     case "$crc" in
         0)  got="$(jq -c "$proj" <<<"$w" 2>/dev/null)"
@@ -796,14 +796,25 @@ else
     via_cardid=1
 fi
 
+# _bcs_unruled <function> <rc>: skip, naming the lib function that gave none of its answers.
+# <rc> `undefined` is a function found MISSING WITHOUT CALLING IT (declare -F), for a lib symbol
+# whose absence no rc can report in time. The sibling of kbcard's _kbc_lib_unruled, whose header
+# carries the same rule for the same class; the WORDING stays here because this hook's reader is a
+# durable log rather than a terminal.
+_bcs_unruled() {
+    local said="returned rc $2, which is not one of its answers (rc 127: the"
+    [ "$2" = undefined ] && said="is not defined (the"
+    bcs_skip "card #$cid ($label): $1 $said _kb-board-lib.sh beside this hook predates it — re-vendor it with this hook), so nothing was written"
+}
+
 # Fetch the card; read its current stage AND board. The board-match guard bounds
 # the card-id path — a bare number can only move a card on the repo's own board.
-# kb_api_status returns "<http>\n<body>" and always yields a clean status (a curl transport
-# failure → "000"), so the caller can still tell a 404 (no such card) from a 401/403 (bad/scoped
-# token) from an unreachable host — the distinction the local `-fsS` read would have collapsed.
-resp="$(kb_api_status GET "/tasks/$cid.json")"
-http="${resp%%$'\n'*}"
-card="${resp#*$'\n'}"
+# kb_api_status_var always yields a clean status (a curl transport failure → "000"), so the caller
+# can still tell a 404 (no such card) from a 401/403 (bad/scoped token) from an unreachable host —
+# the distinction the local `-fsS` read would have collapsed.
+# The body may echo the token this hook sent, so each line below that expands $card is untraced.
+declare -F kb_api_status_var >/dev/null 2>&1 || _bcs_unruled kb_api_status_var undefined
+kb_api_status_var http card GET "/tasks/$cid.json"
 if [ "$http" != "200" ]; then
     # Attribute the failure to its ACTUAL cause. Only a 404 means the card isn't there.
     case "$http" in
@@ -813,8 +824,8 @@ if [ "$http" != "200" ]; then
         *) bcs_skip "card #$cid could not be read — the kanban API returned HTTP $http; the card was NOT confirmed missing" ;;
     esac
 fi
-cur="$(printf '%s' "$card" | jq -r '.data.workflow_stage_id // empty' 2>/dev/null)"
-cbd="$(printf '%s' "$card" | jq -r '.data.board_id // empty' 2>/dev/null)"
+cur="$(kb_xtrace_off; printf '%s' "$card" | jq -r '.data.workflow_stage_id // empty' 2>/dev/null)"
+cbd="$(kb_xtrace_off; printf '%s' "$card" | jq -r '.data.board_id // empty' 2>/dev/null)"
 if [ -z "$cur" ]; then
     # The resolved id is not a real card (a 404, or a 200 whose body has no stage). For a DL
     # path this is unreachable (the fetch was board-scoped and matched); for the card-id path
@@ -866,14 +877,6 @@ _bcs_verdict resolved "$cid" "card #$cid ($label)"
 # body) proceeds as it always has: it cannot arise here, the empty-stage exit above having left.
 # The stage verdict is asked HERE, before the dl_number stamp, for the same reason: it is pure, and
 # the stamp must not land when the verdict cannot be had.
-# <rc> `undefined` is a function found MISSING WITHOUT CALLING IT (declare -F), for a lib symbol
-# whose absence no rc can report in time. The sibling of kbcard's _kbc_lib_unruled, whose header
-# carries the same rule for the same class; the WORDING stays here for the reason above.
-_bcs_unruled() {
-    local said="returned rc $2, which is not one of its answers (rc 127: the"
-    [ "$2" = undefined ] && said="is not defined (the"
-    bcs_skip "card #$cid ($label): $1 $said _kb-board-lib.sh beside this hook predates it — re-vendor it with this hook), so nothing was written"
-}
 # ⛔ kb_confirm_card IS ASKED FOR HERE, BEFORE ANY WRITE, and by definedness rather than by a call
 # (a call costs a GET). It is called AFTER the PATCH (_bcs_patch), which is why the rc tests
 # below cannot cover it and why a preflight is the only place it fits: beside an older lib
@@ -890,7 +893,7 @@ _bcs_unruled() {
 declare -F kb_confirm_card >/dev/null 2>&1 || _bcs_unruled kb_confirm_card undefined
 declare -F kb_stage_write >/dev/null 2>&1 || _bcs_unruled kb_stage_write undefined
 declare -F kb_owner_claim >/dev/null 2>&1 || _bcs_unruled kb_owner_claim undefined
-_bcs_pin=0; kb_card_pinned "$card" || _bcs_pin=$?
+_bcs_pin=0; kb_xtrace_off _bcs_x; kb_card_pinned "$card" || _bcs_pin=$?; kb_xtrace_restore _bcs_x
 case "$_bcs_pin" in
     0) bcs_skip "card #$cid ($label) is pinned (block_reason/no-automove) — auto-move refused" ;;
     1|2) ;;
@@ -913,7 +916,7 @@ esac
 # stamp), but AFTER the pinned/opt-out guard — a hands-off card gets no automated
 # write at all. Fail-soft — never blocks.
 if [ "$via_cardid" = 1 ] && [ -n "$dl" ]; then
-    curdl="$(printf '%s' "$card" | jq -r '.data.payload.dl_number // empty' 2>/dev/null)"
+    curdl="$(kb_xtrace_off; printf '%s' "$card" | jq -r '.data.payload.dl_number // empty' 2>/dev/null)"
     # The SAME reader rule as the selection above (KB_JQ_REF_CANON), for the same reason one
     # property over: this comparison used to take the FIRST digit run, so a card stamped
     # "1.5" on a DL-1 branch compared EQUAL and the conflict warning was suppressed (card#7592).
@@ -921,7 +924,7 @@ if [ "$via_cardid" = 1 ] && [ -n "$dl" ]; then
     # so the cost was never a bad write, it was the operator not being told that the card
     # holds a value no correlating tool can read. It now answers "" for such a stamp, which
     # can never equal a DL ($dl is kb_dl_num-validated, so >= 1), and the warning fires.
-    curdl_num="$(printf '%s' "$card" | jq -r "$KB_JQ_REF_CANON"'.data.payload.dl_number | norm' 2>/dev/null)"
+    curdl_num="$(kb_xtrace_off; printf '%s' "$card" | jq -r "$KB_JQ_REF_CANON"'.data.payload.dl_number | norm' 2>/dev/null)"
     if [ -z "$curdl" ]; then
         want="$(kb_dl_canon "$dl" 2>/dev/null || true)"
         if [ -n "$want" ]; then
