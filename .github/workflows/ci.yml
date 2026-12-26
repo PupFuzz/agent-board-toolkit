@@ -39,7 +39,16 @@ jobs:
         # (e.g. bin/*.py shims) are filtered out — shellcheck cannot parse them
         # (SC1071); they are syntax-checked in the python-shims step below. So are
         # the JSON data files (bin/_card-text-rules.json), which kbcard-selftest parses.
-        run: ./bin/_shellcheck-pinned -S error $(find bin hooks -maxdepth 1 -type f ! -name '*.py' ! -name '*.json'; find tests -maxdepth 1 -type f -name '*.sh')
+        #
+        # One file per process, largest first, one process per processor: the largest file alone is
+        # a good part of the work. `-x` because shellcheck otherwise follows a sourced file only when
+        # it is on the same command line. xargs fails when any call fails or is killed.
+        run: |
+          set -o pipefail
+          files="$(find bin hooks -maxdepth 1 -type f ! -name '*.py' ! -name '*.json' && find tests -maxdepth 1 -type f -name '*.sh')"
+          [ -n "$files" ] || { echo "::error::found no shell file to check"; exit 1; }
+          printf '%s\n' "$files" | xargs -d '\n' ls -S \
+            | xargs -d '\n' -n 1 -P "$(nproc)" ./bin/_shellcheck-pinned -S error -x
       - name: python shims compile clean
         # `compile()` — NOT `py_compile`, and NOT `ast.parse` (card#7207).
         #

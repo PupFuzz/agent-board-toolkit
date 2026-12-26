@@ -33,8 +33,9 @@
 #
 # WHAT A GREEN RUN HERE DOES NOT PROVE: that 0.9.0 is the RIGHT pin. That is a decision recorded in
 # `.shellcheck-version` with its measurement; this file holds the mechanism, not the choice. It also
-# says nothing about the gate's severity or file population, which stay in ci.yml where the call
-# sites own them.
+# says nothing about the gate's severity, which stays in ci.yml where the call sites own it. Leg 4
+# runs ci.yml's step over planted trees with a stub analyser: every file is handed over once, and a
+# finding, a killed analyser and an empty tree each fail the step.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -293,5 +294,48 @@ eq "the acceptable PATH binary did NOT run" "false" "$(has "RAN $FAKEV" "$(cat "
 _wrap "$TMP/pin-noversion" "$TMP/cache-i" "$TMP/path-good" -S error x.sh
 eq "rc 9 when the pin file declares no version" "9" "$WRC"
 eq "the refusal names the missing version line" "true" "$(has "declares no 'version" "$(cat "$TMP/e")")"
+
+# ---------------------------------------------------------------------------
+# Leg 4 — the step of ci.yml that checks the tree, over planted trees with a stub analyser.
+# ---------------------------------------------------------------------------
+echo "== leg 4: the shellcheck step covers every file and fails when any part of it does =="
+SWEEP="$(python3 - "$WORKFLOWS/ci.yml" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))['jobs']['shellcheck']['steps']
+sys.stdout.write(''.join(s['run'] for s in steps if s.get('name') == 'shellcheck bin/, hooks/ and tests/'))
+PY
+)"
+eq "the step was extracted from ci.yml" "true" "$([[ -n "$SWEEP" ]] && echo true || echo false)"
+
+# The stub logs the file it was handed and answers by that file's content.
+TREE="$TMP/tree"
+mkdir -p "$TREE/bin" "$TREE/hooks" "$TREE/tests"
+cat > "$TREE/bin/_shellcheck-pinned" <<'EOF'
+#!/usr/bin/env bash
+f="${!#}"
+printf '%s\n' "$f" >> ran.log
+case "$(cat "$f")" in FINDING) exit 1 ;; CRASH) kill -KILL $$ ;; esac
+EOF
+chmod +x "$TREE/bin/_shellcheck-pinned"
+for f in bin/a bin/b hooks/c tests/d.sh tests/e.sh; do echo clean > "$TREE/$f"; done
+echo no > "$TREE/bin/shim.py"; echo no > "$TREE/tests/notes.md"
+
+# _sweep — run the step in $TREE under the runner's default flags; its rc in SRC.
+_sweep() { rm -f "$TREE/ran.log"; SRC=0; ( cd "$TREE" && bash -e -c "$SWEEP" ) >"$TMP/sweep.out" 2>&1 || SRC=$?; }
+
+_sweep
+eq "a clean tree passes" "0" "$SRC"
+eq "each shell file is checked once, and nothing else is" \
+   "bin/_shellcheck-pinned bin/a bin/b hooks/c tests/d.sh tests/e.sh" "$(LC_ALL=C sort "$TREE/ran.log" | paste -sd' ')"
+for f in bin/a tests/e.sh; do
+    for fault in FINDING CRASH; do
+        echo "$fault" > "$TREE/$f"; _sweep; echo clean > "$TREE/$f"
+        eq "a $fault in $f alone fails the step" "true" "$([[ "$SRC" -ne 0 ]] && echo true || echo false)"
+    done
+done
+mv "$TREE/hooks" "$TREE/hooks.gone"; _sweep; mv "$TREE/hooks.gone" "$TREE/hooks"
+eq "a directory that is gone fails the step" "true" "$([[ "$SRC" -ne 0 ]] && echo true || echo false)"
+rm "$TREE"/bin/* "$TREE"/hooks/* "$TREE"/tests/*; _sweep
+eq "an empty file list fails the step, and says so" "1 true" "$SRC $(has 'found no shell file' "$(cat "$TMP/sweep.out")")"
 
 _summary shellcheck-pin-selftest
