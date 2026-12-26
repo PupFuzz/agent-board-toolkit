@@ -299,7 +299,7 @@ jobs:
       - name: Run the action's run step on an empty token (must refuse AT THE TOKEN GUARD)
         # THE FAILURE DIRECTION. It cannot go through `uses:`: the failing step would fail this
         # job, and the `continue-on-error` key that used to absorb it is refused by
-        # `continue-on-error-guard.yml` with no exemption (card#9022). So the action's SHIPPED
+        # `continue-on-error-guard.yml` unless a cited ruling marks the step report-only. So the action's SHIPPED
         # run step — read from promote/action.yml, not copied — runs under the runner's bash
         # flags with the env the action builds from these inputs (tests/_composite-step-run.sh
         # states exactly what it stands in for and what it does not). With an empty token it must
@@ -423,7 +423,7 @@ jobs:
         # would make every release look tagged. An unresolvable --after is refused at rc 2 by the
         # script with no network access. It cannot go through `uses:` — the failing step would
         # fail this job, and the `continue-on-error` key that used to absorb it is refused by
-        # `continue-on-error-guard.yml` with no exemption (card#9022) — so the action's SHIPPED
+        # `continue-on-error-guard.yml` unless a cited ruling marks the step report-only — so the action's SHIPPED
         # run step, read from release-tag-check/action.yml, runs under the runner's bash flags
         # with the env the action builds from these inputs (tests/_composite-step-run.sh states
         # what it stands in for and what it does not). Asserted: rc 2 AND the refusal naming
