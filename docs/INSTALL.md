@@ -94,6 +94,12 @@ command -v kbcard    # -> /home/<you>/.local/bin/kbcard  (a symlink into ~/agent
 > refreshes the installed tools — you MUST re-run the loop above after **every** toolkit
 > upgrade, or your on-PATH tools silently keep running the old version (a peer's Windows
 > adopter hit exactly this verifying v0.13.0; it has re-occurred on every bump since).
+> **A copies install also needs the toolkit's `hooks` folder beside the folder that holds the
+> tools**, and that folder must be copied again after every upgrade like the tools. Without it
+> `install-board-hooks` run from `PATH` stops at `hook source missing`, and the line it gives you
+> for a committed hook runs nothing. For tools in `~/.local/bin`:
+> `mkdir -p ~/.local/hooks && cp ~/agent-board-toolkit/hooks/* ~/.local/hooks/`. The tools' folder
+> must be named `bin` for this to work.
 > The same applies to a **pinned second checkout/worktree** topology (symlinks pointing at a
 > checkout detached at a release tag): the pin does not advance with the dev clone. In both
 > topologies, when verifying a fix or a security advisory, **inspect what `~/.local/bin`

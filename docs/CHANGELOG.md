@@ -21,6 +21,8 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
+- **card#15783** — **The line `install-board-hooks` tells you to add to a committed hook now works on every clone (#554).** When `core.hooksPath` is inside the work tree it printed a line with the full path of the toolkit on your machine. Once committed, that path was missing on other clones and CI runners, and git refused every push there. It now prints one line for `post-checkout` and one for `pre-push`. Each finds the toolkit through `board-card-start` on `PATH`, and does nothing where it finds no toolkit hook. If that is so on the host you run the installer on, it says so and prints the remedy.
+  - **Upgrade:** if a committed hook holds the old line (`exec "/…/hooks/pre-push" "$@"`), run `install-board-hooks <repo>` and replace it with the line it prints. **If your tools on `PATH` are copies** (the default on Windows/MSYS), first copy the toolkit's `hooks` folder beside the folder that holds them, or the new line runs nothing: `mkdir -p ~/.local/hooks && cp ~/agent-board-toolkit/hooks/* ~/.local/hooks/` for tools in `~/.local/bin`. Repeat that after every upgrade, as for the tools.
 - **card#15747** — **`dependabot-deploy-reconcile` now gives the true reason when a repository has security alerts but none of them is fixed.** It said "the filter, not the repository, produced the empty population", which sent the reader to look for a fault in the query. It now says how many alerts there are, that none is fixed, and how many are open, dismissed and auto-dismissed. When it refuses and its exit code (1) are unchanged.
   - **Upgrade:** none. A script that matches the old sentence on stderr must match the new one.
 
