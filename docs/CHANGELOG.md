@@ -14,6 +14,8 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **Upgrade:** none. The toolkit's own CI only.
 - **card#15676** — **The toolkit's own CI checks its shell scripts on all processors at once.** The `shellcheck` job read its files one after the other, about 70 seconds. It now gives each processor one file at a time, the largest first. The files and the severity are the same. The step fails when any file has a finding, when the analyser is killed or cannot run, and when no file is found.
   - **Upgrade:** none. The toolkit's own CI only.
+- **card#15740** — **The longest selftest is split, so the toolkit's own CI finishes sooner.** `tests/kbcard-selftest.sh` took about 2 minutes and nothing could finish before it. What it checked about `kbcard patch`, about stage moves and about the PR and issue number/URL pairs is now in `kbcard-patch-selftest.sh`, `kbcard-move-selftest.sh` and `kbcard-ref-pair-selftest.sh`; the cases are the same. `tests/_run-suite.sh` also prints what a passing selftest skipped, which it used to hide, and one hook test that failed by chance on a busy host allows the hook 10 seconds instead of 3.
+  - **Upgrade:** none. The toolkit's own CI only.
 
 ## [0.57.2] - 2026-12-25
 

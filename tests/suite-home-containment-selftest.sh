@@ -62,6 +62,20 @@ eq "writing under TMPDIR passes" "0" "$RC"
 eq "…and is listed as run" "true" "$(has 'ok ' "$OUT")"
 eq "…without its output" "false" "$(has 'chatter' "$OUT")"
 
+echo "== what a passing selftest skipped is printed, and nothing else of its output =="
+suite_over skips <<'FIXTURE'
+echo "  skip (git not on PATH)"
+printf '  SKIP  no such locale\n' >&2
+printf '  --   SKIPPED the unreadable arm\n'
+echo "  ok   a skipped card is counted"
+echo "== skipping is not a notice in a heading =="
+FIXTURE
+eq "it still passes" "0" "$RC"
+eq "…with each notice printed" "true true true" \
+   "$(has 'skip (git not on PATH)' "$OUT") $(has 'SKIP  no such locale' "$OUT") $(has 'SKIPPED the unreadable arm' "$OUT")"
+eq "…and no other line that mentions skipping" "false false" \
+   "$(has 'a skipped card' "$OUT") $(has 'not a notice' "$OUT")"
+
 echo "== a run that measured nothing is not a pass =="
 mkdir -p "$TMP/empty"
 RC=0; OUT="$(bash "$HERE/_run-suite.sh" --tests-dir "$TMP/empty" 2>&1)" || RC=$?

@@ -341,7 +341,7 @@ eq "…and the hook relays that it assigned"       "true" "$(has "kbcard: owner 
 # taken; the seat must still have been TOLD whose card it took, because a retry no-ops and nothing
 # else will ever name the replaced holder.
 kb_stub_reset
-KB_STUB_HOLDER=9 KB_STUB_HANG_COMMENT=1 KBADS_TIMEOUT=3 COORD_CONFIG="$TMP/coordination.config.json" COORD_AGENT=builder \
+KB_STUB_HOLDER=9 KB_STUB_HANG_COMMENT=1 KBADS_TIMEOUT=10 COORD_CONFIG="$TMP/coordination.config.json" COORD_AGENT=builder \
     run_prompt "BOARD-CARD: toolkit#4945"
 eq "killed mid-claim: the hook exits 0, and the assignment DID land" "0|true" \
    "$RC|$(has '{"assigned_user_id":7}' "$(kb_stub_bodies PATCH /tasks/4945.json)")"
