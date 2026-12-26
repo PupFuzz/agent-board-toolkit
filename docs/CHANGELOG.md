@@ -16,6 +16,8 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **Upgrade:** none. The toolkit's own CI only.
 - **card#15740** — **The longest selftest is split, so the toolkit's own CI finishes sooner.** `tests/kbcard-selftest.sh` took about 2 minutes and nothing could finish before it. What it checked about `kbcard patch`, about stage moves and about the PR and issue number/URL pairs is now in `kbcard-patch-selftest.sh`, `kbcard-move-selftest.sh` and `kbcard-ref-pair-selftest.sh`; the cases are the same. `tests/_run-suite.sh` also prints what a passing selftest skipped, which it used to hide, and one hook test that failed by chance on a busy host allows the hook 10 seconds instead of 3.
   - **Upgrade:** none. The toolkit's own CI only.
+- **card#15679** — **After a merge to `dev`, the toolkit's own CI does not repeat tests that the pull request already passed on exactly the same files.** Each merge cost about 25 minutes of machine time for an answer already known. `tests/_already-green.sh` skips the tests only when it can prove it from git and GitHub's public record: the merged files are those of the pull request's last commit, that commit already contained the `dev` it merged into, and `ci.yml` passed on it. Anything else, a failed read included, runs every test, and so does "Re-run all jobs". Nothing is skipped on a pull request or on `main`, and `ci-gate` still reports.
+  - **Upgrade:** none. The toolkit's own CI only.
 
 ## [0.57.2] - 2026-12-25
 

@@ -20,7 +20,29 @@ permissions:
 # only in a diff that names it. 26.04 because that is what consumer hosts run; the suite is
 # written to hold on both images, so a move is an edit plus a green run, not a migration.
 jobs:
+  already-green:
+    # After a merge to `dev`, asks whether the pull request already passed this file on exactly the same
+    # tree; `tests/_already-green.sh` owns the proof. Every other job runs unless `proven` is `true`: on
+    # a pull request and on `main` this job is skipped, which leaves it empty, and so does a failure
+    # here. "Re-run all jobs" on a `dev` run skips it too, and so repeats the tests.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.run_attempt == 1
+    runs-on: ubuntu-26.04
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: did the pull request pass on this tree
+        id: proof
+        run: |
+          if bash tests/_already-green.sh "$GITHUB_SHA"; then
+            echo "proven=true" >> "$GITHUB_OUTPUT"
+          fi
+
   shellcheck:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # THE ANALYSER IS PINNED, NOT INHERITED (card#6619). Every shellcheck call in this file goes
     # through `bin/_shellcheck-pinned`, which runs the version `.shellcheck-version` declares and
     # prints on stderr which binary it actually ran — so a log says what produced its verdict, and a
@@ -102,6 +124,8 @@ jobs:
           PY
 
   drift-check-selftest:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # NARROW BY DESIGN — and narrower than it reads. Passing the same directory as both
     # TOOLKIT and REPO leaves only ONE of drift-check's three legs able to fail: content-drift
     # diffs every file against itself, and version-skew is gated on a
@@ -128,6 +152,8 @@ jobs:
         run: ./bin/agent-board-toolkit-drift-check . .
 
   ci-matrix-parity:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # Holds the `selftest` shards below to the files in tests/, so that no selftest is left out or run
     # by two shards, and holds the trigger contract over the whole workflow directory: no workflow
     # narrows its `pull_request`, and one that reads a PR field subscribes `edited`. The reasoning,
@@ -142,6 +168,8 @@ jobs:
         run: bash tests/ci-matrix-parity-selftest.sh
 
   selftest:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # The whole `tests/*-selftest.sh` suite, in shards. `tests/_run-suite.sh` computes each shard from
     # the files on disk, so a new selftest needs no entry here. It gives every selftest a HOME of its
     # own and fails one that writes to it. It prints the output of failures and the skip notices of the
@@ -175,6 +203,8 @@ jobs:
           echo "ran_${SHARD%%/*}=$(paste -sd' ' "$RUNNER_TEMP/ran")" >> "$GITHUB_OUTPUT"
 
   promote-action-selftest:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # Guards the composite action's wiring: SHA-pinned consumers get no
     # toolkit-side signal if the wrapper rots (the shellcheck job's population is bin/,
     # hooks/ and tests/ — never promote/action.yml's embedded run: block).
@@ -293,6 +323,8 @@ jobs:
           esac
 
   release-artifacts-action-selftest:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # The promote job's sibling, for the same reason: a SHA-pinned consumer gets no
     # toolkit-side signal if the wrapper rots, and the shellcheck job's population does not
     # reach this action's embedded run: block either.
@@ -351,6 +383,8 @@ jobs:
           exit 1
 
   release-tag-check-action-selftest:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # The third action's runner leg. Its WIRING assertions are NOT inline here: they live in
     # `tests/composite-action-wiring-selftest.sh`, which derives its population from every
     # `action.yml` OR `action.yaml` in the tree — both spellings, because GitHub honours both —
@@ -409,6 +443,8 @@ jobs:
           esac
 
   dl-traceability-selftest:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # Proves `dl-traceability.yml` blocks a token-less code PR and passes a docs-only one, by running
     # that workflow's own shell over fixtures. The selftest is framework bytes vendored in
     # `.github/dl-traceability/` and pinned by its `PIN`, which says why it is not in `tests/`. It is
@@ -429,8 +465,9 @@ jobs:
         run: bash .github/dl-traceability/dl-traceability.selftest.sh .github/workflows/dl-traceability.yml
 
   ci-gate:
-    # ⭐ THE REQUIRED STATUS CONTEXT THAT STANDS IN FRONT OF THIS WHOLE FILE (card#8261). Every
-    # other job here is a leaf. It is one member of the required set and not the whole of it —
+    # ⭐ THE REQUIRED STATUS CONTEXT THAT STANDS IN FRONT OF THIS WHOLE FILE (card#8261). It needs
+    # every other job here; those need at most `already-green`.
+    # It is one member of the required set and not the whole of it —
     # PR-triggered gates live in sibling workflows that `needs:` cannot reach, so they are required
     # by name beside it; `tests/ci-gate-selftest.sh` declares that set, holds it level with the
     # workflow directory, and carries the command that re-prints the LIVE set. ⚠ THIS COMMENT USED
@@ -462,14 +499,10 @@ jobs:
     #   * `cancelled` — FAIL. A cancelled run MEASURED NOTHING; there is no verdict to inherit,
     #     and "nobody looked" must not read as "nothing wrong". `always()` rather than
     #     `!cancelled()` is precisely what keeps this job alive to say so.
-    #   * `skipped`   — FAIL, and this is the judgement call. NO job in this file carries a
-    #     job-level `if:` or its own `needs:`, so nothing here can be skipped today and this arm
-    #     is currently unreachable — it is a ruling about the next edit, not about this tree.
-    #     Reading `skipped` as a PASS would mean a future `if:` condition (or an upstream job
-    #     that itself skips) silently drops a leg out of the merge gate with no signal anywhere,
-    #     which is this card's own defect shape re-minted one layer down. Reading it as a FAIL
-    #     costs a loud red that its author clears by saying out loud, here, that the skip is
-    #     intended. Between a silent hole and a noisy question, the noisy one is cheaper.
+    #   * `skipped`   — FAIL, unless `already-green` succeeded and proved that this tree passed
+    #     before. A job skipped for any other reason is a leg missing from the merge gate, and a
+    #     loud red is cheaper than a silent hole. `already-green` itself may be skipped, and is on
+    #     every pull request; it must not fail.
     #   The results are read from `toJSON(needs)`, which is DERIVED from the list below — so a
     #   job added to `needs:` is gated with no second edit. A hand-written
     #   `needs.a.result != 'success' || needs.b.result != 'success'` chain would be a guard
@@ -483,6 +516,7 @@ jobs:
     # protection themselves. It is not restated in this comment, because a second copy is a
     # second thing to correct.
     needs:
+      - already-green
       - shellcheck
       - drift-check-selftest
       - ci-matrix-parity
@@ -513,11 +547,15 @@ jobs:
               print("::error::ci-gate declares no `needs:` — it is standing in front of nothing")
               sys.exit(1)
 
+          probe = needs.get("already-green", {})
+          proven = (probe.get("result") == "success"
+                    and (probe.get("outputs") or {}).get("proven") == "true")
+
           bad = []
           for job in sorted(needs):
               result = needs[job].get("result")
               print(f"{result:<9} {job}")
-              if result != "success":
+              if result != "success" and not (result == "skipped" and (proven or job == "already-green")):
                   bad.append((job, result))
 
           for job, result in bad:
@@ -526,10 +564,15 @@ jobs:
               print(f"::error::{len(bad)} of {len(needs)} needed job(s) did not succeed")
               sys.exit(1)
 
-          print(f"all {len(needs)} needed job(s) succeeded")
+          if proven:
+              print("this tree already passed on its pull request, so its tests were not repeated")
+          else:
+              passed = sum(needs[job].get("result") == "success" for job in needs)
+              print(f"all {passed} needed job(s) succeeded")
           PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: every selftest on disk ran in exactly one shard
+        if: needs.already-green.outputs.proven != 'true'
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
