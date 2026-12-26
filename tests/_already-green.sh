@@ -2,14 +2,11 @@
 # _already-green.sh <commit> — exit 0 only when `ci.yml` already passed on exactly the tree of <commit>,
 # a commit just pushed to `dev`. Any other answer, a failed read included, is exit 1: run the tests.
 #
-# GitHub does not record which merge commit a pull request run tested, so this proves it. When the
-# pull request's head H already contains the `dev` commit it was merged onto, merging any earlier
-# `dev` into H changes nothing, so every run of it tested the tree of H. That holds because `dev` only
-# moves forward (force-pushes are blocked) and only if the pull request always targeted `dev`.
-#
-# The commit's subject is used only to find the pull request. What decides is git's own objects and
-# GitHub's public record, read without a token. A pull request that edits ci.yml to pass gains
-# nothing: the same ci.yml is in the merged tree.
+# GitHub does not record which merge commit a pull request run tested, so this proves it: when the head H
+# already contains the `dev` commit it was merged onto, merging any earlier `dev` into H changes nothing,
+# so every run tested the tree of H. This needs a `dev` that only moves forward (force-pushes blocked).
+# The commit's subject only finds the pull request; git and GitHub's public record decide. A pull
+# request that edits ci.yml to pass gains nothing: the same ci.yml is in the merged tree.
 set -euo pipefail
 
 SHA="$1"
