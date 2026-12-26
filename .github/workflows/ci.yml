@@ -5,6 +5,12 @@ on:
     branches: [main, dev]
   pull_request:
 
+# A newer run of a pull request cancels its older one. Every other event gets a group of its own, so a
+# push to `dev` or `main` never cancels another, nor replaces one that is still waiting.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
