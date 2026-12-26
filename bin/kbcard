@@ -917,8 +917,8 @@
 #     that order). A second call with the same list detects no drift and SKIPS the
 #     PATCH (no-op, says so on stderr). Reconciles by value; labels default to the
 #     value (labels for retained values are not preserved across a rewrite). Refuses
-#     a non-enum/multi_select field, empty/duplicate values, and an unresolved
-#     --field (enumerating the board's defined fields).
+#     a non-enum/multi_select field, empty/duplicate values, a list containing a line
+#     break, and an unresolved --field (enumerating the board's defined fields).
 #     OBSERVED option-removal semantic (empirically pinned on the sandbox instance,
 #     board 1162): removing an option is a DEFINITION-ONLY change — a card still
 #     holding a removed value KEEPS it verbatim in tasks.payload (orphaned: no longer
@@ -942,8 +942,8 @@
 #     BACK off the board's field index (the only read surface a field has): not defined there
 #     is rc 1 HARD FAILURE, an index that could not be re-read is rc 3.
 #     --type is one of: string number date enum multi_select boolean url. enum and
-#     multi_select REQUIRE --options; every other type REFUSES it (the API would store
-#     the array and never interpret it — a silent no-effect, the same reason
+#     multi_select REQUIRE --options, on one line; every other type REFUSES it (the API
+#     would store the array and never interpret it — a silent no-effect, the same reason
 #     set-options refuses a non-enum field). A key already defined on the board is
 #     rc 2 before the POST — a key is unique per board, so "create over the top" is
 #     not a re-type; `field retype` is (the server converts a type in place).
@@ -1002,11 +1002,11 @@
 #     comma list is split and trimmed, and an empty value / an empty list are refused —
 #     those two ARE the server's own rules (options => array|min:1, options.*.value =>
 #     required), so they refuse nothing the wire would have accepted.
-#     ⚠ ONE DOCUMENTED EXCEPTION to the passthrough: a DUPLICATE value is refused at
-#     rc 2 by this tool, and the SERVER has no uniqueness rule on an option set. The
-#     rule is `set-options`' (a converge-to-set target must be distinct), shared by
-#     `create`, and it applies here too — so `--options a,a` never reaches the wire.
-#     The refusal says whose rule it is.
+#     ⚠ TWO DOCUMENTED EXCEPTIONS to the passthrough, refused at rc 2 by this tool, and
+#     each refusal says whose rule it is. A DUPLICATE value: the SERVER has no uniqueness
+#     rule on an option set; the rule is `set-options`' (a converge-to-set target must be
+#     distinct), shared by `create`, and it applies here too — so `--options a,a` never
+#     reaches the wire. A LINE BREAK anywhere in the list (LF or CR): the list is one line.
 #     ⚠ --options REPLACES the whole option set. Between enum and multi_select, sending
 #     it therefore DESTROYS every explicit label the definition carried (a comma list
 #     carries no labels, and each value's label then defaults to the value); the run
@@ -5779,8 +5779,11 @@ _kbc_field_resolve() {
 
 # _kbc_field_option_values <csv>: the desired option VALUE list as a JSON array of
 # strings, trimmed per value (internal spaces preserved so "In Progress" is one
-# value). Three refusals, and WHOSE RULE EACH ONE IS is the load-bearing part, because
+# value). Four refusals, and WHOSE RULE EACH ONE IS is the load-bearing part, because
 # `retype` calls this under a stated PASSTHROUGH claim:
+#   * no line break       — THIS TOOL'S. jq -R reads its input line by line, so a list
+#                           holding an LF would become several JSON documents. CR is
+#                           refused with it: a CR inside a value would be stored.
 #   * at least one value  — the server's own (assertOptionsMatchTarget validates
 #                           `options => array|min:1`), reached by derivation, so a
 #                           caller refused here would have been refused on the wire.
@@ -5792,11 +5795,10 @@ _kbc_field_resolve() {
 #                           `set-options`' — a converge-to-set target must be distinct —
 #                           and `create` shares it (it mints the set). `retype` does NOT
 #                           own that rationale: its --options is a body element whose
-#                           rules are the server's, so this refusal is the ONE documented
-#                           exception to the passthrough claim rather than part of it,
-#                           and it is named as an exception in this file's usage
-#                           header, README and the changelog, instead of being quietly
-#                           counted as one of the server's.
+#                           rules are the server's, so this refusal and the line-break
+#                           one are the documented exceptions to the passthrough claim
+#                           rather than part of it, and are named as exceptions in this
+#                           file's usage header and README.
 # Shared by every verb that takes an --options comma list.
 #
 # ⚠ REMOVING IT FROM `retype`'S PATH WOULD CHANGE WHAT THAT VERB ACCEPTS — `--options a,a`
@@ -5804,6 +5806,7 @@ _kbc_field_resolve() {
 # callers own, not a cleanup. It is recorded as a recommendation rather than made here.
 _kbc_field_option_values() {
     local options="$1" desired n_total n_empty n_uniq
+    [[ "$options" == *[$'\n\r']* ]] && { echo "kbcard: --options contains a line break; give all the values on one line, separated by commas (a,b,c). This is kbcard's own rule, not the server's" >&2; return 2; }
     desired="$(jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$";""))' <<<"$options")"
     n_total="$(jq 'length' <<<"$desired")"
     n_empty="$(jq '[.[] | select(. == "")] | length' <<<"$desired")"
@@ -6712,17 +6715,17 @@ _kbc_field_retype() {
     # SECOND ruling to drift: it would refuse bodies the server accepts, or accept
     # ones it refuses, and either way the operator would be arguing with a rule this
     # tool invented. So the only thing done here is the shape: _kbc_field_option_values
-    # is the shared CSV -> value-list owner. Two of its three refusals — an empty list,
+    # is the shared CSV -> value-list owner. Two of its refusals — an empty list,
     # an empty value — ARE the server's own (options => array|min:1, options.*.value =>
     # required), so they are not a second ruling at all.
     #
-    # THE THIRD IS, and it is named rather than counted as one of them: a DUPLICATE value
-    # is refused at rc 2 by this tool, and the server has no uniqueness rule on an option
-    # set. That is the ONE exception to the passthrough claim above — carried over from
-    # `set-options`, whose converge-to-set target genuinely must be distinct — and it is
-    # documented as an exception in the usage header, README and the changelog. Dropping
-    # it from this path would change what this verb ACCEPTS (rc 2 today, a request),
-    # which is a decision this file's callers own; it is recorded as a recommendation.
+    # THE OTHER TWO ARE, and they are named rather than counted as the server's: a list
+    # containing a line break, and a DUPLICATE value, which the server has no uniqueness
+    # rule against. The second is carried over from `set-options`, whose converge-to-set
+    # target genuinely must be distinct. Both are documented as exceptions to the
+    # passthrough in the usage header and README. Dropping the duplicate rule from this path
+    # would change what this verb ACCEPTS (rc 2 today, a request), which is a decision this
+    # file's callers own; it is recorded as a recommendation.
     #
     # The server's wire shape is [{value, label?}], with an omitted label defaulting to
     # the value — the same choice `field create`'s --options makes, and the reason
