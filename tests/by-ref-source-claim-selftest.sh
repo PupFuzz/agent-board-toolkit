@@ -485,11 +485,9 @@ BSC_DISPOSED=(
     #    under cards that carry a value for it.
     "bin/kbcard::even while a card references the dropped value::e21fcfdb8bb3"
 
-    # ── ASSERTIONS ABOUT A MESSAGE, not statements of the rule. `_c9918` asserts that a refusal
-    #    states NO attribution consequence — the opposite of making one — and the prelude-shadow
-    #    entry is a disposition table for another guard entirely.
+    # ── AN ASSERTION ABOUT A MESSAGE, not a statement of the rule. `_c9918` asserts that a refusal
+    #    states NO attribution consequence — the opposite of making one.
     "tests/kbcard-ref-pair-selftest.sh::it states no consequence: no attribution::fd7177779bbd"
-    "tests/prelude-shadow-selftest.sh::EXTRACTORS=(::3420dbfd4e2e"
 
     # ── VENDORED THIRD-PARTY BYTES: the bridge's published pr_url corpus, which this repo holds
     #    BYTE-IDENTICAL and may not edit (tests/mirror-pair-parity-selftest.sh § 5b owns the copy).
