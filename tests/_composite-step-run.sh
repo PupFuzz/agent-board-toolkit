@@ -4,9 +4,10 @@
 #
 #   tests/_composite-step-run.sh <action-dir> [--input <name>=<value>]... [--env <KEY>=<value>]...
 #
-# WHY IT EXISTS (card#9022). The repo's `continue-on-error` guard has no exemption, and a step
-# that `uses:` a composite action fails its job when the action fails. So the composite
-# smoke tests in `ci.yml` cannot run their EXPECTED-FAILURE direction through `uses:`. This
+# WHY IT EXISTS. The repo's `continue-on-error` guard accepts that key only on a step marked
+# report-only by a cited ruling, and a step that `uses:` a composite action fails its job when
+# the action fails. So the composite smoke tests in `ci.yml` cannot run their EXPECTED-FAILURE
+# direction through `uses:`, and this
 # script stands in for the runner in that direction. It reads `<action-dir>/action.yml`, takes
 # the action's one `run:` step, builds that step's `env:` from the inputs as the runner does, and
 # runs the body the way the runner runs `shell: bash` (`bash --noprofile --norc -eo pipefail`)

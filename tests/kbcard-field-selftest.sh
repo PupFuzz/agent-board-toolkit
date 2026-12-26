@@ -93,9 +93,10 @@
 #     pass at all without it — a run that skipped none cannot say a re-run runs one, and
 #     a leg taken only with the flag set is what let that claim ship;
 #   - the option rules the client still owns vs the server's own, told apart in the
-#     SUITE and not only in a comment: retype's --options passthrough has exactly one
-#     exception (a duplicate value, refused at rc 2 by kbcard, which the server would
-#     accept), and the refusal is asserted to say whose rule it is — while the empty-value
+#     SUITE and not only in a comment: retype's --options passthrough has two
+#     exceptions (a duplicate value, which the server would accept, and a list containing
+#     a line break, both refused at rc 2 by kbcard), and each refusal is asserted to say
+#     whose rule it is — while the empty-value
 #     refusal beside it is asserted NOT to, because that one is the server's;
 #   - --options between two option types DESTROYS the definition's explicit labels (the
 #     server replaces the whole options column), which the run now names, with controls
@@ -762,12 +763,6 @@ _B_SEV='[{"id":7,"payload":{"severity":"low"}},{"id":9,"payload":{"severity":"hi
 # A string field whose server-returned options are an EMPTY ARRAY — a non-empty
 # STRING, which is what makes a string-emptiness test on it answer wrongly.
 _F_NOTE_EMPTYOPTS='[{"id":93,"board_id":1,"key":"note","label":"Note","type":"string","options":[]}]'
-# A label holding an apostrophe and option values holding spaces: the shapes that
-# break a printed remediation command that is not shell-quoted.
-_F_ODD='[{"id":30,"board_id":1,"key":"weird","label":"Owner'"'"'s team","type":"enum","options":[{"value":"in progress"},{"value":"done"}]}]'
-# An option value holding a COMMA — which `--options` (a comma list) cannot express
-# at all, so no printed create command can be correct for it.
-_F_COMMA='[{"id":31,"board_id":1,"key":"csvish","label":"CSV","type":"enum","options":[{"value":"a,b"},{"value":"c"}]}]'
 
 echo "-- create --"
 _seed "$_F_DL_STR" '[]'
@@ -1138,7 +1133,7 @@ eq "…and is NOT mis-reported as a type-pair refusal"  "false" "$(has 'refused 
 eq "…it is named as a request the server rejected as invalid" "true" \
    "$(has 'REFUSED this request as invalid' "$ERR")"
 
-# THE PASSTHROUGH CLAIM HAS EXACTLY ONE EXCEPTION, and this pins it as an exception
+# A DUPLICATE VALUE IS AN EXCEPTION TO THE PASSTHROUGH CLAIM, and this pins it as one
 # rather than letting it read as a server rule. assertOptionsMatchTarget validates
 # `options => array|min:1`, `options.*.value => required|string|max:128` and an optional
 # label — and NO uniqueness — so a duplicate value would be accepted on the wire, and the
@@ -1172,6 +1167,35 @@ eq "control: …in the same shared wording"             "true" "$(has "This is k
 rc=0; ERR="$(_kbc_field_create --key sev2 --label Sev --type enum --options low,low 2>&1 >/dev/null)" || rc=$?
 eq "control: create refuses a duplicate → rc 2"       "2"    "$rc"
 eq "control: …in the same shared wording"             "true" "$(has "This is kbcard's own rule" "$ERR")"
+
+# jq reads the list line by line, so an unrefused line break sends several JSON documents, or a
+# value split in two, instead of one option list.
+_lb_run() {   # <verb> <options> — sets rc and ERR
+    rc=0
+    case "$1" in
+        create)      ERR="$(_kbc_field_create --key sev2 --label Sev --type enum --options "$2" 2>&1 >/dev/null)" || rc=$? ;;
+        set-options) ERR="$(_kbc_field_set_options --field severity --options "$2" 2>&1 >/dev/null)" || rc=$? ;;
+        retype)      ERR="$(_kbc_field_retype --field severity --to multi_select --options "$2" 2>&1 >/dev/null)" || rc=$? ;;
+    esac
+}
+for _verb in create set-options retype; do
+    # retype resolves --field, one GET, before it looks at the option list; the others ask nothing.
+    _reads=0; [[ "$_verb" != retype ]] || _reads=1
+    for _lb in $'low\nhigh' $'low,high\ncritical' $'low,high\n' $'\nlow,high' $'\n' \
+               $'low\rhigh' $'low,high\r' $'low\r\nhigh'; do
+        _seed "$_F_SEV_ENUM" "$_B_SEV"
+        _lb_run "$_verb" "$_lb"
+        printf -v _lbq '%q' "$_lb"
+        eq "$_verb --options $_lbq → rc 2, naming the line break and whose rule it is" "2|true|true" \
+           "$rc|$(has '--options contains a line break' "$ERR")|$(has "This is kbcard's own rule" "$ERR")"
+        eq "…nothing written, and no request beyond retype's own field read" "$_reads|0" \
+           "$(_calls '')|$(_calls 'P')"
+    done
+    _seed "$_F_SEV_ENUM" "$_B_SEV"
+    _lb_run "$_verb" $' low ,\thigh'
+    eq "control: $_verb takes a one-line list with spaces and a tab around the values" "0" "$rc"
+done
+unset -f _lb_run; unset _verb _lb _lbq _reads
 
 _seed "$_F_NOTE_EMPTYOPTS" '[{"id":7,"payload":{"note":"x"}}]'
 rc=0; ERR="$(_kbc_field_retype --field note --to enum 2>&1 >/dev/null)" || rc=$?

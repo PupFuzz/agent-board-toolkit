@@ -30,7 +30,7 @@
 # --board reaches board resolution, that --peek prefers the inspect endpoint over the
 # offline scan and falls back only when that endpoint is absent, that an undecodable 2xx AND a
 # dead transport each take the fallback on the non-consuming read while REFUSING on the consuming
-# claim, and that a MISWIRED call site — the argument omitted, or its value misspelled — refuses
+# claim, and that a MISWIRED claim call site — the argument omitted, or its value misspelled — refuses
 # rather than minting (card#10230) — all against a stub. It says nothing about the atomic-claim
 # endpoint's real behaviour or the offline scan against real checkouts, and it cannot say
 # anything about what a CALLER then stamps: `tests/adopt-to-dl-selftest.sh` owns that half, driving the
@@ -1106,14 +1106,7 @@ eq "decodable claim → rc 0 and the CLAIMED number"    "0|DL-0093" "$rc|$out"
 run_ndl --board dev --peek
 eq "decodable peek → rc 0 and the COUNTER's next"     "0|DL-0222" "$rc|$out"
 
-echo "== a MISWIRED call site fails CLOSED — both halves, and the omitted one had no control =="
-# dl_sequence_call's contract promises that a caller which misspells <consumption> OR OMITS it
-# refuses loudly rather than re-minting card#10230 in silence. The OMISSION half was FALSE when
-# that sentence was written and nothing here could have seen it: `consumption="$5"; risk="$6"`
-# ran before any value test, so under `set -u` an omitted argument killed the subshell at the
-# unbound `$6` at rc 1 — the caller's BENIGN fallback — and next-dl printed DL-0301 at rc 0 with
-# no `unusable` cause line at all. Reproduced against that head exactly so.
-#
+echo "== a MISWIRED claim call site fails CLOSED, whether the argument is omitted or misspelled =="
 # ⛔ THE MISWIRING CANNOT BE DRIVEN THROUGH THE CLI, because every shipped call site is correct
 # by construction — which is exactly why the guarantee had no control. So the call site is
 # MUTATED in a scratch copy of bin/. `ndl_mutant` refuses a sed that changed nothing, so a leg
@@ -1122,28 +1115,26 @@ echo "== a MISWIRED call site fails CLOSED — both halves, and the omitted one 
 # ⚠ WHICH BINARY THE MUTANT LEGS BASELINE AGAINST, stated so a whole-file baseline is read
 # correctly. They do NOT baseline against the PR base binary: the base has no `<consumption>`
 # argument at all, so the first sed below matches nothing there and `ndl_mutant` ABORTS the run —
-# which is the guard working, not a suite defect. The omission legs' correct baseline is
-# card#10230's FIRST head, which carries the `consuming` line and lacks the arity guard (8 of them
-# were watched red there); the misspelling legs' baseline is the shipped binary with the token
-# test inverted, and the out-of-range leg further down baselines against the bespoke mutation its
-# own comment names — there is no binary that lacked ITS fix, because it fixes nothing.
+# which is the guard working, not a suite defect. The omission leg's correct baseline is the
+# shipped binary without the call site's belt; the misspelling legs' baseline is the shipped binary
+# with the token test inverted, and the out-of-range leg further down baselines against the bespoke
+# mutation its own comment names — there is no binary that lacked ITS fix, because it fixes nothing.
 # (`ndl_mutant`/`run_ndl_mut` are defined beside `run_ndl` at the top of this file — the
 # board_dl_max belt block uses them too, and one owner is the point.)
 
-# HALF 1 — the argument is OMITTED. board_claim passes five arguments instead of six.
+# HALF 1 — the argument is OMITTED. board_claim passes five arguments instead of six, so `set -u`
+# kills the callee at the unbound `$6`, at the rc 1 a benign fallback uses. The call site's belt
+# refuses it, because nothing was declared.
 ndl_mutant '/^        consuming \\$/d'
 run_ndl_mut --board dev
 eq "MISWIRED (argument OMITTED) → rc 1"               "1" "$rc"
 eq "MISWIRED (omitted) → mints NOTHING"               ""  "$out"
 eq "MISWIRED (omitted) → never answers from the floor" "false" "$(has 'DL-0301' "$out$err")"
-eq "MISWIRED (omitted) → names the miswiring and the arity it got" "true" \
-   "$(has 'called with 5 arguments, not 6' "$err")"
-# The guard is BEFORE the positional read, which is the whole fix: `set -u` must never be what
-# stops this call, because its rc 1 is the benign fallback.
-eq "MISWIRED (omitted) → no unbound-variable death"   "false" "$(has 'unbound variable' "$err")"
+eq "MISWIRED (omitted) → it is the BELT refusing"     "true" \
+   "$(has 'WITHOUT declaring that nothing was allocated' "$err")"
 eq "MISWIRED (omitted) → does NOT announce a fallback" "false" "$(has "$FALLBACK" "$err")"
 eq "MISWIRED (omitted) → issued no request at all"    "0" "$(kb_stub_total)"
-# strict changes nothing: the abort is upstream of the degrade decision, as every rc-3 member is.
+# strict changes nothing: the refusal is upstream of the degrade decision.
 run_ndl_mut --board dev --require-counter
 eq "MISWIRED (omitted) + strict → still rc 1, not 4"  "1" "$rc"
 eq "MISWIRED (omitted) + strict → mints NOTHING"      ""  "$out"
@@ -1160,8 +1151,8 @@ NDL_CLAIM_HTTP=200 NDL_CLAIM_BODY='{"data":{}}' run_ndl_mut --board dev
 eq "MISWIRED (value MISSPELLED) → still rc 1 (fail closed)" "1" "$rc"
 eq "MISWIRED (misspelled) → mints NOTHING"            ""  "$out"
 eq "MISWIRED (misspelled) → never answers from the floor" "false" "$(has 'DL-0301' "$out$err")"
-eq "MISWIRED (misspelled) → takes the SPENT refusal, not the arity one" "true|false" \
-   "$(has 'may ALREADY have allocated a number' "$err")|$(has 'arguments, not 6' "$err")"
+eq "MISWIRED (misspelled) → takes the SPENT refusal"  "true" \
+   "$(has 'may ALREADY have allocated a number' "$err")"
 # ⭐ CONTROL, the other direction: a misspelling of `non-consuming` on the PEEK route is treated
 # as consuming too, so it fails closed where the correct spelling falls back. That is the
 # fail-closed side being reached BY a typo rather than merely surviving one.

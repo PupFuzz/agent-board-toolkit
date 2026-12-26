@@ -199,9 +199,7 @@ echo "== move / patch --partial — the terminal:partial marker rides the stage 
 # lands marked or does not move — then it is READ BACK and the reason posted as a card comment.
 # The card is STATE in a file, and a 2xx PATCH applies add_tags the way the board does (append,
 # no duplicate), so the read-back reads what the write stored rather than a canned agreement.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 \
     'export KB_STAGE_IN_PROGRESS=49' \
     'export KB_STAGE_IN_REVIEW=50' \
@@ -390,9 +388,7 @@ unset -f pk pbodies pafter preads kb_stub_route
 unset KB_PCARD REASON PMOVE51 _args _blank _fc _wl _rr _pstale _retry
 
 echo "== owner-migrate — the one-time owner:* tag → assignee migration, dry-run by default (card#10868) =="
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 'export KB_STAGE_IN_PROGRESS=49' 'export KB_STAGE_SHIPPED_TO_DEV=51'
 kb_stub_install
 MIG_CFG="$TMP/coordination.config.json"
@@ -530,9 +526,7 @@ echo "== move --card-start — the work-start guard (card#9556) =="
 # installed standalone and unable to source the lib bin/board-card-start calls directly. Every leg
 # asserts the WHOLE request sequence, because "refused" here means NOTHING was written — not a
 # write that happened to land on the stage the card was already in.
-rm -rf "$TMP"
-_mktmp_scratch --home
-kb_stub_scrub_env
+_fresh_home
 kb_stub_board_config dev 42 \
     'export KB_STAGE_BACKLOG=81' \
     'export KB_STAGE_PRIORITIZED=82' \

@@ -64,17 +64,7 @@ _mktmp_scratch --home
 source "$HERE/_promote-curl-stub.sh"
 promote_install_curl_stub "$TMP/bin"
 
-cat > "$TMP/release-pr.json" <<'JSON'
-{
-  "ref_token_regex": "DL-[0-9]+",
-  "promote": {
-    "board_id": "12",
-    "released_stage_id": "85",
-    "api_base": "https://kanban.test/api/v3",
-    "source": "*"
-  }
-}
-JSON
+promote_write_config "$TMP/release-pr.json"
 
 export BOARD_FILE="$TMP/board.json"
 cat > "$BOARD_FILE" <<'JSON'

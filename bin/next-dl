@@ -324,14 +324,8 @@ NDL_NO_SPEND='next-dl:no-number-was-allocated'
 #       only reads. It DECIDES the transport-failure and 2xx-undecodable arms below. The test is
 #       for the exact token `non-consuming` and every other VALUE is treated as consuming,
 #       deliberately: an unknown value lands on the FAIL-CLOSED side.
-#       ⛔ AN OMITTED ARGUMENT IS A DIFFERENT MISWIRING AND NEEDS A DIFFERENT GUARD — the arity
-#       test at the head of this function, which is why that test is here and is first. This
-#       block used to promise that a caller which "misspells it OR OMITS the argument refuses
-#       loudly", and the omission half was FALSE the day it was written: under `set -u` the
-#       positional read below kills this subshell at the unbound `$6` BEFORE any value test can
-#       run, and the subshell's rc 1 is the caller's BENIGN fallback — so the one miswiring the
-#       sentence named explicitly minted the offline number at rc 0, with no `unusable` cause
-#       line at all. Both miswirings now refuse at exit 3, and the caller aborts on it.
+#       An OMITTED argument is an unbound `$6` below: this subshell dies at rc 1 having declared
+#       nothing, which the claim's call site refuses, and a peek falls back.
 #   0 → the positive integer on stdout.
 #   1 → BENIGN: the caller falls back to the offline max+1 scan — but on the CONSUMING route only
 #       when the arm ALSO printed $NDL_NO_SPEND on stdout, which is the positive declaration
@@ -356,8 +350,7 @@ NDL_NO_SPEND='next-dl:no-number-was-allocated'
 #         * a CONSUMING call whose TRANSPORT DIED (curl exited non-zero) — the request may have
 #           been applied before the answer was lost, and nothing here can tell which (card#10230);
 #         * a CONSUMING call answered 2xx with a body carrying no usable number — the number may
-#           already be spent, so falling back would mint the duplicate (card#10230);
-#         * this function MISWIRED — called with anything other than its six arguments.
+#           already be spent, so falling back would mint the duplicate (card#10230).
 #       The transport and 2xx-undecodable members share ONE rule, and it is the rule and not the
 #       arms that is stated: a CONSUMING call that may have SPENT and whose outcome is UNKNOWN
 #       refuses — both go through `spent_refusal`, which is where that rule lives. A new arm
@@ -369,12 +362,6 @@ NDL_NO_SPEND='next-dl:no-number-was-allocated'
 #       The CAUSE set is unchanged by any of it (each still prints its own `unusable` line);
 #       what moved is the DISPOSITION, and only for the caller that spent.
 dl_sequence_call() (
-    # ⛔ ARITY IS TESTED BEFORE ANY POSITIONAL IS READ — see the <consumption> note above for
-    # why the ordering is the whole guard. exit 3, not 1: the caller treats 1 as benign.
-    [[ $# -eq 6 ]] || {
-        echo "next-dl: INTERNAL — dl_sequence_call was called with $# arguments, not 6 — REFUSING to mint. This is a miswired call site, not a board or network condition: a DL minted past it would come from the offline max+1 scan, which cannot see a claimed-but-unstamped number. Fix the call site." >&2
-        exit 3
-    }
     method="$1"; path="$2"; field="$3"; label="$4"; consumption="$5"; risk="$6"
     # The rc-1 cause channel. Written HERE and not by the caller because this is the only
     # scope that knows WHICH cause happened; the caller sees one exit code.

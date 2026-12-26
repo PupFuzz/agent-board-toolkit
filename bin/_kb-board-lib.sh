@@ -2617,10 +2617,10 @@ kb_dl_int_lenient() {
 # ⚠ THE SECOND COPY, AND WHY IT IS NOT AN UNPINNED THIRD. `bin/promote-released-cards` carries
 # this exact jq text inline: it is a vendored standalone that must not source this lib, so it
 # cannot read this constant. `tests/reader-ref-canon-selftest.sh` asserts the two texts are
-# BYTE-IDENTICAL and drives both through the shared table in `tests/_ref-canon-cases.sh`, so
-# neither can move alone. The bash half of the same rule lives at the MINT site
-# (`_kbc_require_ref_int` in bin/kbcard) and is held by that same table to CONTAINMENT, not
-# equality — it is deliberately narrower (card#7536).
+# BYTE-IDENTICAL, and `tests/promote-ref-canon-selftest.sh` drives that one text through the shared
+# table in `tests/_ref-canon-cases.sh`, so neither can move alone. The bash half of the
+# same rule lives at the MINT site (`_kbc_require_ref_int` in bin/kbcard) and is held by that same
+# table to CONTAINMENT, not equality — it is deliberately narrower (card#7536).
 #
 # ⚑ NOT the same thing as kb_dl_int_lenient above, which CONCATENATES on purpose for its one
 # fail-closed caller. Reading a stamp of unknown provenance for a value a tool then ACTS on is

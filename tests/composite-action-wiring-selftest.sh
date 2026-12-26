@@ -15,13 +15,10 @@
 # absent for one member.
 #
 # WHAT THIS DOES NOT REPLACE. The per-action jobs in `ci.yml` keep the parts that are genuinely
-# about ONE action: `promote`'s flag-parity derivation (every `--flag` on an `args+=` line has a
-# case arm in its script) and `release-artifacts`' input→flag map, plus each action's end-to-end
-# smoke invocation on a real runner, which no local test can stand in for. Those jobs still carry
-# their own copies of the SHARED assertions this file now derives — a residual duplication,
-# stated rather than left to be discovered, and left in place here because editing two green CI
-# jobs is a wider change than this card carries. This file is a superset guard, not their
-# replacement.
+# about ONE action: WHICH bin `promote` and `release-artifacts` exec (this file asserts only that an
+# action execs one that exists), `promote`'s flag-parity derivation (every `--flag` on an
+# `args+=` line has a case arm in its script) and `release-artifacts`' input→flag map, plus each action's end-to-end
+# smoke invocation on a real runner, which no local test can stand in for.
 #   ⚑ ONE PART OF "input→flag" HAS SINCE MOVED HERE and the sentence above is scoped accordingly:
 #     the BOOLEAN accept-set (card#10176 r2) is derived and driven for every action below,
 #     because it is a class, not one action's map — two inputs on `promote` held it and a third

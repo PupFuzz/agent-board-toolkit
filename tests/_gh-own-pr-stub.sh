@@ -3,8 +3,8 @@
 # which merged pull request each commit is the merge commit of. No network.
 #
 # A selftest sources this file and calls `gh_own_pr_stub <dir>`, which puts the stub on PATH as
-# <dir>/curl and exports a token and $GITHUB_REPOSITORY. tests/_promote-curl-stub.sh and
-# tests/promote-ref-canon-selftest.sh, which serve a board as `curl`, hand it the GraphQL url.
+# <dir>/curl and exports a token and $GITHUB_REPOSITORY. tests/_promote-curl-stub.sh,
+# which serves a board as `curl`, hands it the GraphQL url.
 #
 # WHAT IT ANSWERS, from the git repo it is run in: a commit is the merge commit of #N when its
 # subject ends `(#N)` or opens `Merge pull request #N`, unless a commit before it in the history

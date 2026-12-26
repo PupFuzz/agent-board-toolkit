@@ -205,15 +205,14 @@ jobs:
   promote-action-selftest:
     needs: already-green
     if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
-    # Guards the composite action's wiring: SHA-pinned consumers get no
-    # toolkit-side signal if the wrapper rots (the shellcheck job's population is bin/,
-    # hooks/ and tests/ — never promote/action.yml's embedded run: block).
+    # Guards what is particular to this composite action: which bin it runs, its flags, and a real
+    # run of it. SHA-pinned consumers get no toolkit-side signal if the wrapper rots. What every
+    # action must hold is in `tests/composite-action-wiring-selftest.sh`.
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Wiring assertions (parse, script path, flag contract, embedded shellcheck)
+      - name: Wiring assertions (script path, flag contract)
         run: |
-          test -x bin/promote-released-cards
           # The flag-parity contract is DERIVED from the wrapper, not enumerated here. It used
           # to be three hand-written `grep -q -- '--dls)'` lines, i.e. a guard reading a proper
           # SUBSET of the must-agree set: a FOURTH action input would have been guarded by
@@ -223,9 +222,7 @@ jobs:
 
           SCRIPT = '"$GITHUB_ACTION_PATH/../bin/promote-released-cards"'
           d = yaml.safe_load(open('promote/action.yml'))
-          assert d['runs']['using'] == 'composite', 'promote/action.yml is no longer a composite action'
           step = d['runs']['steps'][0]
-          assert step['shell'] == 'bash', 'the promote step is no longer a bash step'
           run = step['run']
           assert SCRIPT in run, 'the promote step no longer execs bin/promote-released-cards'
 
@@ -266,12 +263,7 @@ jobs:
           missing = [f for f in derived if f + ')' not in src]
           assert not missing, f'wrapper passes flags with no case arm in bin/promote-released-cards: {missing}'
           print(f'all {len(derived)} derived flag(s) have a `--flag)` case arm in bin/promote-released-cards')
-
-          # extract the embedded run block and shellcheck it under the runner's flags
-          with open('/tmp/action-run.sh', 'w') as f:
-              f.write('#!/usr/bin/env bash\nset -e -o pipefail\n' + run)
           PY
-          ./bin/_shellcheck-pinned -S error /tmp/action-run.sh
       - name: Invoke the action through the runner (nothing to promote ⇒ must succeed)
         # Proves the runner can execute the composite end-to-end into the script, and that the
         # runner hands it four of the inputs below. Deterministic: `dls: none` carries no DL
@@ -299,7 +291,7 @@ jobs:
       - name: Run the action's run step on an empty token (must refuse AT THE TOKEN GUARD)
         # THE FAILURE DIRECTION. It cannot go through `uses:`: the failing step would fail this
         # job, and the `continue-on-error` key that used to absorb it is refused by
-        # `continue-on-error-guard.yml` with no exemption (card#9022). So the action's SHIPPED
+        # `continue-on-error-guard.yml` unless a cited ruling marks the step report-only. So the action's SHIPPED
         # run step — read from promote/action.yml, not copied — runs under the runner's bash
         # flags with the env the action builds from these inputs (tests/_composite-step-run.sh
         # states exactly what it stands in for and what it does not). With an empty token it must
@@ -325,23 +317,18 @@ jobs:
   release-artifacts-action-selftest:
     needs: already-green
     if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
-    # The promote job's sibling, for the same reason: a SHA-pinned consumer gets no
-    # toolkit-side signal if the wrapper rots, and the shellcheck job's population does not
-    # reach this action's embedded run: block either.
+    # The promote job's sibling, for the same reason and with the same split.
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0   # the action's own precondition; the smoke step below needs it
-      - name: Wiring assertions (parse, script path, embedded shellcheck)
+      - name: Wiring assertions (script path, input map)
         run: |
-          test -x bin/release-artifacts-check
           python3 - <<'PY'
           import yaml
           d = yaml.safe_load(open('release-artifacts/action.yml'))
-          assert d['runs']['using'] == 'composite', 'release-artifacts/action.yml is no longer a composite action'
           step = d['runs']['steps'][0]
-          assert step['shell'] == 'bash', 'the step is no longer a bash step'
           assert '"$GITHUB_ACTION_PATH/../bin/release-artifacts-check"' in step['run'], \
               'the step no longer execs bin/release-artifacts-check'
           env, run = step.get('env') or {}, step['run']
@@ -355,16 +342,7 @@ jobs:
           for name, (var, flag) in wiring.items():
               assert f'inputs.{name}' in env.get(var, ''), f'input {name} is not passed through env as {var}'
               assert f'{flag} "${var}"' in run, f'input {name} does not reach the script as {flag} "${var}"'
-          # An Actions expression inside a run: body is textual substitution into the shell
-          # source — the script-injection class. Inputs travel by env or not at all.
-          # The needle is BUILT, never written literally: a bare `${`+`{` in THIS run: body is
-          # itself an Actions expression the runner would try to evaluate, and an unterminated
-          # one is a workflow parse error — the check would break the file it is checking.
-          assert '$' + '{{' not in run, 'the run: body interpolates an Actions expression'
-          with open('/tmp/ra-action-run.sh', 'w') as f:
-              f.write('#!/usr/bin/env bash\nset -e -o pipefail\n' + run)
           PY
-          ./bin/_shellcheck-pinned -S error /tmp/ra-action-run.sh
       - name: Invoke the action (degenerate same-sha range ⇒ classifies as not-a-release-PR)
         # Proves the runner can execute the composite end-to-end into the script. base == head
         # means the version is byte-identical at both ends, which is the exit-0 arm — so this
@@ -397,8 +375,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0   # the action's own precondition; both directions below need it
-      - run: test -x bin/release-tag-check
-
       - name: Invoke the action (degenerate same-sha range ⇒ not a release ⇒ asserts no tag)
         # Deterministic and network-free: base == head means the version is byte-identical at
         # both ends, so the classifier returns not-release and the tool exits 0 BEFORE polling
@@ -423,7 +399,7 @@ jobs:
         # would make every release look tagged. An unresolvable --after is refused at rc 2 by the
         # script with no network access. It cannot go through `uses:` — the failing step would
         # fail this job, and the `continue-on-error` key that used to absorb it is refused by
-        # `continue-on-error-guard.yml` with no exemption (card#9022) — so the action's SHIPPED
+        # `continue-on-error-guard.yml` unless a cited ruling marks the step report-only — so the action's SHIPPED
         # run step, read from release-tag-check/action.yml, runs under the runner's bash flags
         # with the env the action builds from these inputs (tests/_composite-step-run.sh states
         # what it stands in for and what it does not). Asserted: rc 2 AND the refusal naming
@@ -531,8 +507,8 @@ jobs:
       - name: every needed job succeeded
         env:
           # By env, never `${{ }}` inside the `run:` body — an Actions expression there is
-          # textual substitution into the shell source, which is the script-injection class the
-          # `release-artifacts-action-selftest` job already holds over the composite actions.
+          # textual substitution into the shell source, which is the script-injection class
+          # `tests/composite-action-wiring-selftest.sh` holds over the composite actions.
           NEEDS: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'

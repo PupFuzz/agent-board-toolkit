@@ -18,11 +18,10 @@
 #     — a copy that cannot be removed is pinned instead of tolerated.
 # jq cannot call the bash predicate. A second expression of one rule is a drift risk, so what is
 # shared is the TABLE: one list of values and one expected answer per value. Neither side owns
-# it, so neither side can move without the other going red. TWO selftests consume it and the
-# split is by SUBJECT, not by coverage: `tests/promote-ref-canon-selftest.sh` holds the
-# standalone plus the mint site (including the `numlist` column, which only that bin has), and
-# `tests/reader-ref-canon-selftest.sh` holds the shared lib constant and the bins that prepend
-# it. Both run the whole table.
+# it, so neither side can move without the other going red. `tests/promote-ref-canon-selftest.sh`
+# runs the whole table, over the standalone and the mint site (including the `numlist` column,
+# which only that bin has). The lib constant gets the same answers through the byte-identity
+# assertion above.
 #
 # ⚑ WHAT EACH SIDE IS HELD TO — they are not held to the same thing, and saying so is the point:
 #   * CONTAINMENT, in one direction, is the invariant: every value the MINT site accepts must be
@@ -67,9 +66,7 @@
 # cases against those two directly, outside this table, and `tests/locale-range-guard-selftest.sh`
 # owns the range-widening class itself.
 REF_CANON_CASES=(
-  # --- ONE integer: accepted by the mint site, correlated by the reader. These are the
-  # BEHAVIOUR-NEUTRALITY population — every one of them answered exactly this before the
-  # card#7587 guard existed, which the selftest asserts against the pre-fix expression itself.
+  # --- ONE integer: accepted by the mint site, correlated by the reader.
   '178|178|178|accept'
   '#178|178|178|accept'
   'PR-178|178|178|accept'
