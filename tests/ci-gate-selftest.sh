@@ -381,7 +381,8 @@ _verdict "$(_p success true a=skipped b=skipped)"
 eq "every job skipped on a proven tree ⇒ rc 0, and it says why" "0 true" \
    "$VRC $(has 'already passed on its pull request' "$(cat "$TMP/verdict.out")")"
 _verdict "$(_p skipped "" a=success b=success)"
-eq "no proof was asked for and every job succeeded ⇒ rc 0" "0" "$VRC"
+eq "no proof was asked for and every job succeeded ⇒ rc 0, counting only those" "0 true" \
+   "$VRC $(has 'all 2 needed job(s) succeeded' "$(cat "$TMP/verdict.out")")"
 _verdict "$(_p success "" a=success b=success)"
 eq "no proof was found and every job succeeded ⇒ rc 0" "0" "$VRC"
 while IFS='|' read -r label result proven jobs; do

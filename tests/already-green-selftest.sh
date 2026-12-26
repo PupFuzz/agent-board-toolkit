@@ -76,7 +76,7 @@ done
 
 echo "== the pull request says no =="
 for fault in '.[0].base.ref = "main"' '.[0].merge_commit_sha = "other"' '.[0].number = 9' \
-             '.[1].head.sha = .[0].head.sha' '[]' '[range(100) as $i | .[0]]'; do
+             '.[1].head.sha = .[0].head.sha' '[]' '. + [range(98) as $i | .[1]]'; do
     spoil pulls "$fault"; refuses "$fault" "not the only pull request"
 done
 for fault in '. + [{event: "base_ref_changed"}]' '. + [{event: "automatic_base_change_succeeded"}]' \
