@@ -1135,10 +1135,13 @@ def main(argv) -> int:
         scope["denominator"]["alerts_in_population"] = len(population)
         if not population:
             if unfiltered:
+                # The totals agree, so the other states account for every alert.
+                elsewhere = ", ".join(
+                    f"{s}={n}" for s, n in counts.items() if s != POPULATION_STATE)
                 raise InstrumentError(
-                    f"state={POPULATION_STATE} returned 0 alerts while the unfiltered query "
-                    f"returned {len(unfiltered)} — the filter, not the repository, produced "
-                    f"the empty population")
+                    f"the repository has {len(unfiltered)} alert(s) and none of them is "
+                    f"{POPULATION_STATE} ({elsewhere}) — there is no {POPULATION_STATE} alert "
+                    f"to compare with the deployed tree, so nothing was reconciled")
             # A genuinely empty repository. Said out loud rather than rendered as a clean run
             # over nothing (canon #9: an empty result is a measurement that never happened
             # until it has been shown to be a real one).

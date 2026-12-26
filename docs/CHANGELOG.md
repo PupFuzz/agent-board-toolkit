@@ -19,6 +19,11 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 - **card#15679** — **After a merge to `dev`, the toolkit's own CI does not repeat tests that the pull request already passed on exactly the same files.** Each merge cost about 25 minutes of machine time for an answer already known. `tests/_already-green.sh` skips the tests only when it can prove it from git and GitHub's public record: the merged files are those of the pull request's last commit, that commit already contained the `dev` it merged into, and `ci.yml` passed on it. Anything else, a failed read included, runs every test, and so does "Re-run all jobs". Nothing is skipped on a pull request or on `main`, and `ci-gate` still reports.
   - **Upgrade:** none. The toolkit's own CI only.
 
+### Fixed
+
+- **card#15747** — **`dependabot-deploy-reconcile` now gives the true reason when a repository has security alerts but none of them is fixed.** It said "the filter, not the repository, produced the empty population", which sent the reader to look for a fault in the query. It now says how many alerts there are, that none is fixed, and how many are open, dismissed and auto-dismissed. When it refuses and its exit code (1) are unchanged.
+  - **Upgrade:** none. A script that matches the old sentence on stderr must match the new one.
+
 ## [0.57.2] - 2026-12-25
 
 **Patch — the toolkit's own check that compared its release tools with the agent-board-framework's copies is removed (card#15541), and the v0.57.1 upgrade notes and two CI workflow headers are corrected (card#12616).** The PRs in `v0.57.1..v0.57.2` are #543 and #545, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **patch**: docs, comments and the toolkit's own checks only, no new `bin/` tool, flag or capability. **No narrowings this release.** `git log --oneline v0.57.1..v0.57.2` re-prints the range.
