@@ -8,6 +8,15 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
+- **card#12616** — **The pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.89.0.** `continue-on-error-guard` now accepts one use of the key: a step whose own line reads `continue-on-error: true  # report-only by ruling: <reference>`, where the reference is a `card#<number>`, an `<owner>/<repo>#<number>` or a URL. It lists each such step on every run and still refuses every other use. `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment; it counts as code. The `pr-body-lint` job is skipped when the description of an already merged pull request is edited; it used to fail there. The `dl-traceability` check and its selftest stay at v0.88.0.
+  - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes.
+
+## [0.57.3] - 2026-12-26
+
+**Patch — the line `install-board-hooks` tells you to add to a committed hook works on every clone (card#15783); `dependabot-deploy-reconcile` gives the true reason when a repository has security alerts and none of them is fixed (card#15747); the toolkit's own CI runs fewer jobs and repeats fewer tests (card#15656, card#15739, card#15676, card#15740, card#15679).** The PRs in `v0.57.2..v0.57.3` are #548, #549, #550, #551, #552, #553 and #554, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **patch**: fixes to what two tools print when they refuse, and the toolkit's own CI and tests, no new `bin/` tool, flag or capability. **No narrowings this release:** both refusals keep their conditions and their exit status (1). `git log --oneline v0.57.2..v0.57.3` re-prints the range.
+
+### Changed
+
 - **card#15656** — **The toolkit's own CI runs its selftests in 4 jobs instead of 73.** Each selftest had a job of its own, and one more job ran the whole suite again to check that no selftest writes to HOME, so a pull request spent most of its wait queueing for runners. `tests/_run-suite.sh` now runs the suite in shards computed from the files on disk, two selftests at a time. It gives each selftest a HOME of its own and fails one that leaves anything there, so the second run is gone and the check is not. `ci-gate` also fails when a selftest on disk was run by no shard or by more than one. Only failures print their output. To run the suite locally: `bash tests/_run-suite.sh`.
   - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes. Contributors: a new `tests/*-selftest.sh` needs no CI entry.
 - **card#15739** — **A new push to a pull request stops the CI run of the version it replaces.** `ci.yml` kept running every job of the older version, about 9 minutes of machine time that no one would read, while the new run waited for runners. It now has the same `concurrency` block as `dl-traceability.yml` and the other pull request checks. Runs on `dev` and `main` are never cancelled.
@@ -18,8 +27,6 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **Upgrade:** none. The toolkit's own CI only.
 - **card#15679** — **After a merge to `dev`, the toolkit's own CI does not repeat tests that the pull request already passed on exactly the same files.** Each merge cost about 25 minutes of machine time for an answer already known. `tests/_already-green.sh` skips the tests only when it can prove it from git and GitHub's public record: the merged files are those of the pull request's last commit, that commit already contained the `dev` it merged into, and `ci.yml` passed on it. Anything else, a failed read included, runs every test, and so does "Re-run all jobs". Nothing is skipped on a pull request or on `main`, and `ci-gate` still reports.
   - **Upgrade:** none. The toolkit's own CI only.
-- **card#12616** — **The pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.89.0.** `continue-on-error-guard` now accepts one use of the key: a step whose own line reads `continue-on-error: true  # report-only by ruling: <reference>`, where the reference is a `card#<number>`, an `<owner>/<repo>#<number>` or a URL. It lists each such step on every run and still refuses every other use. `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment; it counts as code. The `pr-body-lint` job is skipped when the description of an already merged pull request is edited; it used to fail there. The `dl-traceability` check and its selftest stay at v0.88.0.
-  - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes.
 
 ### Fixed
 
