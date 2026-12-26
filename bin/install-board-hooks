@@ -252,6 +252,14 @@ _ibh_hooks_dir() {
     printf '%s\n' "$dir"; return 0
 }
 
+# _ibh_find_hook_code <hook>: shell code that sets kb_hook to the path where the toolkit's <hook>
+# is looked for. The ONE owner of that lookup: the printed line starts with this code, and
+# _ibh_committed_hook_warning runs it on this host.
+_ibh_find_hook_code() {
+    # shellcheck disable=SC2016  # code for the hook to expand, not expanded here
+    printf 'kb_hook=$(readlink -f "$(command -v board-card-start)" 2>/dev/null) || kb_hook=; kb_hook=${kb_hook%%/bin/*}/hooks/%s' "$1"
+}
+
 # _ibh_committed_hook_line <hook>: the line that runs the toolkit's <hook> from a hook COMMITTED to
 # a repo. Every clone and CI runner executes it, so it holds no path of this machine: it finds the
 # toolkit through board-card-start on PATH, and where that or the hook is absent it does nothing
@@ -260,7 +268,35 @@ _ibh_hooks_dir() {
 # board-card-start.
 _ibh_committed_hook_line() {
     # shellcheck disable=SC2016  # printed for the hook to expand, not expanded here
-    printf 'kb_hook=$(readlink -f "$(command -v board-card-start)" 2>/dev/null) || kb_hook=; kb_hook=${kb_hook%%/bin/*}/hooks/%s; if [ -x "$kb_hook" ]; then "$kb_hook" "$@"; fi\n' "$1"
+    printf '%s; if [ -x "$kb_hook" ]; then "$kb_hook" "$@"; fi\n' "$(_ibh_find_hook_code "$1")"
+}
+
+# _ibh_committed_hook_warning <toolkit> <hook…>: print a warning with its remedy when the printed
+# lines would find no executable hook on THIS host; print nothing when they would. Tools on PATH
+# as COPIES are the ordinary cause: the lookup then ends beside the copies, not in the toolkit.
+_ibh_committed_hook_warning() {
+    local toolkit="$1" hook kb_hook="" hooks_dir="" missing=""; shift
+    if ! command -v board-card-start >/dev/null 2>&1; then
+        echo "  WARNING: board-card-start is not on PATH here, so on this host these lines would run nothing."
+        echo "  Put the toolkit's tools on PATH (docs/INSTALL.md, section 2)."
+        return 0
+    fi
+    for hook in "$@"; do
+        eval "$(_ibh_find_hook_code "$hook")"
+        if [ ! -x "$kb_hook" ]; then missing="$missing $hook"; hooks_dir="${kb_hook%/*}"; fi
+    done
+    [ -n "$missing" ] || return 0
+    echo "  WARNING: on this host these lines would run nothing: there is no executable$missing in $hooks_dir"
+    echo "  (usual cause: the tools on PATH are copies, not links)."
+    # Copies in a folder not named `bin` make the lookup end below the tool's own file, where no
+    # folder can be created, so only links help there.
+    if [ -d "${hooks_dir%/*}" ]; then
+        echo "  Copy the toolkit's hooks there, and again after every toolkit upgrade:"
+        echo "      mkdir -p '$hooks_dir' && cp '$toolkit/hooks/'* '$hooks_dir/'"
+        echo "  or put the tools on PATH as links (docs/INSTALL.md, section 2)."
+    else
+        echo "  Put the tools on PATH as links, or as copies in a folder named bin (docs/INSTALL.md, section 2)."
+    fi
 }
 
 # _ibh_native_hash <path>: what the CONSUMER'S OWN BINARY sees at <path>. `git hash-object`
@@ -654,6 +690,7 @@ _ibh_main() {
                 echo "      $(_ibh_committed_hook_line "$hook")"
             done
             echo "  or point core.hooksPath at an out-of-tree directory."
+            _ibh_committed_hook_warning "$toolkit" "${hooks[@]}"
         } >&2
         exit 1
     fi

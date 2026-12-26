@@ -844,6 +844,58 @@ if command -v git >/dev/null 2>&1; then
            "$(cat "$_rec/pre-push" 2>/dev/null)"
         rm -f "$_rec"/*
     done
+
+    echo "== install-board-hooks — it warns when the printed lines would run nothing on THIS host =="
+    # Copies on PATH: readlink resolves board-card-start to the copy, not to the toolkit.
+    _w="$_t/copies"; _cp="$_t/copy home"; mkdir -p "$_cp/bin" "$_t/tools"
+    git init -q "$_w"; git init -q --bare "$_w.git"; git -C "$_w" config core.hooksPath .githooks
+    cp "$_tk/bin/board-card-start" "$_cp/bin/"; cp "$_tk/bin/board-card-start" "$_t/tools/"
+    _ask() { _rc=0; _out="$(PATH="$1:$_nokit" bash "$_tk/bin/install-board-hooks" "$_w" 2>&1)" || _rc=$?; }
+
+    _ask "$_t/onpath"
+    eq "linked tools: no warning, still refused at rc 1" "1|false" "$_rc|$(has WARNING "$_out")"
+    _ask "$_t/no-such-dir"
+    eq "no board-card-start on PATH: says that, rc 1" "1|true" \
+       "$_rc|$(has 'WARNING: board-card-start is not on PATH' "$_out")"
+    eq "no board-card-start on PATH: offers no copy command" "false" "$(has 'mkdir -p' "$_out")"
+    _ask "$_t/tools"
+    eq "copies in a folder not named bin: warns, rc 1" "1|true" \
+       "$_rc|$(has 'WARNING: on this host' "$_out")"
+    eq "copies in a folder not named bin: offers links only, no copy command that cannot work" "false|true" \
+       "$(has 'mkdir -p' "$_out")|$(has 'as links' "$_out")"
+    _ask "$_cp/bin"
+    eq "copies without the hooks folder: warns, rc 1" "1|true" \
+       "$_rc|$(has 'WARNING: on this host' "$_out")"
+    eq "copies without the hooks folder: names the folder and both hooks" "true" \
+       "$(has "no executable post-checkout pre-push in $_cp/hooks" "$_out")"
+
+    mkdir "$_w/.githooks"
+    for _h in post-checkout pre-push; do
+        { printf '#!/bin/sh\nset -eu\n'; grep -F "/hooks/$_h;" <<< "$_out"; } > "$_w/.githooks/$_h"
+        chmod +x "$_w/.githooks/$_h"
+    done
+    git -C "$_w" add .githooks; _gc -C "$_w" commit -qm hooks
+    _sha="$(git -C "$_w" rev-parse HEAD)"
+    _go() { PATH="$_cp/bin:$_nokit" _gc -C "$_w" checkout -q -b "$1" >/dev/null 2>&1 || true
+            PATH="$_cp/bin:$_nokit" _gc -C "$_w" push -q "$_w.git" "$1" >/dev/null 2>&1 || true; }
+    _go before
+    eq "copies without the hooks folder: the warning is true, no toolkit hook runs" "" "$(ls "$_rec")"
+    _fix="$(grep -F 'mkdir -p' <<< "$_out")" || true
+    bash -c "$_fix"; bash -c "$_fix"
+    eq "the printed remedy, run twice, leaves only the toolkit's hooks there" "$(ls "$_tk/hooks")" \
+       "$(ls "$_cp/hooks" 2>/dev/null)"
+    _go after
+    eq "after the remedy: the toolkit post-checkout runs with git's arguments" "[$_sha][$_sha][1]" \
+       "$(cat "$_rec/post-checkout" 2>/dev/null)"
+    eq "after the remedy: the toolkit pre-push runs with git's arguments and stdin" \
+       "[$_w.git][$_w.git]"$'\n'"refs/heads/after $_sha refs/heads/after ${_sha//?/0}" \
+       "$(cat "$_rec/pre-push" 2>/dev/null)"
+    _ask "$_cp/bin"
+    eq "after the remedy: no warning, still refused at rc 1" "1|false" "$_rc|$(has WARNING "$_out")"
+    rm -f "$_cp/hooks/pre-push"; _ask "$_cp/bin"
+    eq "one hook missing: warns about that one only" "true" \
+       "$(has "no executable pre-push in $_cp/hooks" "$_out")"
+    unset -f _ask _go
     unset -f _gc
     rm -rf "$_t"
 else
