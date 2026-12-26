@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+## [0.57.3] - 2026-12-26
+
+**Patch — the line `install-board-hooks` tells you to add to a committed hook works on every clone (card#15783); `dependabot-deploy-reconcile` gives the true reason when a repository has security alerts and none of them is fixed (card#15747); the toolkit's own CI runs fewer jobs and repeats fewer tests (card#15656, card#15739, card#15676, card#15740, card#15679).** The PRs in `v0.57.2..v0.57.3` are #548, #549, #550, #551, #552, #553 and #554, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **patch**: fixes to what two tools print when they refuse, and the toolkit's own CI and tests, no new `bin/` tool, flag or capability. **No narrowings this release:** both refusals keep their conditions and their exit status (1). `git log --oneline v0.57.2..v0.57.3` re-prints the range.
+
 ### Changed
 
 - **card#15656** — **The toolkit's own CI runs its selftests in 4 jobs instead of 73.** Each selftest had a job of its own, and one more job ran the whole suite again to check that no selftest writes to HOME, so a pull request spent most of its wait queueing for runners. `tests/_run-suite.sh` now runs the suite in shards computed from the files on disk, two selftests at a time. It gives each selftest a HOME of its own and fails one that leaves anything there, so the second run is gone and the check is not. `ci-gate` also fails when a selftest on disk was run by no shard or by more than one. Only failures print their output. To run the suite locally: `bash tests/_run-suite.sh`.
