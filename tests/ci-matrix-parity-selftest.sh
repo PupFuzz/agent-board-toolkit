@@ -458,8 +458,9 @@ _shards_fixture() {
     eq "the fixture's matrix is [$2]" "$(tr -d "' " <<<"$2" | tr ',' '\n')" "$(_wf_scan "$1" shards)"
 }
 _shards_fixture "$TMP/wf-dropped" "'1/4', '2/4', '4/4'"
-eq "a shard missing from the matrix leaves exactly its own selftests unrun" \
-   "$(bash "$HERE/run-suite.sh" --list --shard 3/4 | LC_ALL=C sort)" "$(unrun "$TMP/wf-dropped" "$HERE")"
+eq "a shard missing from the matrix leaves unrun exactly its selftests that no run: block names" \
+   "$(LC_ALL=C comm -23 <(bash "$HERE/run-suite.sh" --list --shard 3/4 | LC_ALL=C sort) <(echo "$named"))" \
+   "$(unrun "$TMP/wf-dropped" "$HERE")"
 _shards_fixture "$TMP/wf-repeated" "'1/4', '2/4', '3/4', '4/4', '3/4'"
 eq "a shard listed twice is reported, naming its selftests" \
    "$(bash "$HERE/run-suite.sh" --list --shard 3/4 | LC_ALL=C sort)" "$(twice "$TMP/wf-repeated" "$HERE")"
