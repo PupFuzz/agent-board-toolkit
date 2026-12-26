@@ -848,7 +848,9 @@ g -C "$CP" commit -qm 'feat(n): new work (card#7009) (#605)'
 eq "(e) the tag is an ancestor of HEAD — the shape a symmetric --cherry-pick range cannot see" "true" \
    "$(g -C "$CP" merge-base --is-ancestor v0.24.0 HEAD && echo true || echo false)"
 CP_SUBJ="$TMP/cp-subjects"
-_obligation_subjects "$CP" v0.24.0 > "$CP_SUBJ"
+_unreleased "$CP" v0.24.0 HEAD > "$TMP/cp-shas"
+# shellcheck disable=SC2046 # one sha per word, by construction
+g -C "$CP" log --no-walk=unsorted --format=%s $(cat "$TMP/cp-shas") > "$CP_SUBJ"
 eq "(a)(b) exactly the commits with no copy in the tag are unreleased — A and B are not" \
    "Merge main into dev after v0.24.0 (back-merge sync)
 chore(m): direct (card#7005)

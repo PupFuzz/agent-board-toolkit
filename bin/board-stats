@@ -276,7 +276,6 @@ def stagelabel($v; $ev): (sid($v) as $k
                      | if $k == null then "(none)"
                        else ($meta.names[$k] // $ev // ("stage " + $k)) end);
 def isterm($v): (sid($v) as $k | $k != null and (($meta.term | index($k)) != null));
-def ispull($v): (sid($v) as $k | $k != null and (($meta.pull | index($k)) != null));
 def actorsplit: { human:   ([ .[] | select(.actor == "human") ]   | length),
                   service: ([ .[] | select(.actor == "service") ] | length),
                   other:   ([ .[] | select(.actor != "human" and .actor != "service") ] | length) };

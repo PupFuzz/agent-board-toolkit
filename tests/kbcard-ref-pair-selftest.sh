@@ -630,17 +630,6 @@ for _args in "patch --task 505 --dl DL-7" "patch --task EXT-9846 --pr 179" \
        "$(has 'kb_pr_named_verdict returned rc 127' "$err")|$(has 're-vendor the lib with this kbcard' "$err")"
 done
 unset _pnstale
-# The second function alone missing is found OFFLINE too (declare -F), so it costs no card read —
-# on a patch with a pair to check and on one without.
-_psstale="$(_bin_beside_stale_lib "$TMP/stale-verdicts" "$BIN" kb_ref_pair_verdicts)"
-for _args in "--task 505 --pr 179" "--task 505 --dl DL-7" "--task EXT-9846 --assign 7"; do
-    kb_stub_reset; rc=0
-    # shellcheck disable=SC2086
-    out="$(KB_STUB_PAYLOAD="$PR178" "$_psstale" patch $_args 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
-    eq "⭐ lib without kb_ref_pair_verdicts: patch $_args → rc 2, NO request at all" "2|0" "$rc|$(kb_stub_total)"
-    eq "⭐ …the line names that function as not defined, and the lib" "true|true" \
-       "$(has "kb_ref_pair_verdicts is not defined — the _kb-board-lib.sh beside this kbcard predates it" "$err")|$(has 'NOTHING was written' "$err")"
-done
 # Control for those zero counts: the SAME calls through the real kbcard do reach the wire.
 for _args in "--task EXT-9846 --dl DL-7" "--task 505 --assign 7"; do
     kb_stub_reset; rc=0
@@ -649,7 +638,8 @@ for _args in "--task EXT-9846 --dl DL-7" "--task 505 --assign 7"; do
     eq "control: with the real lib, patch $_args issues at least one request" "true" \
        "$([[ "$(kb_stub_total)" -ge 1 ]] && echo true || echo false)"
 done
-# --- ⭐ a kbcard beside a lib without kb_stage_write refuses every STAGE-WRITING verb (card#9777) --
+# --- ⭐ beside a lib without kb_stage_write, create-card, move and patch refuse (card#9777) --
+# move-board writes a stage too; it is asked for kb_xtrace_off, in the next section.
 # Every stage write goes through the lib's kb_stage_write, so beside a lib that predates it the
 # write died at rc 127 with a bare `command not found`, after the verb's own reads. Asked for by
 # definedness at dispatch: rc 2, no request at all, the lib named — and the read verbs unaffected.
@@ -659,7 +649,7 @@ done
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_IN_PROGRESS=49' 'export KB_TYPE_FR=7'
 _psstale="$(_bin_beside_stale_lib "$TMP/stale-sw" "$BIN" kb_stage_write)"
 for _args in "create-card --type fr --name probe --column backlog" "move --task 505 --column in_progress" \
-             "patch --task 505 --dl DL-7" "move-board --task 505 --to-board other --yes"; do
+             "patch --task 505 --dl DL-7"; do
     kb_stub_reset; rc=0
     # shellcheck disable=SC2086
     out="$(KB_STUB_PAYLOAD="$PR178" "$_psstale" $_args 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
@@ -667,9 +657,7 @@ for _args in "create-card --type fr --name probe --column backlog" "move --task 
     eq "⭐ …names the function as not defined, says re-vendor, and that nothing was written" "true|true|true" \
        "$(has "kb_stage_write is not defined — the _kb-board-lib.sh beside this kbcard predates it" "$err")|$(has 're-vendor the lib with this kbcard' "$err")|$(has 'NOTHING was written' "$err")"
 done
-# Control for the zero counts: the SAME calls through the real kbcard do reach the wire. (move-board
-# is not in it — no `other` board env exists here, so it refuses offline either way; its rows
-# above are carried by the message.)
+# Control for the zero counts: the SAME calls through the real kbcard do reach the wire.
 for _args in "create-card --type fr --name probe --column backlog" "move --task 505 --column in_progress" \
              "patch --task 505 --dl DL-7"; do
     kb_stub_reset

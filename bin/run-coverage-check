@@ -347,7 +347,6 @@ END {
     t=trim(y[i]); sub(/:.*$/,"",t)
     trg[++ntr]=t; trgl[ntr]=i
     if(t=="pull_request"||t=="pull_request_target") { prname[++npr]=t; prline[npr]=i }
-    if(t=="push") haspush=1
   }
   if(base<0) emit("UNMEASURED","","on: has an empty block")
   if(npr==0) { for(i=1;i<=ntr;i++) tl=(tl==""?trg[i]:tl "," trg[i]); emit("OUT-OF-SCOPE","","no pull_request trigger (on: " tl ")") }

@@ -603,38 +603,17 @@ _bsc_fix_line() {
     printf 'fix: install-board-hooks %s   (this checkout dispatches from that one'"'"'s hook dir)' "$main"
     return 0
   fi
-  # The installer REFUSES this topology outright (empty installer view, rc 9): it would target
-  # nothing at all, so "would target <unresolvable>" states something false about it — and that
-  # line was reachable for a linked worktree whose main checkout the branch above could not
-  # confirm. Quote the installer's own refusal instead of inventing a target, the same way the
-  # right-directory-but-refuses branch above does.
-  if [[ -z "$itgt" ]]; then
-    err="$("$ibh" --check "$repo" 2>&1 >/dev/null | head -1)" || true
-    if [[ -d "$dir" && -w "$dir" ]]; then
-      printf 'install-board-hooks refuses this checkout, so it is not the fix: %s — wire it by hand: %s' \
-             "${err##*install-board-hooks: }" "$(_bsc_manual_wiring "$dir" "${hooks[@]}")"
-    else
-      printf 'install-board-hooks refuses this checkout (%s), and git dispatches from %s, which is not a writable directory — no remedy applies until that is resolved' \
-             "${err##*install-board-hooks: }" "$dir"
-    fi
-    return 0
-  fi
-  # No invocation can service this checkout: the installer would write where git does not
-  # dispatch from. Name both directories, assert no cause, and only offer the manual symlink if
-  # the dispatch dir could actually take one.
-  # REACHABILITY, stated honestly rather than assumed: since card#5311 the two views are computed
-  # from the same code and differ ONLY where the installer refuses — which the `-z "$itgt"` branch
-  # above now takes. No topology this suite can construct reaches the lines below; the fixture
-  # that used to (a --separate-git-dir checkout) is now serviced by the installer. It is kept as a
-  # fail-safe tail rather than deleted, because "the views can never disagree otherwise" is an
-  # argument, not a measurement, and inventing a remedy would be the worse failure if it is wrong.
-  # `${itgt:-<unresolvable>}` is retained for the same reason and is not expected to render.
+  # The installer REFUSES this topology outright: its view is empty (rc 9), so it would target
+  # nothing at all. That is the only way to get here. A view that names a directory names the one
+  # git dispatches from, and the branch above took it. Quote the installer's own refusal instead of
+  # inventing a target, the same way the right-directory-but-refuses branch above does.
+  err="$("$ibh" --check "$repo" 2>&1 >/dev/null | head -1)" || true
   if [[ -d "$dir" && -w "$dir" ]]; then
-    printf 'install-board-hooks would target %s, but git dispatches from %s, so it cannot fix this. Wire it by hand: %s' \
-           "${itgt:-<unresolvable>}" "$dir" "$(_bsc_manual_wiring "$dir" "${hooks[@]}")"
+    printf 'install-board-hooks refuses this checkout, so it is not the fix: %s — wire it by hand: %s' \
+           "${err##*install-board-hooks: }" "$(_bsc_manual_wiring "$dir" "${hooks[@]}")"
   else
-    printf 'install-board-hooks would target %s, but git dispatches from %s, which is not a writable directory — no remedy applies until that is resolved' \
-           "${itgt:-<unresolvable>}" "$dir"
+    printf 'install-board-hooks refuses this checkout (%s), and git dispatches from %s, which is not a writable directory — no remedy applies until that is resolved' \
+           "${err##*install-board-hooks: }" "$dir"
   fi
 }
 

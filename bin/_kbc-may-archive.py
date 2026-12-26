@@ -50,9 +50,6 @@ def _load_lib():
 
 
 _lib = _load_lib()
-# The selftest execs this module and calls `_resolve_kanban_common()` directly, so
-# keep the name bound to the shared locator.
-_resolve_kanban_common = _lib.resolve_kanban_common
 
 
 def _emit(token: str, reason: str) -> int:

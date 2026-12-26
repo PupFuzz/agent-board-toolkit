@@ -1304,18 +1304,14 @@ eq "linked worktree: installer view names NO target directory"  ""  "$_iv"
 _o="$(_fix "$TOPO/wt")"
 eq "linked worktree: remedy redirects to the main checkout" "true" \
    "$(case "$_o" in *"install-board-hooks $TOPO/main"*) echo true ;; *) echo false ;; esac)"
-eq "linked worktree: never claims the installer 'would target' a dir it refuses" "false" \
-   "$(case "$_o" in *"would target"*) echo true ;; *) echo false ;; esac)"
 
 # …and when the main checkout is ALSO unserviceable, the fall-through must quote the installer's
-# own refusal rather than invent a target. Without this the rc-9 tail is never exercised.
+# own refusal. Without this the rc-9 tail is never exercised.
 printf '#!/bin/sh\n# a hook the operator wrote\n' > "$TOPO/main/.git/hooks/post-checkout"
 chmod +x "$TOPO/main/.git/hooks/post-checkout"
 _o="$(_fix "$TOPO/wt")"
 eq "worktree + unserviceable main: quotes the installer's refusal" "true" \
    "$(case "$_o" in *"refuses this checkout"*) echo true ;; *) echo false ;; esac)"
-eq "worktree + unserviceable main: invents no target"             "false" \
-   "$(case "$_o" in *"would target"*) echo true ;; *) echo false ;; esac)"
 
 # THE DISPOSITION IS CONSULTED ONLY WHILE core.hooksPath IS UNSET — the installer's own gate. A
 # set hooksPath wins on every topology, so a worktree that configures one INSTALLS, and this view
