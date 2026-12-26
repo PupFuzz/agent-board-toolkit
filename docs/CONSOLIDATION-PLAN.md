@@ -453,10 +453,9 @@ argument in the program *against* consolidation:
   take it back" is one rule whose two copies had already diverged (promote read trailing
   `(#N)` only and no revert at all; the generator read the last `(#N)` and git's revert line), and
   the mover is the copy that writes. The cost is one co-vendored file on the range-derived path,
-  stated in `docs/INSTALL.md` §6b. The framework's `templates/release/` mirror does NOT yet meet
-  it: its `release-pr-body` is the stale copy (card#10143) with no `--classify-commits`, and its
-  adoption checklist commits only the mover into `bin/` — so the two must be re-synced in lockstep
-  (PupFuzz/agent-roundtable#613), or every range-derived promote there exits rc 2.
+  stated in `docs/INSTALL.md` §6b. The framework's own copies did not meet it when this was
+  written (PupFuzz/agent-roundtable#613). Its maintainer has since reported that the framework's dev
+  branch dropped them and uses this repo's tools (PupFuzz/agent-roundtable#747).
 - **The retry is a restructure, not a knob.** Measured against a 503→503→200 server: `kb_api`'s
   shape (`-sS`, deliberately **no `-f`**, to preserve error bodies) plus `--retry` concatenates
   every attempt's body, the status read sees `200`, and `kb_api` returns success on a garbage
@@ -501,9 +500,8 @@ Both [`INSTALL.md`](INSTALL.md) §6b and [`ADOPTION.md`](../ADOPTION.md) already
 *lib-sourcing, must be co-vendored with `bin/_kb-board-lib.sh`* and *standalone, needs no lib* — and
 both name `promote-released-cards` in the second group, alongside a §6b recipe that copies it as a
 single file. This stage moves it into the first group, so both statements and that recipe need
-amending, plus an entry in [`UPGRADE.md`](UPGRADE.md). The framework's `templates/release/` mirror
-would need the lib too, and this stage would make its job harder. (Whether that mirror is in step is
-not a property of this document: `tests/framework-mirror-check.sh` measures it, card#9939.)
+amending, plus an entry in [`UPGRADE.md`](UPGRADE.md). Every repo that vendors the
+single file would need the lib too.
 
 ---
 
@@ -540,7 +538,7 @@ guard exists for every mirror the ruling covers; that is what this closes.
 
 **If it is ever revived,** the § Stage D revival checklist above still applies in full (the literal
 `source "$KB_LIB"`, the INSTALL.md §6b / ADOPTION.md group split, the UPGRADE.md entry, and the
-framework's `templates/release/` mirror).
+repos that vendor the single file).
 
 ---
 
@@ -1959,14 +1957,15 @@ finding with no owner is abandoned, not filed.
   it lists. It derives its population from the tree on every run (`_shipped_shell_files` — the
   `bin`/`hooks` half of `ci.yml`'s shellcheck expression — **plus `_operator_run_checks`,
   `tests/*-check.sh`**, which card#10311 added after the gate ran green over a live instance of
-  its own class in `tests/framework-mirror-check.sh`. ⛔ That half is keyed on the FILENAME KIND,
-  not on what a runbook says: the first cut derived it from fenced invocations and reached one of
-  this tree's two operator-run checks while asserting there was one, because `docs/HOOKS.md`
-  invokes the other in an inline-code span — a predicate whose miss is silent has no business
-  being the population of a gate whose subject is silent misses. Two guards keep the glob
-  complete: every `tests/*.sh` must declare one of the four kinds its name can carry, and a
-  `tests/` file a runbook invokes must be one of them. The rest of `tests/` stays a stated
-  exclusion, since the harness discards a read's status on purpose, and the price of that
+  its own class in `tests/framework-mirror-check.sh` (since removed, card#15541). ⛔ That half
+  is keyed on the FILENAME KIND, not on what a runbook says: the first cut derived it from
+  fenced invocations and reached one of the two operator-run checks then in the tree while
+  asserting there was one, because `docs/HOOKS.md` invoked the other in an inline-code span — a
+  predicate whose miss is silent has no business being the population of a gate whose subject
+  is silent misses. Two guards keep the glob complete: every `tests/*.sh` must declare one of
+  the four kinds its name can carry, and a `tests/` file a runbook invokes must be one of them.
+  The rest of `tests/` stays a stated exclusion, since the harness discards a read's status on
+  purpose, and the price of that
   exclusion is re-measured in the denominator every run rather than written down here), keys
   members on
   `<file>:<var>` rather than a line number so a disposition does not rot on the next edit above it,
@@ -2351,8 +2350,8 @@ teaches the next reader nothing.
   mirrored file was byte-identical to any tag at all. → **"self-consistent" is not "in step": a copy
   can only be judged against the thing it is a copy OF, and where that thing is in another repo, no
   audit either end runs can reach it — so the answer is a check that crosses the hop, never a
-  reading taken off the copy.** (Still a measurement and not a standing guarantee — the subject
-  lives in another repo. Re-run the check before citing this bullet in either direction.)
+  reading taken off the copy.** (card#15541 removed the check: the framework's maintainer
+  reported that its dev branch had dropped the copies.)
 - **Stage ordering** — revision 1 migrated two bins in an early stage that a later stage was what
   let them see the lib.
 - **Renaming to resolve a collision can be a protected-settings change.** Stage B needed a name

@@ -4,15 +4,8 @@
 # still in flight — open, or merged to the integration branch but not yet released.
 # (framework card#9869, where it was built; adopted here as the authority by toolkit card#10176)
 #
-# THIS COPY IS AUTHORITATIVE, like the release bins beside it: the agent-board-framework's
-# `templates/release/card-completeness` is a mirror of it, synced at toolkit tags.
-# ⚠ NOTHING IN CI MEASURES THAT, and the sentence above must not be read as if something did:
-# the framework repo is private and this repo's CI holds no credential for it, so the mirror is
-# compared BY HAND at each release — `VERSIONING.md` release step 12, which runs
-# `tests/framework-mirror-check.sh` (card#9939). A declaration whose named check does not exist
-# where the reader looks is worse than silence, because the far end then audits its join against
-# a contract it believes is enforced; so if that step or that file is not in this tree, the
-# declaration above is UNCHECKED and nothing here says otherwise. `bin/promote-released-cards
+# THIS COPY IS AUTHORITATIVE, like the release bins beside it. A released coord plugin may carry an
+# older copy, and nothing in this repo compares the two. `bin/promote-released-cards
 # --require-complete` is its caller; it is vendored beside that mover and, like it, is
 # STANDALONE — it sources nothing. Card numbers in this header are the framework board's
 # (PupFuzz/agent-board-framework) unless marked otherwise; that is where the defect was measured.
@@ -278,7 +271,7 @@
 #      an answer, 6 is the absence of one. (--owed-lines: § REPORT MODE.)
 set -euo pipefail
 
-ABTK_TOOL_VERSION='0.57.1'
+ABTK_TOOL_VERSION='0.57.2'
 
 die() { echo "card-completeness: $*" >&2; exit 2; }
 

@@ -665,8 +665,17 @@ kbcard show --task <some-id> | jq .id              # host -> the id, no error
 
 ### v0.57.1
 
-- **No upgrade action.**
+- **No upgrade action from v0.57.0.**
 - **[vendor] A large diff in `bin/promote-released-cards` is expected (card#14314).** Against the v0.57.0 copy it is comments and `--help` text, plus the version stamp; no executable line changed, so re-vendor when convenient. A copy older than v0.57.0 also lacks code changes, including the card#15467 fix that keeps an `api_base` password out of the log (`docs/CHANGELOG.md` [0.57.0] § Security states its bounds): re-vendor that one now, following each §6 entry from your version forward.
+- **[release-CI] A `promote/` action pin older than v0.57.0 lacks the card#15467 fix too.** The action runs the `bin/promote-released-cards` of the commit it is pinned to. Move the pin to this release now, following each §6 entry from your version forward; a pin to v0.57.0 has the fix, and re-pinning it is optional.
 - **No action for card#12616.** It changes only the toolkit's own CI and tests.
 - **The other bins that carry a version stamp change by that line only.** Re-vendor them as usual at a bump; `git diff v0.57.0 v0.57.1 -- bin/` prints the change.
+- **No `PATH` symlink loop.** No tool is added or removed.
+
+### v0.57.2
+
+- **No upgrade action from v0.57.1.** The shipped bins change only in their version stamp and, in `bin/card-completeness`, in its header comment, which its `--help` prints. Re-vendor them as usual at a bump; `git diff v0.57.1 v0.57.2 -- bin/` prints the change.
+- **[vendor] [release-CI] Coming from a version older than v0.57.0, follow each §6 entry from your version forward.** This release corrects the v0.57.1 entry above: a `promote/` action pin older than v0.57.0, like an older vendored `bin/promote-released-cards`, lacks the card#15467 fix that keeps an `api_base` password out of the log.
+- **[vendor] Take `promote-released-cards`, `release-pr-body` and `card-completeness` from this repo, not from a coord plugin (card#15541).** The copies in coord plugin v0.88.0 answer `--tool-version` with 0.56.0 and are not kept in step with this repo.
+- **No action for card#12616.** It corrects documentation and comments only.
 - **No `PATH` symlink loop.** No tool is added or removed.
