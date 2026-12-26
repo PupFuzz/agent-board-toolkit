@@ -22,6 +22,8 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **Upgrade:** none. The toolkit's own CI only.
 - **card#15679** — **After a merge to `dev`, the toolkit's own CI does not repeat tests that the pull request already passed on exactly the same files.** Each merge cost about 25 minutes of machine time for an answer already known. `tests/_already-green.sh` skips the tests only when it can prove it from git and GitHub's public record: the merged files are those of the pull request's last commit, that commit already contained the `dev` it merged into, and `ci.yml` passed on it. Anything else, a failed read included, runs every test, and so does "Re-run all jobs". Nothing is skipped on a pull request or on `main`, and `ci-gate` still reports.
   - **Upgrade:** none. The toolkit's own CI only.
+- **card#12616** — **The pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.89.0.** `continue-on-error-guard` now accepts one use of the key: a step whose own line reads `continue-on-error: true  # report-only by ruling: <reference>`, where the reference is a `card#<number>`, an `<owner>/<repo>#<number>` or a URL. It lists each such step on every run and still refuses every other use. `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment; it counts as code. The `pr-body-lint` job is skipped when the description of an already merged pull request is edited; it used to fail there. The `dl-traceability` check and its selftest stay at v0.88.0.
+  - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes.
 
 ### Fixed
 
