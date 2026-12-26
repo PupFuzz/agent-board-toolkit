@@ -488,7 +488,7 @@ BSC_DISPOSED=(
     # ── ASSERTIONS ABOUT A MESSAGE, not statements of the rule. `_c9918` asserts that a refusal
     #    states NO attribution consequence — the opposite of making one — and the prelude-shadow
     #    entry is a disposition table for another guard entirely.
-    "tests/kbcard-selftest.sh::it states no consequence: no attribution::fd7177779bbd"
+    "tests/kbcard-ref-pair-selftest.sh::it states no consequence: no attribution::fd7177779bbd"
     "tests/prelude-shadow-selftest.sh::EXTRACTORS=(::3420dbfd4e2e"
 
     # ── VENDORED THIRD-PARTY BYTES: the bridge's published pr_url corpus, which this repo holds

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# _run-suite.sh — run the tests/*-selftest.sh suite, whole or one shard of it, printing only failures.
+# _run-suite.sh — run the tests/*-selftest.sh suite, whole or one shard of it, printing failures and skips.
 #
 #   tests/_run-suite.sh [--shard <i>/<n>] [--jobs <j>] [--ran-file <file>] [--tests-dir <dir>]
 #   tests/_run-suite.sh --list [--shard <i>/<n>] [--tests-dir <dir>]
@@ -7,7 +7,8 @@
 #
 # Every selftest runs once, with a HOME of its own and its TMPDIR inside that HOME. It passes only
 # if it exits 0 AND leaves nothing in that HOME but the TMPDIR. A selftest that wrote to HOME is
-# reported as a LEAK even when it also failed.
+# reported as a LEAK even when it also failed. A line of a passing selftest that starts with "skip",
+# in any case, is printed under its name: that part of it did not run here.
 #
 # The shards are computed from the files on disk, so a new selftest needs no registration.
 # --verify-ran compares what the shards say they ran with the files on disk.
@@ -24,14 +25,17 @@ usage() { printf 'run-suite: %s\n' "$1" >&2; exit 2; }
 DEFAULT_SECONDS=3
 measured_seconds() {
     cat <<'ROWS'
-kbcard-selftest 123
+kbcard-selftest 64
 release-pr-body-selftest 59
+kbcard-patch-selftest 37
 release-tag-check-selftest 22
 board-card-start-selftest 17
 promote-source-qualify-selftest 17
+kbcard-ref-pair-selftest 16
 dependabot-reconcile-selftest 15
 read-outcome-collapse-selftest 15
 board-session-close-selftest 14
+agent-dispatch-card-start-selftest 13
 next-dl-selftest 12
 dl-a1-register-field-selftest 11
 board-hooks-check-selftest 10
@@ -41,6 +45,7 @@ tool-version-stamp-selftest 9
 kbcard-field-selftest 8
 promote-stage-guard-selftest 8
 release-artifacts-selftest 8
+kbcard-move-selftest 7
 ROWS
 }
 
@@ -75,7 +80,8 @@ probe() {
     rm -rf "$home"
 }
 
-# report <results-dir> <selftest>... — one line each, and the whole output of any that did not pass.
+# report <results-dir> <selftest>... — one line each, the skip notices of any that passed, and the
+# whole output of any that did not.
 report() {
     local results="$1" name rc secs left verdict bad=0
     shift
@@ -84,7 +90,10 @@ report() {
         [[ ! -s "$results/$name.verdict" ]] || IFS=$'\t' read -r rc secs left <"$results/$name.verdict"
         if [[ -n "$left" ]]; then verdict="LEAK (rc $rc) wrote to HOME: $left"
         elif [[ "$rc" != 0 ]]; then verdict="FAIL (rc $rc)"
-        else printf '  ok    %4ss  %s\n' "$secs" "$name"; continue
+        else
+            printf '  ok    %4ss  %s\n' "$secs" "$name"
+            grep -iE '^[[:space:]]*(--[[:space:]]+)?skip(ped)?([^[:alnum:]_]|$)' "$results/$name.log" || true
+            continue
         fi
         bad=$((bad + 1))
         printf '  %s  %s\n' "$name" "$verdict"

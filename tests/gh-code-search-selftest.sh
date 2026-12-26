@@ -953,7 +953,7 @@ if [[ "${GH_CODE_SEARCH_LIVE:-}" == "1" ]]; then
         echo "     (live public verdict: rc=$RC · $(head -n 1 "$OUTF"))"
     fi
 else
-    echo "== LIVE leg SKIPPED — set GH_CODE_SEARCH_LIVE=1 plus GH_CODE_SEARCH_LIVE_PRIVATE_REPO"
+    echo "  SKIP  the LIVE leg — set GH_CODE_SEARCH_LIVE=1 plus GH_CODE_SEARCH_LIVE_PRIVATE_REPO"
     echo "   and GH_CODE_SEARCH_LIVE_PUBLIC_REPO to exercise the real endpoint. Nothing above"
     echo "   touched the network, so nothing above is a claim about what GitHub returns." >&2
 fi

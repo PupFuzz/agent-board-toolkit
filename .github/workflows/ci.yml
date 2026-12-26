@@ -144,10 +144,11 @@ jobs:
   selftest:
     # The whole `tests/*-selftest.sh` suite, in shards. `tests/_run-suite.sh` computes each shard from
     # the files on disk, so a new selftest needs no entry here. It gives every selftest a HOME of its
-    # own and fails one that writes to it, and it prints the output of failures only.
+    # own and fails one that writes to it. It prints the output of failures and the skip notices of the
+    # rest.
     #
-    # Four shards of two at a time: `kbcard-selftest` alone takes about two minutes, so more shards
-    # cannot finish sooner, and every job waits for a runner of its own. To add one, add it to the
+    # Four shards of two at a time: the longest selftest alone takes about a minute, so more shards
+    # can hardly finish sooner, and every job waits for a runner of its own. To add one, add it to the
     # matrix (with the new total) and to `outputs:`; `tests/ci-matrix-parity-selftest.sh` fails
     # when the matrix leaves a selftest out, and `ci-gate` when a shard did not report it.
     #
