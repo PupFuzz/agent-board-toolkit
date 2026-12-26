@@ -12,6 +12,8 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **Upgrade:** none. The toolkit's own CI only; no shipped bin, action or vendored surface changes. Contributors: a new `tests/*-selftest.sh` needs no CI entry.
 - **card#15739** — **A new push to a pull request stops the CI run of the version it replaces.** `ci.yml` kept running every job of the older version, about 9 minutes of machine time that no one would read, while the new run waited for runners. It now has the same `concurrency` block as `dl-traceability.yml` and the other pull request checks. Runs on `dev` and `main` are never cancelled.
   - **Upgrade:** none. The toolkit's own CI only.
+- **card#15676** — **The toolkit's own CI checks its shell scripts on all processors at once.** The `shellcheck` job read its files one after the other, about 70 seconds. It now gives each processor one file at a time, the largest first. The files and the severity are the same. The step fails when any file has a finding, when the analyser is killed or cannot run, and when no file is found.
+  - **Upgrade:** none. The toolkit's own CI only.
 
 ## [0.57.2] - 2026-12-25
 

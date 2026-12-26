@@ -6,10 +6,7 @@
 #
 # WHY THIS EXISTS (card#6911). CI's shellcheck step names the population once:
 #
-#     run: shellcheck -S error $(find bin hooks -maxdepth 1 -type f ! -name '*.py' ! -name '*.json'; find tests -maxdepth 1 -type f -name '*.sh')
-#          ^ the `run:` prefix is ci.yml's own and is also load-bearing HERE: a comment line
-#            whose first word is `shellcheck` is parsed as a shellcheck DIRECTIVE (SC1072/SC1073,
-#            watched red on this very line), so quoting the command needs it kept.
+#     files="$(find bin hooks -maxdepth 1 -type f ! -name '*.py' ! -name '*.json' && find tests -maxdepth 1 -type f -name '*.sh')"
 #
 # and by the time this file was written that expression had been hand-copied into THREE class
 # gates — `read-outcome-collapse-selftest.sh` (card#7210), `piped-match-gate-selftest.sh`
