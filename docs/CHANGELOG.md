@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+## [0.57.2] - 2026-12-25
+
+**Patch — the toolkit's own check that compared its release tools with the agent-board-framework's copies is removed (card#15541), and the v0.57.1 upgrade notes and two CI workflow headers are corrected (card#12616).** The PRs in `v0.57.1..v0.57.2` are #543 and #545, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **patch**: docs, comments and the toolkit's own checks only, no new `bin/` tool, flag or capability. **No narrowings this release.** `git log --oneline v0.57.1..v0.57.2` re-prints the range.
+
 ### Removed
 
 - **card#15541** — **The check that compared our release tools with the agent-board-framework's copies is gone.** The framework's maintainer reported that its dev branch dropped its copies of `promote-released-cards`, `release-pr-body` and `card-completeness` and uses this repo's at v0.57.0, so there is nothing left to keep in step. `tests/framework-mirror-check.sh`, its selftest and `VERSIONING.md` release step 12 are removed, and the README, the `bin/card-completeness` header and the docs no longer call those copies mirrors. The gate that looks for test files a runbook runs, in `tests/read-outcome-collapse-selftest.sh`, had only that step to examine: it now reads the Windows hook check's command in `docs/HOOKS.md`, and fails if it finds no command at all.

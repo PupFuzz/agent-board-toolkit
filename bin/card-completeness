@@ -271,7 +271,7 @@
 #      an answer, 6 is the absence of one. (--owed-lines: § REPORT MODE.)
 set -euo pipefail
 
-ABTK_TOOL_VERSION='0.57.1'
+ABTK_TOOL_VERSION='0.57.2'
 
 die() { echo "card-completeness: $*" >&2; exit 2; }
 
