@@ -107,7 +107,7 @@ DISPOSITIONED=(
   # stamp VERBATIM (`has dl_number=2026-08-23`). Normalising it would print a value the card
   # does not hold. It is never compared and never written; the line below it does the compare,
   # through the canon.
-  "bin/board-card-start: curdl=\"\$(printf '%s' \"\$card\" | jq -r '.data.payload.dl_number // empty' 2>/dev/null)\""
+  "bin/board-card-start: curdl=\"\$(kb_xtrace_off; printf '%s' \"\$card\" | jq -r '.data.payload.dl_number // empty' 2>/dev/null)\""
   # DECLINED, card#7592, with the ruling already written where the divergence lives: this reads
   # through kb_dl_int_lenient, which CONCATENATES runs on purpose, and its docblock in
   # _kb-board-lib.sh dispositions this exact caller. The caller is fail-CLOSED — a multi-run
