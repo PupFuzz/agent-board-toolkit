@@ -144,8 +144,10 @@
 #   degrade to the non-atomic offline scan (see card#7214 above).
 #
 # Which board: the named project's own file — ~/.kanban-dev-board.env for kanban,
-# ~/.kanban-bridge-board.env for bridge, ~/.kanban-<name>-board.env for --board with another name.
-# $KBCARD_BOARD_ENV is used only when that file does not exist, and stderr then says so.
+# ~/.kanban-bridge-board.env for bridge, ~/.kanban-<name>-board.env for --board <name>.
+# Two exceptions: --board kanban is the dev file, and --board board|kanban-board|agent-bridge
+# falls back to that short name's file (dev, dev, bridge) when it has no file of its own.
+# $KBCARD_BOARD_ENV is used only when none of these files exists, and stderr then says so.
 set -euo pipefail
 
 # Shared toolkit lib (config resolution + whole-board pagination).
@@ -163,9 +165,9 @@ USAGE='usage: next-dl kanban|bridge|--board <name> [--peek] [--require-counter]'
 peek=0
 require_counter=0
 project=""
-# HOW the project was SPELLED, not just which one it is. `kanban` and `--board kanban` name
-# DIFFERENT boards (the alias resolves ~/.kanban-dev-board.env, --board resolves
-# ~/.kanban-kanban-board.env), so a message that re-prints `$project` as if it were a whole
+# HOW the project was SPELLED, not just which one it is. `agent-bridge` and `--board agent-bridge`
+# can name DIFFERENT boards (the short name is always ~/.kanban-bridge-board.env, --board prefers
+# ~/.kanban-agent-bridge-board.env), so a message that re-prints `$project` as if it were a whole
 # invocation hands the operator a command against the wrong board. Kept as the argv words the
 # caller actually used, so a remediation line built from it is runnable as printed.
 project_args=()
@@ -207,8 +209,16 @@ case "$project" in
         default_patterns=()
         board_env="$HOME/.kanban-${project}-board.env" ;;
 esac
-# -e, not -r: a file that is there but unreadable stays the choice, and resolve_board_cfg reports it.
-if [[ ! -e "$board_env" && -n "${KBCARD_BOARD_ENV:-}" ]]; then
+# An unreadable file or a dangling symlink counts as there: it stays the choice, and
+# resolve_board_cfg reports it.
+board_file_exists() { [[ -e "$1" || -L "$1" ]]; }
+# --board board|kanban-board|agent-bridge: a file of that very name comes before the short name's.
+# `kanban` is the dev board here as in kb_load_config.
+named_env="$HOME/.kanban-${project}-board.env"
+if [[ "${project_args[0]}" == --board && "$project" != kanban ]] && board_file_exists "$named_env"; then
+    board_env="$named_env"
+fi
+if [[ -n "${KBCARD_BOARD_ENV:-}" && "$KBCARD_BOARD_ENV" != "$board_env" ]] && ! board_file_exists "$board_env"; then
     echo "next-dl: $board_env does not exist — using the file KBCARD_BOARD_ENV names instead: $KBCARD_BOARD_ENV" >&2
     board_env="$KBCARD_BOARD_ENV"
 fi
