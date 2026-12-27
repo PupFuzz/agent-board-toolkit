@@ -423,8 +423,7 @@ eq "  and NOTHING was requested"                   "0"     "$(kb_stub_total)"
 eq "  and the reader is TOLD the section was skipped" "true" "$(has 'SKIPPED' "$_sp_out")"
 eq "  …rather than shown an empty board list"      "false" "$(has '── Untriaged cards' "$_sp_out")"
 # ⛔ THE REMEDIATION MUST BE ON THE LINE ITSELF, and $_sp_out is captured with 2>/dev/null
-# for exactly that reason — it is the channel pair board-session-close:825 uses
-# (`board-snapshot 2>/dev/null`), and README.md's own rule is that stdout is the only stream
+# for exactly that reason — README.md's own rule is that stdout is the only stream
 # the SessionStart hook surfaces. This line used to end in "(see stderr)" and say nothing
 # else: through the real consumer that is a pointer at a discarded stream, i.e. an operator
 # told a board was skipped and given no way to find out why. card#6365 already decided this

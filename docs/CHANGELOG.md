@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Changed
+
+- **card#15890** — **⚠ Narrowed: `board-session-close` stops the drift check (`kanban-reconcile.py --detect`) after 60 seconds and then ends with exit code 124.** It used to wait, however long that took, and end with the check's own exit code. All other exit codes are unchanged, and no other check changes the exit code. **Upgrade:** only if your drift check needs more than 60 seconds, set `BSC_ADVISORY_TIMEOUT` to a higher number of seconds.
+
 ### Fixed
 
 - ⚠ **card#15891** — **`card-completeness`, `dl-a0-backfill-triaged` and `changelog-gate` no longer report a good result when one of the steps below failed, for example because the temporary folder is full.** Each now says what it could not measure. A step that works and finds nothing gives the same result as before.
@@ -14,6 +18,14 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **`changelog-gate`, exit status:** the `announce_paths` check treated a changelog that `git` could not read as an empty one, and a list of changed files that it could not read as a change to none of the paths. Both could pass at `rc 0`. Both are now `rc 2` with the file or the revisions named. A changelog that does not exist in a revision still counts as empty, and a pull request that this check skips needs neither read.
   - **Narrowed:** in all three tools a run that ended at `rc 0` after such a failure now ends non-zero. No flag or config key is refused that worked before.
   - **Upgrade:** **[vendor]** re-vendor `bin/card-completeness` and `bin/changelog-gate` where you vendored them. **[release-CI]** move the pinned SHA of the `changelog-gate` and `promote` actions to this release. If a run now fails this way, fix the cause it names (a full disk, an incomplete clone, a card with broken tags) and run it again.
+- **card#15890** — **`board-session-close` says so when a check could not run; its report used to look clean, so you could end a session with open work that nobody saw.**
+  - **Open pull requests:** when `gh pr list` fails, for example without a network or a login, the repo gets the line `⚠ could not read the open PRs`, with the exit status and the command that shows the reason. It used to show nothing, the same as for a repo without open pull requests. The list still shows 10 per repo, and now says so when there are more.
+  - **Uncommitted changes:** when `git status` fails, the checkout's line says `⚠ could not read uncommitted changes`. It used to look like a checkout without changes.
+  - **Missing `kanban-reconcile.py`:** the report still says that the drift check did not run and still ends with exit code 1, but the archive, stale-blocker and Dependabot checks after it now run. They used to be skipped without a word.
+  - **Board snapshot:** the report runs the `board-snapshot` that is installed beside it, as it does for its other helpers, not always the one in `~/.local/bin`. If that is missing or fails, the reason is shown; it was only `(board-snapshot unavailable)`. Its lines are now indented by two spaces, and its warnings are shown too.
+  - **Missing helper:** when `board-snapshot` or the helper of an archive, stale-blocker or Dependabot check is missing, the report also has a short `did not run` line on stdout; the full warning stays on stderr.
+  - **Time limit:** the board snapshot, `git status`, `gh pr list` and the drift check now stop after 60 seconds each, like the other checks, and the report says that there was no answer and keeps what the check had already printed. `BSC_ADVISORY_TIMEOUT` changes the limit for all of them. On a machine without `timeout`, the report says once, no longer per check, that there is no limit.
+  - **Upgrade:** a symlink install needs nothing. **[vendor]** If you vendored `bin/board-session-close`, copy `bin/board-snapshot` and `bin/_kb-board-lib.sh` beside it as well. **[host]** If a script matches the report's text, the line `kanban-reconcile.py --detect exited <n>` is now `kanban-reconcile.py --detect failed (exit status <n>)`.
 
 ## [0.59.0] - 2026-12-26
 
