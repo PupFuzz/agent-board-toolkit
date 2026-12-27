@@ -45,6 +45,8 @@ printf '%s\n' "$*" >> "$ARGV_LOG"
 # STDIN IS RECORDED TOO, and that is the control for the argv assertion: proving a credential
 # is absent from argv proves nothing unless it is shown to be PRESENT somewhere it belongs.
 cat >> "$TMP_STDIN_LOG" 2>/dev/null || true
+# BLOCK names a file of the oracle's own temporary folder that must not be writable.
+[ -z "${BLOCK:-}" ] || mkdir -p "$(dirname "$out")/$BLOCK"
 page="${url##*page=}"; page="${page%%&*}"
 # THREE populations, one fixture namespace each (card#9869 r1): the OPEN-PR list (`page<N>`),
 # the release-head…integration COMPARE (`compare.page<N>`), and one per-commit PR lookup per
@@ -65,6 +67,14 @@ fi
 printf '%s' "$code"
 STUB
 chmod +x "$TMP/bin/curl"
+# A jq that fails, printing nothing, on the one filter JQ_FAIL_ON is a part of.
+REAL_JQ="$(command -v jq)"; export REAL_JQ
+cat > "$TMP/bin/jq" <<'STUB'
+#!/usr/bin/env bash
+[ -n "${JQ_FAIL_ON:-}" ] && [[ "$*" == *"$JQ_FAIL_ON"* ]] && { echo "jq: planted failure" >&2; exit 5; }
+exec "$REAL_JQ" "$@"
+STUB
+chmod +x "$TMP/bin/jq"
 export PATH="$TMP/bin:$PATH"
 export TMP_STDIN_LOG="$TMP/stdin.log"
 
@@ -442,6 +452,29 @@ run --cards 9451
 eq "a window over the cap is UNMEASURED"       "UNMEASURED" "$(verdict 9451)"
 eq "  … naming the cap"                        "true"  "$(has "${cap}-commit cap" "$(detail 9451)")"
 eq "  … and looked up NO commit"               "false" "$(has '/commits/' "$(cat "$CALL_LOG")")"
+
+echo "== 14b. A FAILED STEP between the reads and the verdict is UNMEASURED =="
+# RED when: a step's status is dropped, so a failed one reads as "no PR merged it".
+prs '[]'
+window 1 c0ffee0; cpr c0ffee0 "[$(merged_pr 777 c0ffee0 card-9451-part)]"
+run --cards 9451
+eq "CONTROL: with every step working the card is INCOMPLETE" "INCOMPLETE 5" "$(verdict 9451) $rc"
+# failed_step <label> <reason> — the last run gave no verdict, and said why on both streams.
+failed_step() {
+  eq "$1 ⇒ UNMEASURED, exit 6"                 "UNMEASURED 6" "$(verdict 9451) $rc"
+  eq "  … naming the step"                     "true true" "$(has "$2" "$(detail 9451)") $(has "$2" "$err")"
+}
+JQ_FAIL_ON='.sha // empty' run --cards 9451
+failed_step "the commit list cannot be extracted" "commit list could not be extracted"
+BLOCK=window.shas run --cards 9451
+failed_step "the commit list cannot be written"   "commit list could not be extracted"
+JQ_FAIL_ON='.merge_commit_sha ==' run --cards 9451
+failed_step "a commit's PRs cannot be filtered"   "PRs of unreleased commit c0ffee0 could not be filtered"
+JQ_FAIL_ON='--arg st merged' run --cards 9451
+failed_step "a merged PR's fields cannot be read" "'merged to dev, not in the release head' could not be extracted"
+prs '[{"number":674,"head":{"ref":"card-9451-open"},"title":"t"}]'
+JQ_FAIL_ON='.head.ref' run --cards 9451
+failed_step "an open PR's fields cannot be read"  "'open' could not be extracted"
 
 echo "== 15. THE ORIGIN FALLBACK names <owner>/<repo> and nothing else of the URL (card#12169) =="
 # An origin URL can carry a credential the repo name must never carry: a `?access_token=` query,
