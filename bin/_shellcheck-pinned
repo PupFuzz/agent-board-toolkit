@@ -18,7 +18,8 @@
 # own): without a pin file this refuses rather than falling back to whatever that box has.
 #
 # RESOLUTION — the first candidate whose OWN `--version` output says the pinned version wins:
-#   1. $SHELLCHECK_PIN_BIN   an explicitly supplied binary — VERIFIED, never trusted;
+#   1. $SHELLCHECK_PIN_BIN   an explicitly supplied binary — VERIFIED, never trusted; one that is
+#                            missing or not executable is named on stderr, and the search goes on;
 #   2. the cache             $SHELLCHECK_PIN_CACHE/<version>/shellcheck, from an earlier download;
 #   3. shellcheck on PATH    the common case in CI today and on a box that already has the pin;
 #   4. download              the pinned release tarball, sha256-verified against the pin file.
@@ -59,6 +60,11 @@ _reports() {
     { "$1" --version 2>/dev/null || true; } | awk '$1 == "version:" && !seen { print $2; seen = 1 }'
 }
 
+if [ -n "${SHELLCHECK_PIN_BIN:-}" ] && ! { [ -f "$SHELLCHECK_PIN_BIN" ] && [ -x "$SHELLCHECK_PIN_BIN" ]; }; then
+    if [ -e "$SHELLCHECK_PIN_BIN" ]; then why="is not an executable file"; else why="does not exist"; fi
+    printf '_shellcheck-pinned: $SHELLCHECK_PIN_BIN names %s, which %s — trying the other places\n' "$SHELLCHECK_PIN_BIN" "$why" >&2
+fi
+
 found=""
 rejected=""
 for cand in "${SHELLCHECK_PIN_BIN:-}" "$CACHE/$want/shellcheck" "$(command -v shellcheck || true)"; do
@@ -83,7 +89,7 @@ if [ -z "$found" ]; then
     # at the cache path, which is exactly the two-agents-one-$HOME case the publish comment cites.
     # Staging under $CACHE makes the atomicity unconditional instead of environment-dependent.
     mkdir -p "$CACHE" || die "could not create $CACHE"
-    tmp="$(mktemp -d "$CACHE/.stage.XXXXXX")"
+    tmp="$(mktemp -d "$CACHE/.stage.XXXXXX")" || die "could not create a staging folder in $CACHE"
     trap 'rm -rf "$tmp"' EXIT
     printf '_shellcheck-pinned: no shellcheck %s on this box%s\n_shellcheck-pinned: fetching %s\n' "$want" "$rejected" "$url" >&2
     curl -fsSL --retry 3 -o "$tmp/$tarball" "$url" || die "could not download $url"
@@ -91,7 +97,7 @@ if [ -z "$found" ]; then
         || die "sha256 MISMATCH on $tarball — refusing to run it (pinned $sha, see $PIN)"
     tar -xJf "$tmp/$tarball" -C "$tmp" --strip-components=1 "shellcheck-v$want/shellcheck" \
         || die "could not unpack $tarball"
-    chmod +x "$tmp/shellcheck"
+    chmod +x "$tmp/shellcheck" || die "could not make $tmp/shellcheck executable"
     # The unpacked binary is asked the same question every other candidate was asked: a tarball
     # whose sha256 matched still has to BE the pinned analyser. It is verified where it landed and
     # only then RENAMED into the cache — nothing unverified is ever visible at the cache path, and
@@ -99,7 +105,7 @@ if [ -z "$found" ]; then
     # agents, two worktrees, one cache) from reading a half-written binary.
     got="$(_reports "$tmp/shellcheck")"
     [ "$got" = "$want" ] || die "the downloaded binary reports '${got:-nothing}', not $want"
-    mkdir -p "$CACHE/$want"
+    mkdir -p "$CACHE/$want" || die "could not create $CACHE/$want"
     mv -f "$tmp/shellcheck" "$CACHE/$want/shellcheck" || die "could not publish into $CACHE/$want"
     found="$CACHE/$want/shellcheck"
     rm -rf "$tmp"

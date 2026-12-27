@@ -198,6 +198,7 @@ eq "  (control: the store file really is absent)"    "false" \
 msg="$(kb_resolve_env "$TMP/.kanban-x-board.env" 2>&1 >/dev/null || true)"
 eq "  the refusal still names the file to edit"      "true" "$(has "$TMP/.kanban-x-board.env" "$msg")"
 eq "  the refusal still names the line to add"       "true" "$(has 'export KBCARD_TOKEN_FILE=' "$msg")"
+eq "  the refusal still says none is declared"       "true" "$(has 'no token file is declared' "$msg")"
 eq "  and it says NOTHING about a credential store"  "false" "$(has 'coord' "$msg")"
 
 # 4. PRECEDENCE — a DECLARATION beats the discovery, at every one of the three declared tiers.
@@ -244,6 +245,8 @@ eq "  and publishes no token file"                   ""  "${KB_TOKEN_FILE:-}"
 msg="$(kb_resolve_env "$TMP/.kanban-x-board.env" 2>&1 >/dev/null || true)"
 eq "  the refusal names the pointer form"            "true" "$(has 'api_token_file = <path>' "$msg")"
 eq "  the refusal does NOT echo the inline value"    "false" "$(has "$PASTED" "$msg")"
+eq "  and is the ONE message: nothing says none is declared" "1|false" \
+   "$(grep -c . <<<"$msg")|$(has 'no token file is declared' "$msg")"
 # …AND THE INLINE BRANCH IS WHAT REFUSED IT, not the credential-shape guard one layer down.
 # The value above is token-shaped, so BOTH guards would refuse it and the rc alone cannot say
 # which fired (measured: a mutant that let the inline value through as a pointer still ended in
@@ -282,6 +285,7 @@ msg="$(kb_resolve_env "$TMP/.kanban-x-board.env" 2>&1 >/dev/null || true)"
 eq "  the refusal does NOT echo it"                  "false" "$(has "$PASTED" "$msg")"
 eq "  the refusal fingerprints it instead"           "true" "$(has 'sha256:' "$msg")"
 eq "  and names the store coordinate"                "true" "$(has '[kanban] api_token_file' "$msg")"
+eq "  and is the ONE message"                        "1"    "$(grep -c . <<<"$msg")"
 # CONTROL: an ordinary path through the very same code path is NOT flagged — the guard
 # discriminates rather than refusing everything.
 mk_store "$DEFAULT_STORE" '[kanban]' "api_token_file = $TMP/store.token"
@@ -364,12 +368,15 @@ rc=0; kb_resolve_env "$TMP/.kanban-x-board.env" 2>/dev/null || rc=$?
 eq "a duplicated api_token_file is refused, not picked" "7" "$rc"
 msg="$(kb_resolve_env "$TMP/.kanban-x-board.env" 2>&1 >/dev/null || true)"
 eq "  and says it will not guess"                    "true" "$(has 'declared more than once' "$msg")"
+eq "  and that is the ONE message"                   "1"    "$(grep -c . <<<"$msg")"
 
 reset_env
 mk_bare_board
 mk_store "$DEFAULT_STORE" '[kanban]' 'api_token_file = /tmp/a%%b/store.token'
 rc=0; kb_resolve_env "$TMP/.kanban-x-board.env" 2>/dev/null || rc=$?
 eq "an ambiguous %%-escape in the pointer is refused" "7" "$rc"
+msg="$(kb_resolve_env "$TMP/.kanban-x-board.env" 2>&1 >/dev/null || true)"
+eq "  with the ONE message that says why"            "1|true" "$(grep -c . <<<"$msg")|$(has 'spell it literally' "$msg")"
 
 # 12. Key case: an exact match wins, and a case-folded key still resolves — the framework's
 # resolver folds, so a store spelling that works there must not silently fail here.
@@ -400,6 +407,8 @@ else
     eq "an unreadable store does not resolve (rc 7)"  "7" "$rc"
     msg="$(kb_resolve_env "$TMP/.kanban-x-board.env" 2>&1 >/dev/null || true)"
     eq "  and says the store was not consulted"       "true" "$(has 'is not readable' "$msg")"
+    eq "  and that is the ONE message"                "1|false" \
+       "$(grep -c . <<<"$msg")|$(has 'no token file is declared' "$msg")"
 fi
 chmod 600 "$DEFAULT_STORE"
 reset_env
@@ -1495,6 +1504,30 @@ eq "FAILED-CURL: rc \$KB_API_RC_TRANSPORT, the line written with the partial bod
    "$KB_API_RC_TRANSPORT|true|true" \
    "$rc|$(has 'GET /tasks/1.json FAILED-CURL {"debug":"Authorization: Bearer ***' "$(cat "$_FC_LOG")")|$(has 'Operation timed out' "$(cat "$_FC_LOG")")"
 eq "FAILED-CURL: the token is NOT in the durable log" "false" "$(has "$KB_TOKEN" "$(cat "$_FC_LOG")")"
+
+echo "== kb_api: curl's reason for a transport failure is on stderr, and nothing else it wrote =="
+# The stub writes all that a real curl can put on either stream: part of a body, holding a line
+# shaped like curl's own, then a ~/.curlrc `verbose` trace of the request, then the reason.
+curl() {
+    local h; h="$(cat)"
+    printf '{"debug":"%s"}\ncurl: (99) BODYMARK\n' "$h"
+    printf '* Trying\n> %s\ncurl: (28) Operation timed out for %s at https://u:PWMARK@h.test/x\nMore details\n' "$h" "$KB_TOKEN" >&2
+    return 28
+}
+for _FC_SINK in "" "$_FC_LOG"; do
+    rc=0; _FC_ERR="$(KB_LOG_FILE="$_FC_SINK" kb_api GET /tasks/1.json 2>&1 >/dev/null)" || rc=$?
+    eq "log file '$_FC_SINK': one line, with curl's reason masked" \
+       "$KB_API_RC_TRANSPORT|$(_kb_prog): curl failed on GET /tasks/1.json: curl: (28) Operation timed out for *** at https://***@h.test/…" "$rc|$_FC_ERR"
+done
+_FC_ERR="$( { set -x; KB_LOG_FILE="" kb_api GET /tasks/1.json; } 2>&1 || true)"
+eq "under bash -x: the reason is there; token, header and body are not" "true|false|false|false|false" \
+   "$(has 'curl: (28) Operation timed out' "$_FC_ERR")|$(has "$KB_TOKEN" "$_FC_ERR")|$(has 'Authorization' "$_FC_ERR")|$(has BODYMARK "$_FC_ERR")|$(has PWMARK "$_FC_ERR")"
+curl() { cat >/dev/null; echo 'curl: option --nope: is unknown' >&2; return 2; }
+eq "no line of curl's own form → its exit status" "true" \
+   "$(has 'curl failed on GET /tasks/1.json: curl exited 2' "$(kb_api GET /tasks/1.json 2>&1 || true)")"
+curl() { cat >/dev/null; printf '{"ok":1}\n__HTTP__200'; }
+eq "control: a 2xx prints its body and nothing on stderr" '{"ok":1}' "$(kb_api GET /tasks/1.json 2>&1)"
+unset _FC_SINK _FC_ERR
 unset -f curl
 unset _FC_LOG
 reset_env

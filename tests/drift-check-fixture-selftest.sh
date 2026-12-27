@@ -245,6 +245,51 @@ _run "$SKEW"
 eq "no recorded version: rc 0 — the skew block is skipped, as in the self-run" "0" "$RC"
 
 # ---------------------------------------------------------------------------
+# A FILE THAT CANNOT BE READ is neither drift nor OK: rc 2, and the file is named.
+# ---------------------------------------------------------------------------
+echo "== a file that cannot be read is an error, not a drift verdict =="
+NOVER="$TMP/toolkit-nover"
+_vendor "$NOVER" "$STANDALONE"
+REC="$TMP/recorded"
+_vendor "$REC" "$STANDALONE"
+cp "$TOOLKIT/VERSION" "$REC/.agent-board-toolkit-version"
+rc=0; "$DRIFT" "$NOVER" "$REC" >"$TMP/o" 2>"$TMP/stderr" || rc=$?
+eq "toolkit VERSION missing: rc 2, the file named, no SKEW and no OK" "2|true|false|" \
+   "$rc|$(has "ERROR  the toolkit's version file $NOVER/VERSION is missing" "$(cat "$TMP/stderr")")|$(has "SKEW" "$(cat "$TMP/stderr")")|$(cat "$TMP/o")"
+cp "$TOOLKIT/VERSION" "$NOVER/VERSION"
+rc=0; "$DRIFT" "$NOVER" "$REC" >/dev/null 2>&1 || rc=$?
+eq "control: the same pair with VERSION in place: rc 0" "0" "$rc"
+if [[ "$(id -u)" -ne 0 ]]; then
+    UNR="$TMP/unreadable"
+    _vendor "$UNR" "$SOURCER" "_kb-board-lib.sh"
+    chmod 000 "$UNR/bin/$SOURCER"
+    _run "$UNR"
+    eq "unreadable vendored tool: rc 2, ERROR names it, no DRIFT, no OK" "2|true|false|" \
+       "$RC|$(has "ERROR  bin/$SOURCER could not be compared" "$ERR")|$(has "DRIFT " "$ERR")|$OUT"
+    eq "…with diff's own reason" "true" "$(has "Permission denied" "$ERR")"
+    printf '\n# fixture divergence\n' >> "$UNR/bin/_kb-board-lib.sh"
+    _run "$UNR"
+    eq "real drift beside it: rc 1, both reported" "1|true|true" \
+       "$RC|$(has "DRIFT  bin/_kb-board-lib.sh" "$ERR")|$(has "ERROR  bin/$SOURCER" "$ERR")"
+    chmod 755 "$UNR/bin/$SOURCER"
+    cp "$TOOLKIT/bin/_kb-board-lib.sh" "$UNR/bin/_kb-board-lib.sh"
+    chmod 000 "$UNR/bin/_kb-board-lib.sh"
+    _run "$UNR"
+    eq "unreadable lib: rc 2, and it is not reported as missing" "2|true|false" \
+       "$RC|$(has "ERROR  bin/_kb-board-lib.sh" "$ERR")|$(has "MISSING-LIB" "$ERR")"
+    chmod 644 "$UNR/bin/_kb-board-lib.sh"
+    _run "$UNR"
+    eq "control: readable again: rc 0" "0" "$RC"
+    chmod 000 "$REC/.agent-board-toolkit-version"
+    _run "$REC"
+    eq "unreadable recorded version: rc 2, the file named" "2|true" \
+       "$RC|$(has "ERROR  $REC/.agent-board-toolkit-version could not be read" "$ERR")"
+    chmod 644 "$REC/.agent-board-toolkit-version"
+else
+    echo "  skip unreadable-file cases (running as root: chmod 000 does not deny root)"
+fi
+
+# ---------------------------------------------------------------------------
 # A repo-local bin with no toolkit counterpart is skipped.
 # ---------------------------------------------------------------------------
 echo "== a bin that is not a toolkit tool is skipped =="

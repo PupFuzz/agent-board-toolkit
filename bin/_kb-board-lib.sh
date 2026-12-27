@@ -238,9 +238,9 @@ kb_is_repo_slug() {
 # kb_declared_token_file.
 
 # kb_coord_store_token_file: the token file the coord credential store POINTS AT, on stdout.
-# Returns 1 with nothing on stdout when there is nothing this rung can use — SILENTLY when
-# the store is simply absent, with a message when the store is present and says something
-# this rung will not act on.
+# With nothing on stdout: returns 1, SILENTLY, when the store is absent or declares no such
+# pointer; returns 2, having said why on stderr, when the store cannot be read or says
+# something this rung will not act on.
 #
 # WHY IT EXISTS (card#7316). Two packages resolve the same kanban secret through two
 # conventions that are unaware of each other, so a seat whose credential store is already
@@ -395,7 +395,7 @@ kb_coord_store_token_file() {
       [[ -e "$store" ]] || return 1
       if [[ ! -r "$store" ]]; then
           echo "$(_kb_prog): the coord credential store $store exists but is not readable, so its [kanban] api_token_file (if any) was not consulted" >&2
-          return 1
+          return 2
       fi
 
       local parsed verdict ptr coord="[kanban] api_token_file"
@@ -437,23 +437,23 @@ kb_coord_store_token_file() {
           ok) ;;
           dup)
               echo "$(_kb_prog): $coord is declared more than once in $store — refusing to guess which token to send (the framework's own resolver refuses that store outright); remove the duplicate" >&2
-              return 1 ;;
+              return 2 ;;
           inline|inline_ptr)
               echo "$(_kb_prog): $store holds an INLINE [kanban] api_token — this reads POINTERS only, because that file is also the first surface a transcript captures. Write the token to a file (chmod 600) and declare   api_token_file = <path>   instead (card#7316)" >&2
               [[ "$verdict" == "inline_ptr" ]] && \
                   echo "$(_kb_prog):   an api_token_file is declared too, but the framework's own resolver prefers the INLINE value — honouring the pointer here would send a different credential than the rest of the framework does, so remove the inline value" >&2
-              return 1 ;;
+              return 2 ;;
           *) return 1 ;;
       esac
 
       [[ -n "$ptr" ]] || return 1
       if [[ "$ptr" == *'%%'* || "$ptr" == *'%('* ]]; then
           echo "$(_kb_prog): $coord in $store contains \`%%\` or \`%(\`, whose meaning is not the same before and after the framework stopped %-interpolating that file — guessing would resolve a path that differs by one character, so this refuses; spell it literally ($(_kb_pointer_fingerprint "$ptr"))" >&2
-          return 1
+          return 2
       fi
       if _kb_looks_like_pasted_secret "$ptr"; then
           echo "$(_kb_prog): $coord in $store holds something with the SHAPE OF A CREDENTIAL, not a path ($(_kb_pointer_fingerprint "$ptr")) — a \`_file\` slot takes the path of a file CONTAINING the token, never the token itself. Its text is deliberately not echoed: if it is live, echoing it is the leak that indirection exists to stop" >&2
-          return 1
+          return 2
       fi
       _kb_expand_home "$ptr"
     )
@@ -462,7 +462,8 @@ kb_coord_store_token_file() {
 # kb_declared_token_file <where> <candidate>…: the FIRST non-empty candidate, on stdout —
 # else the coord credential store's pointer, if it has one. Prints nothing and returns 1 when
 # every candidate is empty AND the store declares nothing usable — i.e. when no config file,
-# no invoking environment and no credential store named a token file for this board.
+# no invoking environment and no credential store named a token file for this board. One
+# message either way: the store's own when it refused, else the "none is declared" one below.
 #
 # THE DISCOVERY IS LAST, AND ONLY THE ORDER OF THESE LINES SAYS SO. Every <candidate> is a
 # DECLARATION — a line an operator wrote into a board env, the host env, or the invoking
@@ -493,13 +494,15 @@ kb_declared_token_file() {
     for c in "$@"; do
         [[ -n "$c" ]] && { printf '%s' "$c"; return 0; }
     done
-    # Nothing was DECLARED. Ask the coord credential store whether it points at one — the
-    # rung's own messages cover the states it refuses, and an absent store is silent, so a box
-    # without one reaches the refusal below with exactly the wording it had before this tier
-    # existed.
-    if c="$(kb_coord_store_token_file)"; then
-        printf '%s' "$c"; return 0
-    fi
+    # Nothing was DECLARED. Ask the coord credential store whether it points at one. A store
+    # that refused has printed the cause, and "no token file is declared" would be a second,
+    # false one; an absent store is silent and reaches the refusal below.
+    local store_rc=0
+    c="$(kb_coord_store_token_file)" || store_rc=$?
+    case "$store_rc" in
+        0) printf '%s' "$c"; return 0 ;;
+        2) return 1 ;;
+    esac
     echo "$(_kb_prog): no token file is declared for $where — there is no default (card#7245: one shared default made a single overwrite take out every board at once)" >&2
     echo "$(_kb_prog):   → add   export KBCARD_TOKEN_FILE=\"\$HOME/.kanban-<board>-token\"   to $where, or a host-wide one to ~/.kanban-host.env (docs/INSTALL.md §3)" >&2
     return 1
@@ -939,8 +942,8 @@ kb_read_token() {
 # --- kanban API wrappers ----------------------------------------------------
 # Both wrappers use globals KB_API + KB_TOKEN and set KB_HTTP to the status of
 # the last call. -sS (not -f) so a 4xx/5xx body is captured and the status is
-# inspectable. 2>&1 folds curl's own error text into the captured output so a
-# transport failure is logged/visible.
+# inspectable. curl's own error text is captured too, so a transport failure is
+# logged/visible.
 KB_HTTP=""
 
 # kb_debug_request <method> <base> <path> <status> <start>: under KBCARD_DEBUG=1, one stderr line
@@ -1501,12 +1504,26 @@ kb_api() {
     kb_xtrace_off _kbx; hdr="$(kb_auth_header "$KB_TOKEN")"; kb_xtrace_restore _kbx
     local t0="${EPOCHREALTIME:-}" _kbb
     kb_xtrace_off _kbb
-    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || {
+    # A failed curl's stderr is appended after a marker, so that its reason can be told from the
+    # part of a body that arrived before the failure.
+    out="$( exec 3>&1; crc=0
+            err="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 >&3 3>&- <<<"$hdr")" || crc=$?
+            [[ "$crc" -eq 0 ]] || printf '\n__CURLERR__\n%s' "$err"
+            exit "$crc" )" || {
+        local crc=$? out_shown err line reason
         kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"
-        local out_shown; kb_xtrace_off _kbx; kb_mask_token out_shown "${KB_TOKEN:-}" "$out"; kb_xtrace_restore _kbx
+        err="${out##*$'\n__CURLERR__\n'}"; out="${out%$'\n__CURLERR__\n'*}$err"
+        kb_mask_token out_shown "${KB_TOKEN:-}" "$out"
+        # Only curl's own `curl: (N) …` line: a `verbose` in ~/.curlrc puts the request's
+        # Authorization header on the same stream.
+        reason="curl exited $crc"
+        while IFS= read -r line; do
+            [[ "$line" != 'curl: ('* ]] || { reason="$line"; break; }
+        done <<<"$err"
+        kb_mask_token reason "${KB_TOKEN:-}" "$reason"
         [[ -n "${KB_LOG_FILE:-}" ]] && echo "$(date -u +%FT%TZ) $method $path FAILED-CURL $out_shown" >> "$KB_LOG_FILE"
         kb_xtrace_restore _kbb
-        echo "$(_kb_prog): curl failed on $method $path" >&2
+        echo "$(_kb_prog): curl failed on $method $path: $reason" >&2
         # NOT rc 1 — nothing was read here, while rc 1 below means the server answered.
         KB_HTTP="000"; return "$KB_API_RC_TRANSPORT"
     }

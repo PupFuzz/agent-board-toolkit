@@ -26,7 +26,9 @@ non-archived twin is (correctly) reported eligible.
 
 Fail LOUD, never silently skip (matching board-session-close's ethos): a board
 whose id is unset/REPLACE_ME is reported as skipped; an unresolvable kanban_common
-or a board fetch failure prints a ⚠ to stderr and drives a non-zero exit.
+or a board fetch failure prints a ⚠ to stderr and drives a non-zero exit. A card whose
+source GitHub could not answer for is counted in the report with the first reason; one
+deleted or private source would otherwise fail every session close, so the exit stays 0.
 """
 from __future__ import annotations
 
@@ -122,6 +124,7 @@ def main() -> int:
         # "safe to archive now" starting point without the network storm.
         checked = terminal[:_MAX_DETAIL]
         eligible: list = []
+        unread: list = []   # one reason per card held only because GitHub gave no answer
         for card in checked:
             resolve = lib.make_github_state_resolver(kc, card, cfg_repo)
             try:
@@ -137,6 +140,8 @@ def main() -> int:
                 eligible.append(
                     f"#{card.get('id')}  {card.get('name') or ''}  [{col}]  "
                     f"— {reason}")
+            elif resolve.read_error:   # the gate stops at the source that holds the card
+                unread.append(resolve.read_error)
 
         print(f"\n[ARCHIVE-ELIGIBLE] board {bc.get('board_id')} ({key}): "
               f"{len(terminal)} done card(s) not yet archived")
@@ -147,7 +152,10 @@ def main() -> int:
               f"(`kbcard archive` gates each at archive time):")
         for ln in eligible:
             print(f"    {ln}")
-        if not eligible:
+        if unread:
+            print(f"    (GitHub could not be read for {len(unread)} of them, so whether those "
+                  f"are safe to archive is unknown — first error: {unread[0]})")
+        elif not eligible:
             print("    (none of the sample — a live source with no surviving twin holds them)")
         if len(terminal) > len(checked):
             print(f"  … {len(terminal) - len(checked)} more done card(s) not checked here — "

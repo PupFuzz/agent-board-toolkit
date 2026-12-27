@@ -451,8 +451,56 @@ eq "  …says CANNOT BE VERIFIED"              "true"  "$(has 'CANNOT BE VERIFIE
 eq "  …and does not guess a verdict"         "false" "$(has 'DUPLICATE kanban token' "$OUT")"
 STUB_PATH="$TMP/stub:" run_check --quiet
 eq "  …and the ⚠ survives --quiet"           "true"  "$(has 'CANNOT BE VERIFIED' "$OUT")"
+eq "  …and the missing digest tool is the cause it gives" "true|false" \
+   "$(has 'no working sha256sum was found' "$OUT")|$(has 'token file could not be read' "$OUT")"
 run_check
 eq "control: with the real sha256sum the same seat reds" "1" "$RC"
+
+echo "== a token file that cannot be read is named as the cause, not sha256sum =="
+# A directory passes -r and -s and cannot be read. mawk fails on one and gawk skips it with a
+# warning, so the shim gives every host mawk's answer.
+reset_seat
+printf '%s\n' "$FAKE" > "$SEAT/.kanban-a-token"
+mkdir "$SEAT/tokdir"
+mk_board a "$SEAT/.kanban-a-token"
+mk_board b "$SEAT/tokdir"
+mkdir -p "$TMP/stub-awk"
+printf '#!/bin/sh\n[ ! -d /dev/fd/0 ] || exit 2\nexec %s "$@"\n' "$(command -v awk)" > "$TMP/stub-awk/awk"
+chmod +x "$TMP/stub-awk/awk"
+STUB_PATH="$TMP/stub-awk:" run_check --quiet
+eq "unreadable token file → rc 0, UNKNOWN, the file named" "0|true|true" \
+   "$RC|$(has "token file could not be read: $SEAT/tokdir (named by $SEAT/.kanban-b-board.env)" "$OUT")|$(has 'CANNOT BE VERIFIED' "$OUT")"
+eq "  …and sha256sum is not blamed"          "false" "$(has 'sha256sum' "$OUT")"
+rmdir "$SEAT/tokdir"; printf '%s\n' "$OTHER" > "$SEAT/tokdir"
+STUB_PATH="$TMP/stub-awk:" run_check
+eq "control: a real file in its place → judged, and ok" "0|true" "$RC|$(has 'per-board isolation' "$OUT")"
+
+echo "== a board env that exists but cannot be read is UNKNOWN, not skipped =="
+if [ "$(id -u)" -ne 0 ]; then
+    reset_seat
+    printf '%s\n' "$FAKE"  > "$SEAT/.kanban-a-token"
+    mk_board a "$SEAT/.kanban-a-token"
+    mk_board b "$SEAT/.kanban-b-token"
+    chmod 000 "$SEAT/.kanban-b-board.env"
+    run_check
+    eq "unreadable board env → rc 0, named, no ok about the tokens" "0|true|false" \
+       "$RC|$(has "the board env $SEAT/.kanban-b-board.env exists but is not readable" "$OUT")|$(has 'runtime-check: ok — one kanban token' "$OUT")"
+    # The unreadable env is the one that declares this file, so "no board resolves it" would be false.
+    printf '%s\n' "$OTHER" > "$SEAT/.kanban-b-token"
+    run_check --quiet
+    eq "its token file is not called a second credential, and the ⚠ survives --quiet" "0|true|false" \
+       "$RC|$(has 'is not readable' "$OUT")|$(has 'SECOND kanban credential' "$OUT")"
+    printf '%s\n' "$FAKE" > "$SEAT/.kanban-b-token"
+    run_check
+    eq "two files with one credential are still a duplicate" "1|true" "$RC|$(has 'DUPLICATE kanban token' "$OUT")"
+    printf '%s\n' "$OTHER" > "$SEAT/.kanban-b-token"
+    chmod 600 "$SEAT/.kanban-b-board.env"
+    run_check
+    eq "control: readable again → judged, and ok" "0|true|false" \
+       "$RC|$(has 'per-board isolation' "$OUT")|$(has 'is not readable' "$OUT")"
+else
+    ok "skipped: running as root, where a 000 mode is not a refusal"
+fi
 
 echo "== a store that exists but cannot be read is UNKNOWN, not absent =="
 if [ "$(id -u)" -ne 0 ]; then
@@ -597,6 +645,16 @@ store_case "another section only"      '[github]' "api_token_file = $TMP/store.t
 store_case "a commented-out pointer"   '[kanban]' "# api_token_file = $TMP/store.token"
 store_case "an empty store"            ''
 store_case "no [kanban] section"       "api_token_file = $TMP/store.token"
+if [ "$(id -u)" -ne 0 ]; then
+    chmod 000 "$STORE"
+    n_store=$((n_store + 1)); lrc=0; rrc=0
+    kb_coord_store_token_file >/dev/null 2>&1 || lrc=$?
+    _rc_store_pointer >/dev/null 2>&1 || rrc=$?
+    eq "store rung agrees on an unreadable store (rc)" "2|2" "$lrc|$rrc"
+    chmod 600 "$STORE"
+else
+    echo "  skip unreadable-store parity row (running as root)"
+fi
 
 echo "-- _rc_declared_token_file vs kb_board_env_get --"
 printf 'export KB_BOARD_ID=7\nexport KBCARD_TOKEN_FILE="%s"\n' "$TMP/store.token" > "$SEAT/.kanban-p-board.env"

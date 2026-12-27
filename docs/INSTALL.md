@@ -187,6 +187,7 @@ echo 'export KBCARD_TOKEN_FILE="$HOME/.kanban-<name>-token"' >> ~/.kanban-<name>
 >
 > - **the same token in two files ⇒ ✗ and rc 1**, naming the file to delete and the one to keep (the store's pointer wins that choice, since the store already manages it) — and where the file to delete is one **no source this check walks declares**, `rm` is the whole remedy, because there is no config line to drop or repoint, **unless a board env reached only through `$KBCARD_BOARD_ENV` declares it**: that board is outside what the check consults (the second bound below), so it is named in the `✗` itself and is the one thing to check before deleting;
 > - **a readable token file no board resolves, holding a different token ⇒ ⚠ and rc 0** — a second live credential, reported and not gated, because a store whose kanban token belongs to the framework's own tooling while every board here declares its own is a supported install; the `⚠` offers that reading as its third arm, so "nothing needs doing" is one of the answers it names rather than one you have to supply;
+> - **a `~/.kanban-*-board.env` it cannot read ⇒ ⚠ and rc 0**, naming the file. Which token that board uses is then unknown, so the check reports neither `ok` nor a second credential; the same token in two files is still a ✗;
 > - **several boards each with their own token, all in use ⇒ reported as `ok`, never as a finding.** Per-board isolation is the topology this section recommends, and the check does not report it as duplication. (Under `--quiet`, which is how `board-snapshot` runs it at SessionStart, an `ok` prints nothing at all — a `⚠` or a `✗` still does.)
 >
 > It names **sources and paths only** — never a token value, and never a digest. `board-snapshot` runs it at SessionStart, so a duplicate surfaces there.
@@ -473,6 +474,8 @@ cat ~/agent-board-toolkit/VERSION > <repo>/.agent-board-toolkit-version    # rec
 # add a CI step (or pre-commit) that fails on drift:
 ~/agent-board-toolkit/bin/agent-board-toolkit-drift-check ~/agent-board-toolkit <repo>   # -> "drift-check: OK"
 ```
+
+**Exit status of the drift-check.** `0` is in sync, `1` is drift, a missing library or a version difference. `2` is no verdict: a bad invocation, or a file that could not be read (each is named on an `ERROR` line, a missing toolkit `VERSION` included). Drift found beside an unreadable file is `1`.
 
 **Also copy `LICENSE`** — `cp ~/agent-board-toolkit/LICENSE <repo>/bin/LICENSE.agent-board-toolkit` (never over your own repo's LICENSE) — it carries the licensor's `Required Notice:` line, which the license requires you to pass on with any copy you distribute; or skip the copy and keep that line and the license URL in your own repo's NOTICE instead. Either satisfies the license's own requirement (the terms or their URL, plus the notice) — carrying `LICENSE` just does both in one file. `agent-board-toolkit-drift-check` skips any `bin/` file with no same-named counterpart in the toolkit, so this copy is invisible to it.
 

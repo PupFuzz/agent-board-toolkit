@@ -128,6 +128,25 @@ eq "summary reports 2 done cards not yet archived (total)"  "true"  "$(has "2 do
 eq "sample reports exactly 1 safe to archive now"          "true"  "$(has "1 safe to archive now" "$out")"
 eq "eligible line carries the [Done] column"               "true"  "$(has "[Done]" "$out")"
 
+echo "== GitHub could not be read: the report says so, and does not say what holds the cards =="
+HOLDS='a live source with no surviving twin holds them'
+out="$(FAKE_GH_STATE_5=ERR FAKE_GH_STATE_6=ERR python3 "$HELPER" 2>&1)"; rc=$?
+eq "every read failed → exit 0"                    "0"     "$rc"
+eq "…counts the cards and gives gh's reason"       "true|true" \
+   "$(has "GitHub could not be read for 2 of them" "$out")|$(has "gh: read failed" "$out")"
+eq "…and does not claim a live source holds them"  "false" "$(has "$HOLDS" "$out")"
+out="$(FAKE_GH_STATE_6=ERR python3 "$HELPER" 2>&1)"
+eq "one read failed → the eligible card is still listed, the other counted as unread" "true|true" \
+   "$(has "done-with-terminal-source" "$out")|$(has "GitHub could not be read for 1 of them" "$out")"
+out="$(FAKE_GH_STATE_5=ERR python3 "$HELPER" 2>&1)"
+eq "one unread, one live → what holds the cards is not claimed" "true|false" \
+   "$(has "GitHub could not be read for 1 of them" "$out")|$(has "$HOLDS" "$out")"
+out="$(FAKE_GH_STATE_6=ODD python3 "$HELPER" 2>&1)"
+eq "an answer with no usable state is a failed read too" "true" "$(has "GitHub could not be read for 1 of them" "$out")"
+out="$(FAKE_GH_STATE_5=OPEN python3 "$HELPER" 2>&1)"
+eq "control: both read and live → the live source is named, no failed read" "true|false" \
+   "$(has "$HOLDS" "$out")|$(has "could not be read" "$out")"
+
 # ── PROVE-IT-CAN-FAIL: widen the done-lane filter → case (c) must appear ─────────
 # A mutant copy (lib copied alongside so its sibling path-load still resolves) whose
 # `== "done"` candidate filter also accepts in_progress. If case (c) STILL didn't
