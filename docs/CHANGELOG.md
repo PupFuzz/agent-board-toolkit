@@ -8,6 +8,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
+- **card#15922** (#570) — **Docs only: this repo's `CLAUDE.md` no longer loads `CLAUDE_AGENTBOARD.md`.** That file is not in the repo (#411). It held the agent framework's instructions on machines where an agent works on the toolkit, and the framework now keeps them in `~/.config/coord/CLAUDE.md`. No tool changes.
 - **card#15890** — **⚠ Narrowed: `board-session-close` stops the drift check (`kanban-reconcile.py --detect`) after 60 seconds and then ends with exit code 124.** It used to wait, however long that took, and end with the check's own exit code. All other exit codes are unchanged, and no other check changes the exit code. **Upgrade:** only if your drift check needs more than 60 seconds, set `BSC_ADVISORY_TIMEOUT` to a higher number of seconds.
 
 ### Fixed
