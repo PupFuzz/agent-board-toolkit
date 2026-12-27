@@ -250,6 +250,19 @@ eq "no card was written on a short read" "0" "$(kb_stub_count "${PATCH_TASKS[@]}
 eq "witness: the short read DID deliver rows (11 of a claimed 99)" "true" \
    "$(has 'delivered only 11' "$err")"
 
+echo "== fail-closed: a board whose targets cannot be selected is not a board with none =="
+# Card 7's `tags` is an object, which the selector takes for a target and then cannot append to.
+KB_STUB_BOARD_BAD_TAGS="$(printf '%s' "$KB_STUB_BOARD_JSON" |
+    jq -c '.data += [{"id":7,"tags":{"0":"id:gh-pr-107"}}] | .meta.total = 12')"
+for mode in "" --apply; do
+    KB_STUB_BOARD_JSON="$KB_STUB_BOARD_BAD_TAGS" run_a0 ${mode:+"$mode"}
+    eq "[${mode:-dry}] a selection jq cannot finish → rc 1" "1" "$rc"
+    eq "[${mode:-dry}] the abort names the step and the board" "true" \
+       "$(has 'could not select the target cards of board 42' "$err")"
+    eq "[${mode:-dry}] it announces no target count" "false" "$(has 'ADD triaged to' "$out")"
+    eq "[${mode:-dry}] witness: the board WAS read" "1" "$(kb_stub_count "${GET_SEARCH[@]}")"
+done
+
 # ---------------------------------------------------------------------------
 echo "== --board selects the board, and an unknown one is a named refusal =="
 run_a0 --board alt
