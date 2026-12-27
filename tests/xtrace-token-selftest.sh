@@ -843,6 +843,7 @@ eq "the message rule has members to hold"                          "true" "$([[ 
 PATH_MSG_DISPOSED=(
   "bin/next-dl|printf '%s\t%s\t%s' \"\$KB_API\" \"\$KB_BOARD_ID\" \"\$KB_TOKEN_FILE\"|resolve_board_cfg hands the resolved config to its caller through \$(…), after kb_resolve_env found the path readable; it is read back, never printed"
   "bin/agent-board-toolkit-runtime-check|keep \$keep|\$keep is a TOK_PATHS key or rc_store_real, and both are admitted only for a file that passes -r and -s — a real file, never a pasted value"
+  "bin/board-card-start|no kanban token file: \${tok_why//|\$tok_why is only the STDERR of kb_declared_token_file, whose messages hold no pasted value; board-card-start-selftest pastes a token into the store and finds none in the log"
 )
 undisposed="$(printf '%s\n' "$pmsgs" | grep -E '^[^:]+:[0-9]+:bad:' | while IFS= read -r m; do
     ok=""
