@@ -256,7 +256,7 @@ if [ "${#copies[@]}" -gt 0 ]; then
     if [ -z "$REFERENCE" ]; then
         for cand in "$HOME"/agent-board-toolkit*; do
             [ -f "$cand/VERSION" ] && [ -d "$cand/bin" ] || continue
-            for seen in "${found[@]}"; do
+            for seen in ${found[@]+"${found[@]}"}; do
                 [ "$cand" -ef "$seen" ] && continue 2
             done
             found+=("$cand")
