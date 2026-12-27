@@ -18,7 +18,7 @@
 #     repo (git describe vs the newest v* tag) — behind = FAIL naming both
 #   • copies topology (resolved file not under a git work tree): byte-compare (cmp) each
 #     tool against a reference checkout when one is named/derivable — stale copy = FAIL;
-#     no reference findable = WARN (cannot verify currency; the copy loop is on you)
+#     no reference findable, or several = WARN (cannot verify currency; the copy loop is on you)
 #
 # It then judges the seat's CREDENTIAL topology, which is the same question one layer over
 # (card#8376): a kanban token resolving from more than one source. The same CREDENTIAL in two
@@ -26,7 +26,9 @@
 # which is what the lib's kb_token_file_read hands every one of them — is a copy that is redundant
 # today — FAIL. A readable token file no board resolves is a second live credential — WARN,
 # because its innocent twin is a supported install (docs/INSTALL.md §3b owns all three outcomes;
-# the reasoning for the split is at the arm itself in this file).
+# the reasoning for the split is at the arm itself in this file). A source, or a token file a source
+# names, that cannot be read, is a folder, or lies in a folder that may not be searched — WARN, and
+# then neither `ok` nor a second credential.
 #
 # ITS POPULATION IS EVERY DECLARED SOURCE PLUS THE LITERAL GLOB `~/.kanban-*-token`, and the
 # second half is not a widening for its own sake: an install that moves onto the store's pointer
@@ -37,13 +39,15 @@
 # It reports SOURCES and PATHS and never a token value, on either arm.
 #
 # Exit codes: 0 current/coherent · 1 stale or incoherent (the loud failure the recipe
-# lacked) · 0 with warnings for cannot-verify (honest UNKNOWN ≠ ok is stated in the output).
+# lacked) · 0 with warnings for cannot-verify (honest UNKNOWN ≠ ok is stated in the output) ·
+# 2 usage error.
 #
 # Usage: agent-board-toolkit-runtime-check [--quiet] [--reference DIR]
 #
 # --quiet prints nothing when everything is current (board-snapshot's SessionStart wiring).
-# --reference <dir> names the checkout copies are compared against (default: auto-derive
-# from the newest-modified ~/agent-board-toolkit* checkout carrying a VERSION file).
+# --reference <dir> names the checkout copies are compared against. Default: the only
+# ~/agent-board-toolkit* folder with a VERSION file and a bin/ (a symlink to a folder counts as
+# that folder). With several, copies are not compared: a warning lists the folders.
 #
 # Standalone by design: it validates _kb-board-lib.sh, so it must not source it.
 #
@@ -117,7 +121,8 @@ REFERENCE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --quiet) QUIET=1 ;;
-        --reference) REFERENCE="${2:?--reference needs a dir}"; shift ;;
+        --reference) [ -n "${2:-}" ] || { _put_err "runtime-check: --reference needs a dir"$'\n'; exit 2; }
+                     REFERENCE="$2"; shift ;;
         # Contiguous leading comment block, not a fixed range — see the release movers.
         -h|--help) HELP="$(awk 'NR>1 { if (substr($0,1,1) == "#") print; else exit }' "$0")"
                    _put "$HELP"$'\n'; exit 0 ;;
@@ -251,12 +256,24 @@ done
 
 # --- copies topology: byte-compare against a reference checkout -------------
 if [ "${#copies[@]}" -gt 0 ]; then
+    found=()
     if [ -z "$REFERENCE" ]; then
         for cand in "$HOME"/agent-board-toolkit*; do
-            [ -f "$cand/VERSION" ] && [ -d "$cand/bin" ] && REFERENCE="$cand" && break
+            [ -f "$cand/VERSION" ] && [ -d "$cand/bin" ] || continue
+            for seen in ${found[@]+"${found[@]}"}; do
+                [ "$cand" -ef "$seen" ] && continue 2
+            done
+            found+=("$cand")
         done
+        [ "${#found[@]}" -ne 1 ] || REFERENCE="${found[0]}"
     fi
-    if [ -z "$REFERENCE" ] || [ ! -d "$REFERENCE/bin" ]; then
+    if [ "${#found[@]}" -gt 1 ]; then
+        printf -v found_list '%s, ' "${found[@]}"
+        warn "${#copies[@]} on-PATH tool(s) are real-file COPIES and ${#found[@]} toolkit folders were found (${found_list%, }) — nothing says which one the copies came from, so currency CANNOT BE VERIFIED (UNKNOWN, not ok); pass --reference <folder>, naming the one you install from"
+    elif [ -n "$REFERENCE" ] && [ ! -d "$REFERENCE/bin" ]; then
+        if [ -d "$REFERENCE" ]; then ref_why="has no bin/"; else ref_why="is not an existing folder"; fi
+        warn "${#copies[@]} on-PATH tool(s) are real-file COPIES and the --reference folder $REFERENCE $ref_why — currency CANNOT BE VERIFIED (UNKNOWN, not ok); pass --reference <checkout>, naming the one you install from"
+    elif [ -z "$REFERENCE" ]; then
         warn "${#copies[@]} on-PATH tool(s) are real-file COPIES and no reference checkout was found — currency CANNOT BE VERIFIED (UNKNOWN, not ok); re-run the install loop after every upgrade (INSTALL.md §2) or pass --reference <checkout>"
     else
         stale=()
@@ -369,19 +386,29 @@ _rc_looks_like_pasted_secret() {
     [[ ${#v} -ge 24 && "$v" != *.* ]]
 }
 
+# _rc_unread <path> — why a declared file cannot be read, on stdout; rc 1 when it can be, or is
+# absent. The same three cases kb_coord_store_token_file refuses for the credential store.
+_rc_unread() {
+    if [[ -d "$1" ]]; then printf 'is a folder, not a file'
+    elif [[ -e "$1" ]]; then [[ ! -r "$1" ]] && printf 'exists but is not readable'
+    else [[ -d "${1%/*}" && ! -x "${1%/*}" ]] && printf 'could not be looked up, because its folder may not be searched'
+    fi
+}
+
 # _rc_store_pointer — the token file the coord credential store POINTS AT, on stdout; rc 1 with
 # nothing on stdout when the store declares nothing this rung would act on. Mirror of the lib's
 # kb_coord_store_token_file MINUS its messages: the lib speaks for itself at every tool's use
 # site, and a second voice repeating it at SessionStart is noise. The REFUSALS are mirrored
-# exactly, because each of them means the tools resolve NOTHING from the store — a mirror that
-# resolved one anyway would invent a source and then report a duplicate against it.
+# exactly, rc 2 included, because each of them means the tools resolve NOTHING from the store — a
+# mirror that resolved one anyway would invent a source and then report a duplicate against it.
 _rc_store_pointer() {
     # Untraced, in a subshell, as the lib's kb_coord_store_token_file is: in the mis-paste case
     # the pointer's text IS the token and every line below expands it (card#11204). This tool
     # does not source the lib, so it suspends xtrace itself.
     ( { set +x; } 2>/dev/null
       local store="${COORD_CREDENTIALS:-$HOME/.config/coord/credentials.ini}"
-      [[ -r "$store" ]] || return 1
+      ! _rc_unread "$store" >/dev/null || return 2
+      [[ -e "$store" ]] || return 1
       local parsed verdict ptr
       parsed="$(awk -v sec='kanban' -v want='api_token_file' -v inl='api_token' '
           function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
@@ -416,9 +443,10 @@ _rc_store_pointer() {
       verdict="${parsed%%$'\n'*}"
       ptr=""
       [[ "$parsed" == *$'\n'* ]] && ptr="${parsed#*$'\n'}"
-      [[ "$verdict" == "ok" && -n "$ptr" ]] || return 1
-      [[ "$ptr" == *'%%'* || "$ptr" == *'%('* ]] && return 1
-      _rc_looks_like_pasted_secret "$ptr" && return 1
+      case "$verdict" in ok) ;; dup|inline) return 2 ;; *) return 1 ;; esac
+      [[ -n "$ptr" ]] || return 1
+      [[ "$ptr" == *'%%'* || "$ptr" == *'%('* ]] && return 2
+      _rc_looks_like_pasted_secret "$ptr" && return 2
       _rc_expand_home "$ptr"
     )
 }
@@ -505,7 +533,7 @@ TOK_PATHS=()               # the same keys in discovery order, so the report is 
 # sources this check WALKS — a board env reached only through $KBCARD_BOARD_ENV is not one of
 # them, and the ✗ arm is the one that tells an operator to delete a file.
 TOK_SCAN_LBL='NO source this check walks declares it — found by the `~/.kanban-*-token` scan (a board env reached only through $KBCARD_BOARD_ENV is outside what this can see)'
-tok_nodigest=0
+tok_nodigest=""            # the token file(s) no digest came back for, as a message names them
 tok_findings=0
 
 # _rc_canon <path> — the path TEXT, with symlinks and `..` resolved away.
@@ -560,6 +588,11 @@ _rc_add_source() {
         return 0
     fi
     p="$raw"
+    if _rc_unread "$p" >/dev/null; then
+        rc_unread=$((rc_unread + 1))
+        warn "a kanban token file could not be read: $p (named by $lbl)$([[ ! -d "$p" ]] || printf ', which is a folder')$([[ -e "$p" ]] || printf ', because its folder may not be searched') — so which token that source stands for CANNOT BE VERIFIED (UNKNOWN, not ok)"
+        return 0
+    fi
     # Only a file with content is a credential this seat CARRIES. A declaration naming a missing
     # or empty file is a misconfiguration the tools themselves refuse at use time ("token file
     # unreadable"); it is not a second token, and re-reporting it here would be a second voice on
@@ -582,8 +615,10 @@ rc_store_file="${COORD_CREDENTIALS:-$HOME/.config/coord/credentials.ini}"
 case $- in *x*) _rc_px=x; set +x ;; *) _rc_px= ;; esac
 rc_amb="${KBCARD_TOKEN_FILE:-}"
 rc_host_tok="$(_rc_declared_token_file "$rc_host_env" || true)"
-if [ -e "$rc_store_file" ] && [ ! -r "$rc_store_file" ]; then
-    warn "the coord credential store $rc_store_file exists but is not readable, so whether it points at a SECOND kanban token could not be judged (UNKNOWN, not ok)"
+rc_unread=0                # sources, and the token files they name, that could not be read
+if rc_store_why="$(_rc_unread "$rc_store_file")"; then
+    rc_unread=$((rc_unread + 1))
+    warn "the coord credential store $rc_store_file $rc_store_why, so whether it points at a SECOND kanban token could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
 fi
 rc_store_tok="$(_rc_store_pointer || true)"
 
@@ -594,6 +629,11 @@ rc_boards=0
 for envf in "$HOME"/.kanban-*-board.env; do
     [ -e "$envf" ] || continue          # literal glob when none match
     rc_boards=$((rc_boards + 1))
+    if rc_env_why="$(_rc_unread "$envf")"; then
+        rc_unread=$((rc_unread + 1))
+        warn "the board env $envf $rc_env_why, so which kanban token that board uses could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
+        continue
+    fi
     board_tok="$(_rc_declared_token_file "$envf" "$rc_host_env" || true)"
     _rc_add_source "$envf" "$board_tok"
     # The documented precedence, reproduced: board > host > ambient > store.
@@ -610,6 +650,10 @@ for envf in "$HOME"/.kanban-*-board.env; do
     fi
 done
 
+if [ "$rc_boards" -gt 0 ] && rc_env_why="$(_rc_unread "$rc_host_env")"; then
+    rc_unread=$((rc_unread + 1))
+    warn "the host env $rc_host_env $rc_env_why, so which kanban token it declares for this seat's boards could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
+fi
 _rc_add_source "the coord credential store's [kanban] api_token_file pointer" "$rc_store_tok"
 [ -z "$_rc_px" ] || set -x
 
@@ -637,13 +681,16 @@ fi
 if [ "$rc_boards" -eq 0 ]; then
     :                                   # no resolution context on this box — see the ⚑ note above
 elif [ "${#TOK_PATHS[@]}" -eq 1 ] && [ -z "${TOK_UNDECL[${TOK_PATHS[0]}]:-}" ]; then
-    say "runtime-check: ok — one kanban token file resolves on this seat (${TOK_LBL[${TOK_PATHS[0]}]})"
+    [ "$rc_unread" -gt 0 ] || \
+        say "runtime-check: ok — one kanban token file resolves on this seat (${TOK_LBL[${TOK_PATHS[0]}]})"
 elif [ "${#TOK_PATHS[@]}" -ge 1 ]; then
     for tp in "${TOK_PATHS[@]}"; do
         d="$(_rc_digest "$tp" || true)"
-        if [ -z "$d" ]; then tok_nodigest=1; else TOK_DIG["$tp"]="$d"; fi
+        if [ -z "$d" ]; then tok_nodigest="${tok_nodigest:+$tok_nodigest, }$tp ($(_rc_attrib "$tp"))"; else TOK_DIG["$tp"]="$d"; fi
     done
-    if [ "$tok_nodigest" = 1 ]; then
+    if [ -n "$tok_nodigest" ] && _rc_digest /dev/null >/dev/null; then
+        warn "a kanban token file could not be read: $tok_nodigest — so whether the ${#TOK_PATHS[@]} token files on this seat hold the SAME credential or different ones CANNOT BE VERIFIED (UNKNOWN, not ok)"
+    elif [ -n "$tok_nodigest" ]; then
         warn "${#TOK_PATHS[@]} kanban token files are on this seat — declared by a source, or found by the \`~/.kanban-*-token\` scan — but no working sha256sum was found, so whether they hold the SAME credential or two different ones CANNOT BE VERIFIED (UNKNOWN, not ok)"
     else
         declare -A tok_group=()
@@ -723,7 +770,9 @@ elif [ "${#TOK_PATHS[@]}" -ge 1 ]; then
         # ignore this tool. Reported, never gated — canon #21's three-way test, of which this
         # clears none. `runtime-check: ⚠` is the same channel the incomplete-install finding uses,
         # which is likewise definite and likewise non-blocking.
+        # It claims that NO board resolves the file, which a source that could not be read leaves unknown.
         for tp in "${TOK_PATHS[@]}"; do
+            [ "$rc_unread" -eq 0 ] || break
             [ -n "${TOK_USED[$tp]:-}" ] && continue
             group="${tok_group[${TOK_DIG[$tp]}]}"
             [ "$group" = "${group%%$'\n'*}" ] || continue      # already reported as a duplicate
@@ -740,7 +789,7 @@ elif [ "${#TOK_PATHS[@]}" -ge 1 ]; then
             fi
             warn "SECOND kanban credential — $tp ($(_rc_attrib "$tp")) holds a DIFFERENT token than any board declared under \`~/.kanban-*-board.env\` resolves (a board env reached only through \$KBCARD_BOARD_ENV is outside what this can see). Two live credentials on one seat, and only the resolved one gets rotated: $orphan_remedy. Compared by digest — no token value is read into a message here"
         done
-        [ "$tok_findings" -gt 0 ] || \
+        [ "$tok_findings" -gt 0 ] || [ "$rc_unread" -gt 0 ] || \
             say "runtime-check: ok — ${#TOK_PATHS[@]} kanban token files resolve, each a different credential a board actually uses (per-board isolation)"
     fi
 fi

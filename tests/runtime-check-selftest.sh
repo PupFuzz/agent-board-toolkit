@@ -33,10 +33,11 @@ mk_repo() { # <dir>
     git -C "$1" tag v0.2.0
 }
 
-run_check() { # <bindir> [extra args...] -> sets RC, ERR
+run_check() { # <bindir> [extra args...] -> sets RC, ERR, OUT
     local bindir="$1"; shift
     RC=0
-    ERR="$(PATH="$bindir:/usr/bin:/bin" "$CHECK" "$@" 2>&1 >/dev/null)" || RC=$?
+    ERR="$(PATH="$bindir:/usr/bin:/bin" "$CHECK" "$@" 2>&1 >"$TMP/run.out")" || RC=$?
+    OUT="$(cat "$TMP/run.out")"
 }
 
 echo "== pinned runtime at the newest tag → ok =="
@@ -165,6 +166,64 @@ rm -rf "$HOME/agent-board-toolkit"
 run_check "$TMP/bin4"
 eq "unverifiable copy → rc 0 (warn, honest UNKNOWN)" "0" "$RC"
 grep -q "CANNOT BE VERIFIED" <<<"$ERR" && ok "says UNKNOWN, not ok" || bad "missing cannot-verify warn"
+
+echo "== --reference with no value, or naming a folder that is no checkout =="
+run_check "$TMP/bin4" --reference
+eq "--reference without a value → rc 2, a usage error" "2|true" "$RC|$(has "runtime-check: --reference needs a dir" "$ERR")"
+run_check "$TMP/bin4" --reference ""
+eq "--reference with an empty value → rc 2" "2" "$RC"
+run_check "$TMP/bin4" --reference "$TMP/no-such-checkout"
+eq "--reference a folder that does not exist → rc 0, the path and the reason named" "0|true" \
+   "$RC|$(has "$TMP/no-such-checkout is not an existing folder" "$ERR")"
+mkdir -p "$TMP/ref-no-bin"
+run_check "$TMP/bin4" --reference "$TMP/ref-no-bin"
+eq "--reference a folder with no bin/ → rc 0, the path and the reason named" "0|true" \
+   "$RC|$(has "$TMP/ref-no-bin has no bin/" "$ERR")"
+run_check "$TMP/bin4" --reference "$TMP/repo1"
+eq "control: --reference a real checkout is compared, with neither message" "false|false" \
+   "$(has "not an existing folder" "$ERR")|$(has "has no bin/" "$ERR")"
+
+echo "== copies beside SEVERAL toolkit folders → no currency verdict, unless --reference names one =="
+mk_repo "$HOME/agent-board-toolkit"
+mk_repo "$HOME/agent-board-toolkit-dev"
+printf '#!/bin/sh\necho dev\n' > "$HOME/agent-board-toolkit-dev/bin/kbcard"
+mkdir -p "$TMP/bin-several"
+for from in agent-board-toolkit agent-board-toolkit-dev; do
+    install -m 755 "$HOME/$from/bin/kbcard" "$TMP/bin-several/kbcard"
+    run_check "$TMP/bin-several"
+    eq "copy of $from → rc 0" "0" "$RC"
+    eq "…warns that currency is unknown" "true" "$(has "CANNOT BE VERIFIED" "$ERR")"
+    eq "…lists both folders" "true" "$(has "($HOME/agent-board-toolkit, $HOME/agent-board-toolkit-dev)" "$ERR")"
+    eq "…names --reference" "true" "$(has "pass --reference" "$ERR")"
+    eq "…no stale verdict" "false" "$(has "STALE COPIES" "$ERR")"
+    eq "…no ok verdict" "false" "$(has "byte-match" "$OUT")"
+done
+run_check "$TMP/bin-several" --reference "$HOME/agent-board-toolkit-dev"
+eq "--reference the folder it came from → rc 0" "0" "$RC"
+eq "…says ok against that folder" "true" "$(has "byte-match $HOME/agent-board-toolkit-dev" "$OUT")"
+eq "…no unknown-currency warning" "false" "$(has "CANNOT BE VERIFIED" "$ERR")"
+run_check "$TMP/bin-several" --reference "$HOME/agent-board-toolkit"
+eq "--reference the other folder → rc 1" "1" "$RC"
+eq "…says stale against that folder" "true" "$(has "STALE COPIES vs $HOME/agent-board-toolkit:" "$ERR")"
+
+echo "== …and an unrelated failure in the same run keeps its rc 1 =="
+mkdir -p "$TMP/bin-several-pin"
+ln -s "$TMP/repo2/bin/kbcard" "$TMP/bin-several-pin/kbcard"   # the pin behind its newest tag
+install -m 755 "$TMP/bin-several/kbcard" "$TMP/bin-several-pin/next-dl"
+run_check "$TMP/bin-several-pin"
+eq "stale pin beside an unverifiable copy → rc 1" "1" "$RC"
+eq "…names the stale pin" "true" "$(has "STALE runtime" "$ERR")"
+eq "…and the unknown currency" "true" "$(has "CANNOT BE VERIFIED" "$ERR")"
+
+echo "== a folder without VERSION, one without bin/, and a symlink to the same folder, are not a second toolkit folder =="
+rm -rf "$HOME/agent-board-toolkit-dev"
+mkdir -p "$HOME/agent-board-toolkit-notes/bin"
+mkdir -p "$HOME/agent-board-toolkit-old"; echo 0.1.0 > "$HOME/agent-board-toolkit-old/VERSION"
+ln -s "$HOME/agent-board-toolkit" "$HOME/agent-board-toolkit-current"
+run_check "$TMP/bin-several"
+eq "stale copy, one real folder → rc 1" "1" "$RC"
+eq "…judged against that folder" "true" "$(has "STALE COPIES vs $HOME/agent-board-toolkit:" "$ERR")"
+rm -rf "$HOME"/agent-board-toolkit*
 
 echo "== mixed runtimes → loud rc 1 =="
 mkdir -p "$TMP/bin5"

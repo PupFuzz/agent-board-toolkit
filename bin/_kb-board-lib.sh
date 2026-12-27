@@ -238,9 +238,9 @@ kb_is_repo_slug() {
 # kb_declared_token_file.
 
 # kb_coord_store_token_file: the token file the coord credential store POINTS AT, on stdout.
-# Returns 1 with nothing on stdout when there is nothing this rung can use — SILENTLY when
-# the store is simply absent, with a message when the store is present and says something
-# this rung will not act on.
+# With nothing on stdout: returns 1, SILENTLY, when the store is absent or declares no such
+# pointer; returns 2, having said why on stderr, when the store cannot be read or says
+# something this rung will not act on.
 #
 # WHY IT EXISTS (card#7316). Two packages resolve the same kanban secret through two
 # conventions that are unaware of each other, so a seat whose credential store is already
@@ -392,10 +392,18 @@ kb_coord_store_token_file() {
       # framework at all must not be told about a store it does not have, and its refusal has to
       # read exactly as it did before this rung existed. PRESENT-BUT-UNREADABLE is NOT absence —
       # it is a fault hiding a credential the operator believes is configured — so it says so.
-      [[ -e "$store" ]] || return 1
+      if [[ ! -e "$store" ]]; then
+          [[ -d "${store%/*}" && ! -x "${store%/*}" ]] || return 1
+          echo "$(_kb_prog): the coord credential store $store could not be looked up, because its folder may not be searched, so its [kanban] api_token_file (if any) was not consulted" >&2
+          return 2
+      fi
+      if [[ -d "$store" ]]; then
+          echo "$(_kb_prog): the coord credential store $store is a folder, not a file, so no [kanban] api_token_file was read" >&2
+          return 2
+      fi
       if [[ ! -r "$store" ]]; then
           echo "$(_kb_prog): the coord credential store $store exists but is not readable, so its [kanban] api_token_file (if any) was not consulted" >&2
-          return 1
+          return 2
       fi
 
       local parsed verdict ptr coord="[kanban] api_token_file"
@@ -437,23 +445,23 @@ kb_coord_store_token_file() {
           ok) ;;
           dup)
               echo "$(_kb_prog): $coord is declared more than once in $store — refusing to guess which token to send (the framework's own resolver refuses that store outright); remove the duplicate" >&2
-              return 1 ;;
+              return 2 ;;
           inline|inline_ptr)
               echo "$(_kb_prog): $store holds an INLINE [kanban] api_token — this reads POINTERS only, because that file is also the first surface a transcript captures. Write the token to a file (chmod 600) and declare   api_token_file = <path>   instead (card#7316)" >&2
               [[ "$verdict" == "inline_ptr" ]] && \
                   echo "$(_kb_prog):   an api_token_file is declared too, but the framework's own resolver prefers the INLINE value — honouring the pointer here would send a different credential than the rest of the framework does, so remove the inline value" >&2
-              return 1 ;;
+              return 2 ;;
           *) return 1 ;;
       esac
 
       [[ -n "$ptr" ]] || return 1
       if [[ "$ptr" == *'%%'* || "$ptr" == *'%('* ]]; then
           echo "$(_kb_prog): $coord in $store contains \`%%\` or \`%(\`, whose meaning is not the same before and after the framework stopped %-interpolating that file — guessing would resolve a path that differs by one character, so this refuses; spell it literally ($(_kb_pointer_fingerprint "$ptr"))" >&2
-          return 1
+          return 2
       fi
       if _kb_looks_like_pasted_secret "$ptr"; then
           echo "$(_kb_prog): $coord in $store holds something with the SHAPE OF A CREDENTIAL, not a path ($(_kb_pointer_fingerprint "$ptr")) — a \`_file\` slot takes the path of a file CONTAINING the token, never the token itself. Its text is deliberately not echoed: if it is live, echoing it is the leak that indirection exists to stop" >&2
-          return 1
+          return 2
       fi
       _kb_expand_home "$ptr"
     )
@@ -462,7 +470,8 @@ kb_coord_store_token_file() {
 # kb_declared_token_file <where> <candidate>…: the FIRST non-empty candidate, on stdout —
 # else the coord credential store's pointer, if it has one. Prints nothing and returns 1 when
 # every candidate is empty AND the store declares nothing usable — i.e. when no config file,
-# no invoking environment and no credential store named a token file for this board.
+# no invoking environment and no credential store named a token file for this board. One
+# message either way: the store's own when it refused, else the "none is declared" one below.
 #
 # THE DISCOVERY IS LAST, AND ONLY THE ORDER OF THESE LINES SAYS SO. Every <candidate> is a
 # DECLARATION — a line an operator wrote into a board env, the host env, or the invoking
@@ -493,13 +502,15 @@ kb_declared_token_file() {
     for c in "$@"; do
         [[ -n "$c" ]] && { printf '%s' "$c"; return 0; }
     done
-    # Nothing was DECLARED. Ask the coord credential store whether it points at one — the
-    # rung's own messages cover the states it refuses, and an absent store is silent, so a box
-    # without one reaches the refusal below with exactly the wording it had before this tier
-    # existed.
-    if c="$(kb_coord_store_token_file)"; then
-        printf '%s' "$c"; return 0
-    fi
+    # Nothing was DECLARED. Ask the coord credential store whether it points at one. A store
+    # that refused has printed the cause, and "no token file is declared" would be a second,
+    # false one; an absent store is silent and reaches the refusal below.
+    local store_rc=0
+    c="$(kb_coord_store_token_file)" || store_rc=$?
+    case "$store_rc" in
+        0) printf '%s' "$c"; return 0 ;;
+        2) return 1 ;;
+    esac
     echo "$(_kb_prog): no token file is declared for $where — there is no default (card#7245: one shared default made a single overwrite take out every board at once)" >&2
     echo "$(_kb_prog):   → add   export KBCARD_TOKEN_FILE=\"\$HOME/.kanban-<board>-token\"   to $where, or a host-wide one to ~/.kanban-host.env (docs/INSTALL.md §3)" >&2
     return 1
@@ -939,8 +950,7 @@ kb_read_token() {
 # --- kanban API wrappers ----------------------------------------------------
 # Both wrappers use globals KB_API + KB_TOKEN and set KB_HTTP to the status of
 # the last call. -sS (not -f) so a 4xx/5xx body is captured and the status is
-# inspectable. 2>&1 folds curl's own error text into the captured output so a
-# transport failure is logged/visible.
+# inspectable. curl's own error text is discarded: _kb_curl_reason says why it failed.
 KB_HTTP=""
 
 # kb_debug_request <method> <base> <path> <status> <start>: under KBCARD_DEBUG=1, one stderr line
@@ -1388,6 +1398,34 @@ kb_require_https_host() {
 # variable redefine what "the request never completed" means, up to and including 0.
 KB_API_RC_TRANSPORT=7
 
+# _kb_curl_reason <curl exit status>: why curl failed, on stdout, in this lib's own words.
+# ⛔ NOT CURL'S STDERR, masked or not. curl quotes its configuration there: with
+# http_proxy='user:PW/x@host' it prints the whole setting ("Unsupported proxy syntax in '…'"), and
+# with 'http://PW/x@host' it takes the password for a host name ("Could not resolve proxy: PW"),
+# where no mask can know it. A `verbose` in ~/.curlrc adds the request's Authorization header.
+_kb_curl_reason() {
+    local why
+    case "$1" in
+        2)  why="curl refused an option, possibly one in ~/.curlrc" ;;
+        3)  why="the URL is malformed" ;;
+        5)  why="the proxy setting could not be parsed, or the proxy's host name could not be resolved" ;;
+        6)  why="the host name could not be resolved" ;;
+        7)  why="no connection to the host or its proxy, or an unsupported proxy type" ;;
+        18) why="the answer ended before it was complete" ;;
+        28) why="the request timed out" ;;
+        35) why="the TLS handshake failed" ;;
+        52) why="the server sent no answer" ;;
+        55) why="sending the request failed" ;;
+        56) why="receiving the answer failed, or the proxy refused the connection" ;;
+        60) why="the server's TLS certificate could not be verified" ;;
+        77) why="the CA certificate file could not be read" ;;
+        97) why="the proxy handshake failed" ;;
+        126|127) why="curl could not be run" ;;
+        *)  why="see EXIT CODES in the curl manual" ;;
+    esac
+    printf 'curl: (%s) %s' "$1" "$why"
+}
+
 # kb_api <method> <path> [body]: fail-closed. Prints the response body on a 2xx and
 # returns 0; on any failure prints a diagnostic to stderr and returns non-zero with NO
 # body on stdout.
@@ -1450,8 +1488,8 @@ KB_API_RC_TRANSPORT=7
 #                     enumerated, not recalled:
 #                       kbcard                 POST + PATCH
 #                       dl-a0-backfill-triaged PATCH
-#                       dl-a1-register-field   POST + PATCH, and the sole
-#                                              kb_api_status caller
+#                       dl-a1-register-field   POST + PATCH
+#                       board-card-start       PATCH + POST
 #                     (next-dl and adopt-to-dl are not themselves on that list:
 #                     next-dl's dl-sequence claim is a raw curl outside this lib, so
 #                     the knob never reaches it. adopt-to-dl stamps via a `kbcard`
@@ -1477,8 +1515,10 @@ KB_API_RC_TRANSPORT=7
 # request's own headers into its error page (measured, card#9301 — see kb_render_refusal), so a
 # refused write's body can carry `Authorization: Bearer <KB_TOKEN>` verbatim, and the log line is
 # DURABLE. The FAILED-CURL line is included because a transfer cut off mid-body (a --max-time
-# expiry) leaves the part of the body already read in $out beside curl's error text. The mask is
-# kb_mask_token; an empty token masks nothing.
+# expiry) leaves the part of the body already read in $out. The mask is kb_mask_token; an empty
+# token masks nothing. curl's own stderr is rendered nowhere: see _kb_curl_reason. With
+# `stderr = "-"` in ~/.curlrc curl writes it to stdout instead, so $out is no body at all for the
+# statuses that quote a setting (2, 5, 7), where no server ever answered: it is dropped there.
 #
 # ⛔ AND NO NON-2xx BODY IS EVER IN A TRACED WORD (card#12177). xtrace prints an assignment with
 # its value, so `out=…`, `resp=…` and `KB_API_ERR_RESP=…` each printed that echoed token under
@@ -1501,12 +1541,15 @@ kb_api() {
     kb_xtrace_off _kbx; hdr="$(kb_auth_header "$KB_TOKEN")"; kb_xtrace_restore _kbx
     local t0="${EPOCHREALTIME:-}" _kbb
     kb_xtrace_off _kbb
-    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || {
+    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>/dev/null <<<"$hdr")" || {
+        local crc=$? out_shown reason
         kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"
-        local out_shown; kb_xtrace_off _kbx; kb_mask_token out_shown "${KB_TOKEN:-}" "$out"; kb_xtrace_restore _kbx
-        [[ -n "${KB_LOG_FILE:-}" ]] && echo "$(date -u +%FT%TZ) $method $path FAILED-CURL $out_shown" >> "$KB_LOG_FILE"
+        reason="$(_kb_curl_reason "$crc")"
+        case "$crc" in 2|5|7) out="" ;; esac
+        kb_mask_token out_shown "${KB_TOKEN:-}" "${out%$'\n__HTTP__'*}"
+        [[ -n "${KB_LOG_FILE:-}" ]] && echo "$(date -u +%FT%TZ) $method $path FAILED-CURL $reason${out_shown:+ — partial body: $out_shown}" >> "$KB_LOG_FILE"
         kb_xtrace_restore _kbb
-        echo "$(_kb_prog): curl failed on $method $path" >&2
+        echo "$(_kb_prog): curl failed on $method $path: $reason" >&2
         # NOT rc 1 — nothing was read here, while rc 1 below means the server answered.
         KB_HTTP="000"; return "$KB_API_RC_TRANSPORT"
     }
@@ -1532,7 +1575,8 @@ kb_api() {
 # "<http>\n<body>" to stdout and ALWAYS returns 0, so a caller capturing the
 # output via $() can branch on the EXACT status (e.g. dl-a1's idempotent
 # 409/422 = already-registered) — a status the kb_api global can't carry across
-# a command substitution. A transport failure yields http "000".
+# a command substitution. A transport failure yields http "000", and the body is then
+# _kb_curl_reason's text, never curl's own and never the part of an answer already read.
 #
 # ITS DISCRIMINATOR IS THE STATUS LINE, NOT AN rc — deliberately, and this is the sibling
 # half of card#6680. "000" is the ONE sentinel both functions use for "the request did not
@@ -1543,9 +1587,13 @@ kb_api() {
 #
 # GIVING THIS FUNCTION A NON-ZERO rc TOO WOULD BREAK ITS CALLERS, which is why the one
 # distinction is spelled two ways here rather than one: they capture it with a BARE
-# assignment under `set -e` (`reg_out="$(kb_api_status …)"`, dl-a1-register-field), where
+# assignment under `set -e` (`x="$(kb_api_status …)"`, as kb_api_status_var does), where
 # any non-zero rc kills the script before the status line is ever read. "ALWAYS returns 0"
 # is load-bearing, not incidental.
+#
+# ⛔ `x="$(kb_api_status …)"` TRACES THE BODY under `bash -x`: the capture and the print here run
+# with xtrace suspended, but that assignment is the caller's own line. A server can echo the bearer
+# token into any body (see kb_api), so a caller that keeps the body uses kb_api_status_var.
 kb_api_status() {
     local method="$1" path="$2" body="${3:-}"
     local args=(-sS -g -X "$method" -H "Accept: application/json")
@@ -1555,7 +1603,7 @@ kb_api_status() {
     # covers two of three is just a wrong claim.
     [[ -n "${KB_CURL_MAX_TIME:-}" ]] && args+=(--max-time "$KB_CURL_MAX_TIME")
     [[ -n "$body" ]] && args+=(-H "Content-Type: application/json" --data "$body")
-    local out hdr _kbx
+    local out hdr _kbx _kbb
     # Auth via stdin herestring (-H @- <<<) — token stays out of argv (#3569) + portable
     # (no /dev/fd process-sub dependency that breaks native mingw64 curl, #34). The header is
     # built untraced, as kb_api builds it (card#11204).
@@ -1564,10 +1612,35 @@ kb_api_status() {
     # status line said 000 — two answers to one question, from one call (card#6680).
     kb_xtrace_off _kbx; hdr="$(kb_auth_header "$KB_TOKEN")"; kb_xtrace_restore _kbx
     local t0="${EPOCHREALTIME:-}"
-    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || { KB_HTTP="000"; kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"; printf '000\n%s' "$out"; return 0; }
+    kb_xtrace_off _kbb
+    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>/dev/null <<<"$hdr")" || {
+        local crc=$?
+        KB_HTTP="000"; kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"
+        printf '000\n%s' "$(_kb_curl_reason "$crc")"; kb_xtrace_restore _kbb; return 0
+    }
     KB_HTTP="${out##*__HTTP__}"
     kb_debug_request "$method" "$KB_API" "$path" "$KB_HTTP" "$t0"
     printf '%s\n%s' "$KB_HTTP" "${out%__HTTP__*}"
+    kb_xtrace_restore _kbb
+}
+
+# kb_api_status_var <http-var> <body-var> <method> <path> [body]: kb_api_status, with the status and
+# the body set in the CALLER's two named variables, and the body in no traced word. <body-var> is ""
+# when the answer carried no body; trailing newlines are dropped, as `$(…)` drops them. Returns 0,
+# with the caller's trace state as it was. KB_HTTP is NOT set in the caller, because the request
+# still runs in a `$(…)`: <http-var> is the status.
+#
+# The body is RAW. A caller that passes it on as an ARGUMENT, or assigns a whole object cut out of
+# it, suspends xtrace on that line (`$(kb_xtrace_off; kb_parse_resp "$body" …)`); one that shows it
+# goes through kb_render_refusal_var or kb_mask_token.
+kb_api_status_var() {
+    local _kbas_x _kbas_r _kbas_b=""
+    kb_xtrace_off _kbas_x
+    _kbas_r="$(kb_api_status "${@:3}")"
+    if [[ "$_kbas_r" == *$'\n'* ]]; then _kbas_b="${_kbas_r#*$'\n'}"; fi
+    printf -v "$1" '%s' "${_kbas_r%%$'\n'*}"
+    printf -v "$2" '%s' "$_kbas_b"
+    kb_xtrace_restore _kbas_x
 }
 
 # KB_API_ERR_EXCERPT_MAX — the bound, in BYTES, on the server body kb_render_refusal quotes. The
@@ -1774,15 +1847,15 @@ KB_RC_UNVERIFIED=3
 # allocation floor (docs/DL-COUNTER-RECOVERY.md § Why it strands). The whole point of reading
 # back a hard delete is to tell those two boards apart, and the bare read cannot.
 #
-# kb_api_status, not kb_api, for the reason unlink's DELETE gives: the statuses here are
+# kb_api_status_var, not kb_api, for the reason unlink's DELETE gives: the statuses here are
 # DIFFERENT OUTCOMES — a 404 is this function's answer, a 403 is its refusal — and kb_api
 # collapses both to rc 1 with KB_HTTP stranded in a subshell.
+#
+# The object is a WHOLE card, so it is printed untraced, and a caller that captures it, from here or
+# from kb_confirm_card, suspends xtrace around that assignment (kb_api_status_var says why).
 kb_card_witness() {
-    local task="$1" resp http body data
-    resp="$(kb_api_status GET "/tasks/$task.json?trashed=1")"
-    http="${resp%%$'\n'*}"
-    body=""
-    [[ "$resp" == *$'\n'* ]] && body="${resp#*$'\n'}"
+    local task="$1" http body data _kcw_x
+    kb_api_status_var http body GET "/tasks/$task.json?trashed=1"
     case "$http" in
         404) printf '{"state":"absent","http":"404"}\n'; return 0 ;;
         2*)  : ;;
@@ -1798,12 +1871,15 @@ kb_card_witness() {
     # is, a card crosses that by accreting comments, and exec failing there would report a
     # perfectly readable card as UNMEASURED — rc 3 for a write that landed. A body carrying more
     # than one JSON text yields one line per text, which is not ONE card, so it stays refused.
+    kb_xtrace_off _kcw_x
     data="$(kb_parse_resp "$body" -c --arg h "$http" '.data | select(type == "object") | {state: "present", http: $h, card: .}')"
     [[ -n "$data" && "$data" != *$'\n'* ]] || {
+        kb_xtrace_restore _kcw_x
         echo "$(_kb_prog): the re-read of card $task returned success but no card could be read out of its body — its state is UNMEASURED (nothing was read)" >&2
         return 1
     }
     printf '%s\n' "$data"
+    kb_xtrace_restore _kcw_x
 }
 
 # kb_confirm_card <task> <predicate>: re-read card <task> and RULE on <predicate>, a jq
@@ -1830,9 +1906,11 @@ kb_card_witness() {
 # spliced; board-card-start passes its expected values through the environment instead)
 # — so the diagnostic says whose fault it is rather than describing the board.
 kb_confirm_card() {
-    local task="$1" pred="$2" w jrc=0
-    w="$(kb_card_witness "$task")" || return "$KB_RC_UNVERIFIED"
+    local task="$1" pred="$2" w jrc=0 _kcc_x
+    kb_xtrace_off _kcc_x
+    w="$(kb_card_witness "$task")" || { kb_xtrace_restore _kcc_x; return "$KB_RC_UNVERIFIED"; }
     printf '%s\n' "$w"
+    kb_xtrace_restore _kcc_x
     jq -e "$pred" <<<"$w" >/dev/null 2>&1 || jrc=$?
     case "$jrc" in
         0) return 0 ;;
@@ -2082,7 +2160,7 @@ _kb_owner_render() {
 _kb_owner_warn() { printf '%s\n' "$1" >&2; }
 
 kb_owner_claim() {
-    local task="$1" label="$2" got http body card cur prev="" me who crc=0 cid content
+    local task="$1" label="$2" got http body card cur prev="" me who crc=0 cid content _kbx
     local -a notes=()
     KB_OWNER_NOTE=""
     if ! kb_owner_resolve; then
@@ -2090,12 +2168,10 @@ kb_owner_claim() {
         return 0
     fi
     me="$KB_OWNER_USER_ID"; who="$(_kb_owner_render "$me")"
-    # kb_api_status, not kb_api: the status is the report, and kb_api strands it in a subshell.
-    got="$(kb_api_status GET "/tasks/$task.json")"
-    http="${got%%$'\n'*}"; body=""
-    [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+    # kb_api_status_var, not kb_api: the status is the report, and kb_api strands it in a subshell.
+    kb_api_status_var http body GET "/tasks/$task.json"
     card=""
-    [[ "$http" == 2* ]] && card="$(kb_parse_resp "$body" -c '.data | select(type == "object") | {a: (.assigned_user_id // null), tags: (if (.tags | type) == "array" then .tags else [] end)}')"
+    [[ "$http" == 2* ]] && card="$(kb_xtrace_off; kb_parse_resp "$body" -c '.data | select(type == "object") | {a: (.assigned_user_id // null), tags: (if (.tags | type) == "array" then .tags else [] end)}')"
     if [[ -z "$card" || "$card" == *$'\n'* ]]; then
         KB_OWNER_NOTE="$(_kb_prog): owner NOT assigned on $label — the card could not be read (HTTP $http), so nothing here can say whose claim this would replace; no assignment was written. The card was moved."
         return 0
@@ -2111,9 +2187,7 @@ kb_owner_claim() {
     if [[ -n "$prev" ]]; then
         "${KB_OWNER_WARN:-_kb_owner_warn}" "$(_kb_prog): owner TAKING $label from $prev for $who — a card already held is warned about, then taken, and the holder it replaced is recorded in a card comment"
     fi
-    got="$(kb_api_status PATCH "/tasks/$task.json" "$(jq -cn --argjson u "$me" '{assigned_user_id: $u}')")"
-    http="${got%%$'\n'*}"; body=""
-    [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+    kb_api_status_var http body PATCH "/tasks/$task.json" "$(jq -cn --argjson u "$me" '{assigned_user_id: $u}')"
     case "$http" in
         2*) ;;
         000)
@@ -2126,7 +2200,7 @@ kb_owner_claim() {
     # `me` is a jq-validated positive integer, so splicing it into the predicate is safe. stderr is
     # captured WITH stdout: on rc 0 / 1 kb_confirm_card says nothing on stderr and its stdout is the
     # witness; on rc 3 what it said is the only account of why nothing was measured.
-    got="$(kb_confirm_card "$task" ".card.assigned_user_id == $me" 2>&1)" || crc=$?
+    kb_xtrace_off _kbx; got="$(kb_confirm_card "$task" ".card.assigned_user_id == $me" 2>&1)" || crc=$?; kb_xtrace_restore _kbx
     case "$crc" in
         0) notes+=("$(_kb_prog): owner assigned: $label → $who — read back") ;;
         1)
@@ -2139,11 +2213,9 @@ kb_owner_claim() {
     esac
     if [[ -n "$prev" ]]; then
         content="Claimed by $who through $(_kb_prog); this replaced the previous holder, $prev."
-        got="$(kb_api_status POST "/tasks/$task/comments.json" "$(jq -cn --arg c "$content" '{content: $c}')")"
-        http="${got%%$'\n'*}"; body=""
-        [[ "$got" == *$'\n'* ]] && body="${got#*$'\n'}"
+        kb_api_status_var http body POST "/tasks/$task/comments.json" "$(jq -cn --arg c "$content" '{content: $c}')"
         cid=""
-        [[ "$http" == 2* ]] && cid="$(kb_parse_resp "$body" -r '.data.id // empty')"
+        [[ "$http" == 2* ]] && cid="$(kb_xtrace_off; kb_parse_resp "$body" -r '.data.id // empty')"
         if [[ "$http" == 000 ]]; then
             notes+=("$(_kb_prog): owner comment UNVERIFIED on $label — the POST DID NOT COMPLETE (no HTTP status came back), so whether the record of the replaced holder, $prev, is on the card is UNKNOWN. The card IS assigned to $who")
         elif [[ "$http" != 2* ]]; then
@@ -2330,18 +2402,9 @@ fetch_board_cards() {
     local curl_opts=(-sS -g)
     [[ -n "${KB_CURL_MAX_TIME:-}" ]] && curl_opts+=(--max-time "$KB_CURL_MAX_TIME")
     # KB_FETCH_LOUD=1 makes a page-fetch failure observable (kbcard's list contract):
-    # curl's own -S HTTP/transport error reaches stderr instead of the default quiet
-    # /dev/null (which backs board-snapshot's fail-soft SessionStart display), and
-    # when KB_LOG_FILE is set a failure line is appended to it. Default = silent
-    # (return-code only), so board-snapshot's behavior is unchanged.
-    #
-    # The target is a DESCRIPTOR: redirecting to the PATH /dev/stderr RE-OPENS the file
-    # behind the caller's stderr, and a regular-file stderr is re-opened O_TRUNC —
-    # destroying everything the caller logged before the first page fetch. fd 9 is the
-    # quiet sink, opened on the loop below; bash saves and restores a caller's own fd 9
-    # around that redirect, so the number cannot collide with one.
-    local errfd=9
-    [[ -n "${KB_FETCH_LOUD:-}" ]] && errfd=2
+    # a line on stderr says which page failed and why, and when KB_LOG_FILE is set a
+    # failure line is appended to it. Default = silent (return-code only), which backs
+    # board-snapshot's fail-soft SessionStart display.
     # THE RENDERABLE BASE, resolved ONCE for the whole scan (card#7500). Every failure line
     # below goes to $KB_LOG_FILE, which is DURABLE — a password in it outlives the run — and
     # an api_base is allowed to carry userinfo. The two prefixes differ only in that mask;
@@ -2366,13 +2429,14 @@ fetch_board_cards() {
         # portable (no /dev/fd process-sub dependency that breaks native mingw64 curl, #34).
         resp="$(curl "${curl_opts[@]}" -H @- -H "Accept: application/json" \
                 -w $'\n__HTTP__%{http_code}' \
-                "$url" 2>&"$errfd" <<<"$hdr")" || {
+                "$url" 2>/dev/null <<<"$hdr")" || {
             rc=$?
             kb_debug_request GET "$api" "$qs" 000 "$t0"
             if [[ -n "${KB_FETCH_LOUD:-}" ]]; then
-                echo "fetch_board_cards: page $page read failed for board $board (curl rc=$rc)" >&2
+                local reason; reason="$(_kb_curl_reason "$rc")"
+                echo "fetch_board_cards: page $page read failed for board $board (curl rc=$rc) — $reason" >&2
                 [[ -n "${KB_LOG_FILE:-}" ]] && \
-                    echo "$(date -u +%FT%TZ) GET $url_shown FAILED-FETCH curl-rc=$rc" >> "$KB_LOG_FILE"
+                    echo "$(date -u +%FT%TZ) GET $url_shown FAILED-FETCH curl-rc=$rc — $reason" >> "$KB_LOG_FILE"
             fi
             [[ "$page" -eq 1 ]] && return 1
             return 2
@@ -2518,7 +2582,7 @@ fetch_board_cards() {
             return 2
         fi
         page=$((page + 1))
-    done 9>/dev/null
+    done
     out="$(printf '%s\n' "$pages" | jq -c -s "$dedup" 2>/dev/null)"
     read_n="$(printf '%s' "$out" | jq 'length' 2>/dev/null)"
     # The census compares DISTINCT rows against page 1's meta.total, and any shortfall is rc 4.

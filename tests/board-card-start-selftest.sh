@@ -450,6 +450,35 @@ if command -v git >/dev/null 2>&1; then
         && ok "no args: defaults to the CURRENT branch, and board work IS detectable (control)" \
         || bad "no args: did not resolve HEAD's branch: $_out"
 
+    # NO TOKEN FILE: the durable log carries the cause, because the installed hook discards stderr.
+    git -C "$_repo" config kanban.board-id 42
+    _nostore="no token file is declared"
+    _bcs_run
+    eq "no token file and no store: rc 0, logged once as undeclared, with the line to add" "0|1|true" \
+       "$_rc|$(grep -c "$_nostore" "$_log")|$(has 'export KBCARD_TOKEN_FILE=' "$(cat "$_log")")"
+    _store="$_home/.config/coord/credentials.ini"; mkdir -p "${_store%/*}"
+    _bcs_store() { # <label> <cause expected>
+        COORD_CREDENTIALS="$_store" _bcs_run
+        eq "$1: rc 0, the cause is in the log, one line, and not 'undeclared'" "0|true|1|false" \
+           "$_rc|$(has "$2" "$(cat "$_log")")|$(wc -l <"$_log" | tr -d ' ')|$(has "$_nostore" "$(cat "$_log")")"
+    }
+    _pasted='ghp_NOTAREALTOKEN000000000000000000000000'
+    printf '[kanban]\napi_token = %s\n' "$_pasted" > "$_store"
+    _bcs_store "a store with an inline token" "holds an INLINE [kanban] api_token"
+    eq "  …whose value is not in the log" "false" "$(has "$_pasted" "$(cat "$_log")$_out")"
+    printf '[kanban]\napi_token_file = %s\n' "$_pasted" > "$_store"
+    _bcs_store "a store with a token pasted as the path" "SHAPE OF A CREDENTIAL"
+    eq "  …whose value is not in the log" "false" "$(has "$_pasted" "$(cat "$_log")$_out")"
+    if [[ "$(id -u)" -ne 0 ]]; then
+        chmod 000 "$_store"
+        _bcs_store "an unreadable store" "exists but is not readable"
+        chmod 600 "$_store"
+    else
+        echo "  skip the unreadable-store row (running as root)"
+    fi
+    rm -rf "$_home/.config"; git -C "$_repo" config --unset kanban.board-id
+    unset -f _bcs_store; unset _store _pasted _nostore
+
     # AN EXPLICITLY-EMPTY BRANCH → refuse. It must NOT silently become the HEAD default — that
     # moves a card the caller never named (an unexpanded "$BRANCH" is the way in).
     _bcs_run ""
@@ -1538,6 +1567,10 @@ if command -v git >/dev/null 2>&1 && [[ -n "${TMP:-}" && "${HOME:-}" == "${TMP:-
        "$(kb_stub_bodies PATCH /tasks/4242.json)"
     eq "⭐ …the durable log names that function and the rc" "true" \
        "$(has "kb_card_start_stage_verdict returned rc 127, which is not one of its answers" "$_ologtxt")"
+    BCS_RUN="$(_bin_beside_stale_lib "$TMP/bcs-stale-read" "$BCS" kb_api_status_var)"
+    _vrun fix/card-4242-dl-77-x
+    eq "⭐ lib without kb_api_status_var: rc 0, NOTHING written" "0|" "$_rc|$(kb_stub_bodies PATCH /tasks/4242.json)"
+    eq "⭐ …the durable log names it as not defined" "true" "$(has "kb_api_status_var is not defined" "$_ologtxt")"
     unset BCS_RUN _sc
 
     _vrun docs/adoption-guide

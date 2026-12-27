@@ -98,10 +98,15 @@ def make_github_state_resolver(kc, card: dict, cfg_repo: "str | None" = None):
     the authority for a single-repo board; a by-ref descriptor's own `repo` wins
     over it, and the card's derived source (payload.repo first, and only when it is a
     string containing `/`, else the URL keys — `docs/INSTALL.md` §4 states the whole
-    order — via the framework's server-mirroring normalizer) is the final fallback."""
+    order — via the framework's server-mirroring normalizer) is the final fallback.
+
+    After each call, `resolve.read_error` is the reason GitHub's answer could not be read,
+    or None. "unresolvable" alone does not say: it is also the answer for a source GitHub
+    was never asked about."""
     card_source = kc._derive_card_source(card)
 
     def resolve(src):
+        resolve.read_error = None
         kind, ref = src
         if kind != "by_ref":
             # A stable-id (id:<sid>) mirrors a coordination source kbcard has no
@@ -114,15 +119,18 @@ def make_github_state_resolver(kc, card: dict, cfg_repo: "str | None" = None):
         try:
             data = kc.gh_json([sub, "view", str(ref.get("number")),
                                "--repo", repo, "--json", "state"])
-        except Exception:  # noqa: BLE001 — 404 / network / auth → unresolvable
+        except Exception as e:  # noqa: BLE001 — 404 / network / auth → unresolvable
+            resolve.read_error = " ".join(str(e).split()) or type(e).__name__
             return "unresolvable"
         state = str((data or {}).get("state") or "").upper()
         if state == "OPEN":
             return "live"
         if state in ("CLOSED", "MERGED"):
             return "terminal"
+        resolve.read_error = f"gh gave no usable state for {sub} {ref.get('number')} in {repo}"
         return "unresolvable"
 
+    resolve.read_error = None
     return resolve
 
 
