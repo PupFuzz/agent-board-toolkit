@@ -276,6 +276,86 @@ eq "claim 500 → carries the claim's own consequence clause"    "true" "$(has '
 eq "claim 500 → does NOT borrow the peek's reasoning"          "false" "$(has 'claimed-but-unstamped' "$err")"
 eq "claim 500 → never falls through to the scan"    "0" "$(kb_stub_count_any "$SEARCH")"
 
+# --- which board file answers: the named project's own, not $KBCARD_BOARD_ENV ------------------
+# Every board answers with a number made from its own id, so the printed number names the board
+# that was asked: claim = id, --peek = id + 100.
+kb_stub_route() {
+    local id="${2#*/boards/}"; id="${id%%/*}"
+    case "$1 $2" in
+        "POST "*/dl-sequence/claim.json) printf '%s\n{"data":{"value":%s}}' 200 "$id" ;;
+        "GET "*/dl-sequence.json*)       printf '%s\n{"data":{"next":%s}}' 200 "$((id + 100))" ;;
+    esac
+}
+export -f kb_stub_route
+_ndl_other_env="$HOME/.kanban-alt-board.env"   # board 77
+
+echo "== the named project's own board file wins over KBCARD_BOARD_ENV =="
+KBCARD_BOARD_ENV="$_ndl_other_env" run_ndl bridge
+eq "bridge, claim → board 88's number, no notice"      "0|DL-0088|" "$rc|$out|$err"
+KBCARD_BOARD_ENV="$_ndl_other_env" run_ndl bridge --peek
+eq "bridge, --peek → board 88's number, no notice"     "0|DL-0188|" "$rc|$out|$err"
+KBCARD_BOARD_ENV="$_ndl_other_env" run_ndl kanban
+eq "kanban, claim → board 42's number, no notice"      "0|DL-0042|" "$rc|$out|$err"
+KBCARD_BOARD_ENV="$HOME/.kanban-dev-board.env" run_ndl --board alt
+eq "--board alt, claim → board 77's number, no notice" "0|DL-0077|" "$rc|$out|$err"
+KBCARD_BOARD_ENV="$HOME/.kanban-dev-board.env" run_ndl --board alt --peek
+eq "--board alt, --peek → board 77's number, no notice" "0|DL-0177|" "$rc|$out|$err"
+
+echo "== an UNREADABLE own file is reported, never replaced by KBCARD_BOARD_ENV =="
+if [[ "$(id -u)" -ne 0 ]]; then
+    chmod 000 "$HOME/.kanban-bridge-board.env"
+    KBCARD_BOARD_ENV="$_ndl_other_env" run_ndl bridge
+    chmod 644 "$HOME/.kanban-bridge-board.env"
+    eq "unreadable own file → rc 1, no number, no request" "1||0" "$rc|$out|$(kb_stub_total)"
+    eq "…and names the own file as unreadable" "true" \
+       "$(has "$HOME/.kanban-bridge-board.env unreadable" "$err")"
+else
+    echo "  skip: unreadable own board file leg (running as root, chmod 000 does not deny a read)"
+fi
+
+echo "== a MISSING own file → KBCARD_BOARD_ENV's file, and stderr says so =="
+_ndl_notice="next-dl: $HOME/.kanban-other-board.env does not exist — using the file KBCARD_BOARD_ENV names instead: $_ndl_other_env"
+KBCARD_BOARD_ENV="$_ndl_other_env" run_ndl --board other
+eq "missing own file, claim → board 77's number and the notice"  "0|DL-0077|$_ndl_notice" "$rc|$out|$err"
+KBCARD_BOARD_ENV="$_ndl_other_env" run_ndl --board other --peek
+eq "missing own file, --peek → board 77's number and the notice" "0|DL-0177|$_ndl_notice" "$rc|$out|$err"
+KBCARD_BOARD_ENV="$HOME/.kanban-other-board.env" run_ndl --board other
+eq "KBCARD_BOARD_ENV names the same missing file → no number" "1|" "$rc|$out"
+eq "…no notice about using it instead" "false" "$(has 'KBCARD_BOARD_ENV' "$err")"
+eq "…and it is named as unreadable"    "true" "$(has "$HOME/.kanban-other-board.env unreadable" "$err")"
+
+echo "== a DANGLING symlink as own file is reported, never replaced by KBCARD_BOARD_ENV =="
+ln -s "$TMP/no-such-file" "$HOME/.kanban-dangling-board.env"
+KBCARD_BOARD_ENV="$_ndl_other_env" run_ndl --board dangling
+eq "dangling own file → rc 1, no number, no request" "1||0" "$rc|$out|$(kb_stub_total)"
+eq "…and names the own file as unreadable" "true" \
+   "$(has "$HOME/.kanban-dangling-board.env unreadable" "$err")"
+rm -f "$HOME/.kanban-dangling-board.env"
+
+echo "== --board with a short name: that name's own file first, else the short name's file =="
+_ndl_short_leg() {   # <name> <own board id> <short name's board id>
+    local env
+    run_ndl --board "$1"
+    eq "--board $1, no own file → the short name's board $3" "0|DL-00$3|" "$rc|$out|$err"
+    kb_stub_board_config "$1" "$2"
+    for env in "" "$_ndl_other_env"; do
+        KBCARD_BOARD_ENV="$env" run_ndl --board "$1"
+        eq "--board $1, own file, variable '${env##*/}' → its board $2" "0|DL-00$2|" "$rc|$out|$err"
+    done
+    run_ndl "$1"
+    eq "$1 without --board, own file present → still board $3" "0|DL-00$3|" "$rc|$out|$err"
+    rm -f "$HOME/.kanban-$1-board.env"
+}
+_ndl_short_leg agent-bridge 55 88
+_ndl_short_leg kanban-board 56 42
+_ndl_short_leg board        57 42
+kb_stub_board_config kanban 58
+run_ndl --board kanban
+eq "--board kanban → board 42, also beside a kanban-kanban file" "0|DL-0042|" "$rc|$out|$err"
+rm -f "$HOME/.kanban-kanban-board.env"
+unset -f _ndl_short_leg
+unset _ndl_other_env _ndl_notice
+
 # --- a CONFIGURED board that cannot be read REFUSES the mint (card#6631) -----------------------
 # THE DEFECT, reproduced network-free: with the claim endpoint absent, next-dl fell through to the
 # offline max+1 scan, and a board read that returned NOTHING (paginator rc 1) was fail-soft — the
@@ -1050,8 +1130,8 @@ eq "2xx with an EMPTY body → mints NOTHING"           ""  "$out"
 eq "2xx with an EMPTY body → no dangling 'Response:' clause" "false" "$(has 'Response:' "$err")"
 eq "2xx with an EMPTY body → still says a number may be burned" "true" \
    "$(has 'may ALREADY have allocated a number' "$err")"
-# A REMEDIATION STRING IS A DOC SURFACE, so it is asserted like one. `kanban` and `--board kanban`
-# name DIFFERENT boards, so a remedy built by re-printing `$project` alone would hand the operator
+# A REMEDIATION STRING IS A DOC SURFACE, so it is asserted like one. `agent-bridge` and
+# `--board agent-bridge` can name DIFFERENT boards, so a remedy built by re-printing `$project` alone would hand the operator
 # a command against the wrong board — it is built from the argv words this run was given.
 eq "2xx-no-value on the claim → the remedy is runnable AS PRINTED" "true" \
    "$(has "next-dl --board dev --peek" "$err")"
