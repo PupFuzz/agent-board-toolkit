@@ -101,7 +101,7 @@ selection="$(printf '%s' "$cards_json" | jq -r --argjson remove "$([[ $REMOVE ==
     echo "$KB_PROG: could not select the target cards of board $KB_BOARD_ID — aborting (nothing was written)" >&2
     exit 1
 }
-mapfile -t lines <<<"$selection"
+mapfile -t lines < <(printf '%s\n' "$selection")
 
 n_targets=0; n_pr=0; n_total=0
 targets_json=()
