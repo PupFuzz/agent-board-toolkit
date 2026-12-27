@@ -18,7 +18,7 @@
 #     repo (git describe vs the newest v* tag) — behind = FAIL naming both
 #   • copies topology (resolved file not under a git work tree): byte-compare (cmp) each
 #     tool against a reference checkout when one is named/derivable — stale copy = FAIL;
-#     no reference findable = WARN (cannot verify currency; the copy loop is on you)
+#     no reference findable, or several = WARN (cannot verify currency; the copy loop is on you)
 #
 # It then judges the seat's CREDENTIAL topology, which is the same question one layer over
 # (card#8376): a kanban token resolving from more than one source. The same CREDENTIAL in two
@@ -42,8 +42,9 @@
 # Usage: agent-board-toolkit-runtime-check [--quiet] [--reference DIR]
 #
 # --quiet prints nothing when everything is current (board-snapshot's SessionStart wiring).
-# --reference <dir> names the checkout copies are compared against (default: auto-derive
-# from the newest-modified ~/agent-board-toolkit* checkout carrying a VERSION file).
+# --reference <dir> names the checkout copies are compared against. Default: the only
+# ~/agent-board-toolkit* folder with a VERSION file and a bin/ (a symlink to a folder counts as
+# that folder). With several, copies are not compared: a warning lists the folders.
 #
 # Standalone by design: it validates _kb-board-lib.sh, so it must not source it.
 #
@@ -251,12 +252,21 @@ done
 
 # --- copies topology: byte-compare against a reference checkout -------------
 if [ "${#copies[@]}" -gt 0 ]; then
+    found=()
     if [ -z "$REFERENCE" ]; then
         for cand in "$HOME"/agent-board-toolkit*; do
-            [ -f "$cand/VERSION" ] && [ -d "$cand/bin" ] && REFERENCE="$cand" && break
+            [ -f "$cand/VERSION" ] && [ -d "$cand/bin" ] || continue
+            for seen in "${found[@]}"; do
+                [ "$cand" -ef "$seen" ] && continue 2
+            done
+            found+=("$cand")
         done
+        [ "${#found[@]}" -ne 1 ] || REFERENCE="${found[0]}"
     fi
-    if [ -z "$REFERENCE" ] || [ ! -d "$REFERENCE/bin" ]; then
+    if [ "${#found[@]}" -gt 1 ]; then
+        printf -v found_list '%s, ' "${found[@]}"
+        warn "${#copies[@]} on-PATH tool(s) are real-file COPIES and ${#found[@]} toolkit folders were found (${found_list%, }) — nothing says which one the copies came from, so currency CANNOT BE VERIFIED (UNKNOWN, not ok); pass --reference <folder>, naming the one you install from"
+    elif [ -z "$REFERENCE" ] || [ ! -d "$REFERENCE/bin" ]; then
         warn "${#copies[@]} on-PATH tool(s) are real-file COPIES and no reference checkout was found — currency CANNOT BE VERIFIED (UNKNOWN, not ok); re-run the install loop after every upgrade (INSTALL.md §2) or pass --reference <checkout>"
     else
         stale=()

@@ -107,7 +107,9 @@ command -v kbcard    # -> /home/<you>/.local/bin/kbcard  (a symlink into ~/agent
 > `agent-board-toolkit-drift-check` tool catches stale vendored copies in repos; the
 > `agent-board-toolkit-runtime-check` tool is that guard for the PATH install itself —
 > run it after any upgrade (`board-snapshot` runs it quietly at SessionStart), and it FAILS
-> LOUD on a stale pin, stale copies, or a mixed-runtime split (cards #4351/#4361).
+> LOUD on a stale pin, stale copies, or a mixed-runtime split (cards #4351/#4361). It compares
+> copies with your `~/agent-board-toolkit*` folder. If you have several, it only warns that it
+> cannot verify the copies: run it with `--reference <folder>`, naming the one you install from.
 
 ## 3. Host config (once per host) — REQUIRED
 
