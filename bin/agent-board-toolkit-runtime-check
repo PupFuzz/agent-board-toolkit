@@ -27,7 +27,8 @@
 # today — FAIL. A readable token file no board resolves is a second live credential — WARN,
 # because its innocent twin is a supported install (docs/INSTALL.md §3b owns all three outcomes;
 # the reasoning for the split is at the arm itself in this file). A source, or a token file a source
-# names, that exists and cannot be read — WARN, and then neither `ok` nor a second credential.
+# names, that cannot be read, is a folder, or lies in a folder that may not be searched — WARN, and
+# then neither `ok` nor a second credential.
 #
 # ITS POPULATION IS EVERY DECLARED SOURCE PLUS THE LITERAL GLOB `~/.kanban-*-token`, and the
 # second half is not a widening for its own sake: an install that moves onto the store's pointer
@@ -385,9 +386,9 @@ _rc_looks_like_pasted_secret() {
     [[ ${#v} -ge 24 && "$v" != *.* ]]
 }
 
-# _rc_store_unread <store> — why the credential store cannot be read, on stdout; rc 1 when it can
-# be, or is absent. The same three cases kb_coord_store_token_file refuses.
-_rc_store_unread() {
+# _rc_unread <path> — why a declared file cannot be read, on stdout; rc 1 when it can be, or is
+# absent. The same three cases kb_coord_store_token_file refuses for the credential store.
+_rc_unread() {
     if [[ -d "$1" ]]; then printf 'is a folder, not a file'
     elif [[ -e "$1" ]]; then [[ ! -r "$1" ]] && printf 'exists but is not readable'
     else [[ -d "${1%/*}" && ! -x "${1%/*}" ]] && printf 'could not be looked up, because its folder may not be searched'
@@ -406,7 +407,7 @@ _rc_store_pointer() {
     # does not source the lib, so it suspends xtrace itself.
     ( { set +x; } 2>/dev/null
       local store="${COORD_CREDENTIALS:-$HOME/.config/coord/credentials.ini}"
-      ! _rc_store_unread "$store" >/dev/null || return 2
+      ! _rc_unread "$store" >/dev/null || return 2
       [[ -e "$store" ]] || return 1
       local parsed verdict ptr
       parsed="$(awk -v sec='kanban' -v want='api_token_file' -v inl='api_token' '
@@ -587,9 +588,9 @@ _rc_add_source() {
         return 0
     fi
     p="$raw"
-    if [[ -d "$p" || ( -e "$p" && ! -r "$p" ) ]]; then
+    if _rc_unread "$p" >/dev/null; then
         rc_unread=$((rc_unread + 1))
-        warn "a kanban token file could not be read: $p (named by $lbl)$([[ ! -d "$p" ]] || printf ', which is a folder') — so which token that source stands for CANNOT BE VERIFIED (UNKNOWN, not ok)"
+        warn "a kanban token file could not be read: $p (named by $lbl)$([[ ! -d "$p" ]] || printf ', which is a folder')$([[ -e "$p" ]] || printf ', because its folder may not be searched') — so which token that source stands for CANNOT BE VERIFIED (UNKNOWN, not ok)"
         return 0
     fi
     # Only a file with content is a credential this seat CARRIES. A declaration naming a missing
@@ -614,8 +615,8 @@ rc_store_file="${COORD_CREDENTIALS:-$HOME/.config/coord/credentials.ini}"
 case $- in *x*) _rc_px=x; set +x ;; *) _rc_px= ;; esac
 rc_amb="${KBCARD_TOKEN_FILE:-}"
 rc_host_tok="$(_rc_declared_token_file "$rc_host_env" || true)"
-rc_unread=0                # sources, and the token files they name, that exist and could not be read
-if rc_store_why="$(_rc_store_unread "$rc_store_file")"; then
+rc_unread=0                # sources, and the token files they name, that could not be read
+if rc_store_why="$(_rc_unread "$rc_store_file")"; then
     rc_unread=$((rc_unread + 1))
     warn "the coord credential store $rc_store_file $rc_store_why, so whether it points at a SECOND kanban token could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
 fi
@@ -628,9 +629,9 @@ rc_boards=0
 for envf in "$HOME"/.kanban-*-board.env; do
     [ -e "$envf" ] || continue          # literal glob when none match
     rc_boards=$((rc_boards + 1))
-    if [ ! -r "$envf" ]; then
+    if rc_env_why="$(_rc_unread "$envf")"; then
         rc_unread=$((rc_unread + 1))
-        warn "the board env $envf exists but is not readable, so which kanban token that board uses could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
+        warn "the board env $envf $rc_env_why, so which kanban token that board uses could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
         continue
     fi
     board_tok="$(_rc_declared_token_file "$envf" "$rc_host_env" || true)"
@@ -649,9 +650,9 @@ for envf in "$HOME"/.kanban-*-board.env; do
     fi
 done
 
-if [ "$rc_boards" -gt 0 ] && [ -e "$rc_host_env" ] && [ ! -r "$rc_host_env" ]; then
+if [ "$rc_boards" -gt 0 ] && rc_env_why="$(_rc_unread "$rc_host_env")"; then
     rc_unread=$((rc_unread + 1))
-    warn "the host env $rc_host_env exists but is not readable, so which kanban token it declares for this seat's boards could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
+    warn "the host env $rc_host_env $rc_env_why, so which kanban token it declares for this seat's boards could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
 fi
 _rc_add_source "the coord credential store's [kanban] api_token_file pointer" "$rc_store_tok"
 [ -z "$_rc_px" ] || set -x

@@ -1530,7 +1530,9 @@ _fc_case() {
     err="$(KB_LOG_FILE="$_FC_LOG" kb_api GET /tasks/1.json 2>&1 >/dev/null)" || rc=$?
     eq "curl ($1): one line on stderr, the reason ours" \
        "$KB_API_RC_TRANSPORT|$(_kb_prog): curl failed on GET /tasks/1.json: $3" "$rc|$err"
-    eq "curl ($1): the log has the reason and the partial body, once, masked" "true|1|false" \
+    # With `stderr = "-"` in ~/.curlrc curl's text is on stdout, and at 2, 5 and 7 it is all there is.
+    local partial=1; case "$1" in 2|5|7) partial=0 ;; esac
+    eq "curl ($1): the log has the reason and $partial partial body, masked" "true|$partial|false" \
        "$(has "FAILED-CURL $3" "$(cat "$_FC_LOG")")|$(grep -c BODYMARK "$_FC_LOG")|$(has "$KB_TOKEN" "$(cat "$_FC_LOG")")"
     trace="$( { set -x; KB_LOG_FILE="$_FC_LOG" kb_api GET /tasks/1.json; } 2>&1 || true)"
     eq "curl ($1): under bash -x the reason is there; token, header and body are not" "true|false|false|false" \
@@ -1562,6 +1564,20 @@ else
 fi
 curl() { cat >/dev/null; printf '{"ok":1}\n__HTTP__200'; echo 'Warning: noise' >&2; }
 eq "control: a 2xx prints its body and nothing on stderr" '{"ok":1}' "$(kb_api GET /tasks/1.json 2>&1)"
+eq "kb_api_status: a 2xx has only its body, curl's stderr nowhere" $'200\n{"ok":1}' "$(kb_api_status GET /tasks/1.json 2>&1)"
+
+echo "== fetch_board_cards: a transport failure is explained in the lib's words, and only under KB_FETCH_LOUD =="
+curl() { cat >/dev/null; echo "curl: (5) Could not resolve proxy: PWMARK" >&2; return 5; }
+_FC_WHY="curl: (5) the proxy setting could not be parsed, or the proxy's host name could not be resolved"
+: > "$_FC_LOG"; rc=0
+_FC_ERR="$(KB_FETCH_LOUD=1 KB_LOG_FILE="$_FC_LOG" fetch_board_cards https://kanban.test/api/v3 tok 8 2>&1)" || rc=$?
+eq "loud: rc 1, one line, with the reason" "1|fetch_board_cards: page 1 read failed for board 8 (curl rc=5) — $_FC_WHY" "$rc|$_FC_ERR"
+eq "loud: the log line has the same reason and none of curl's text" "1|true|false" \
+   "$(grep -c . "$_FC_LOG")|$(has "FAILED-FETCH curl-rc=5 — $_FC_WHY" "$(cat "$_FC_LOG")")|$(has PWMARK "$(cat "$_FC_LOG")")"
+: > "$_FC_LOG"; rc=0
+_FC_ERR="$(KB_LOG_FILE="$_FC_LOG" fetch_board_cards https://kanban.test/api/v3 tok 8 2>&1)" || rc=$?
+eq "quiet: rc 1, and nothing on stderr or in the log" "1||" "$rc|$_FC_ERR|$(cat "$_FC_LOG")"
+unset _FC_WHY
 unset _FC_ERR _FC_PX _FC_PROXY _FC_RC _FC_SAYS
 unset -f curl
 unset _FC_LOG
@@ -1675,16 +1691,14 @@ unset _QC_CALLS _QC_ARGV
 
 # ---------------------------------------------------------------------------
 echo "== fetch_board_cards: a caller's regular-file stderr survives the fetch (card#6661) =="
-# The redirect target for curl's stderr must be a DESCRIPTOR. It was the PATH /dev/stderr,
-# which RE-OPENS the file behind the caller's stderr — and a regular-file stderr
+# Nothing in the fetch may be redirected to the PATH /dev/stderr, which RE-OPENS the file
+# behind the caller's stderr — and a regular-file stderr
 # (`kbcard list 2>run.log`, how an agent logs) is re-opened O_TRUNC, so everything written
-# before the FIRST page fetch was destroyed. Clean on a pipe and on a tty, where O_TRUNC is a
-# no-op — but that is NOT why no other case here sees it. Every one of them redirects to a
-# REGULAR file and was truncated on every call under the old code; they lost nothing only
-# because none of them WRITES to its stderr file before the first fetch. A new case that does
-# will need this same shape.
+# before the FIRST page fetch is destroyed. Clean on a pipe and on a tty, where O_TRUNC is a
+# no-op — but that is NOT why no other case here sees it: none of them WRITES to its stderr
+# file before the first fetch.
 #
-# Asserted on CONTENT and on the NUL COUNT, never on rc — the run stays rc 0 either way.
+# Asserted on CONTENT and on the NUL COUNT, never on rc, which does not change.
 # The failure is NUL-fill, not absence: the caller's next write lands at its OWN unchanged
 # offset in the now-truncated file, so the gap between what curl re-wrote and that offset
 # reads back as NUL bytes — a log of plausible length whose head is gone. A command
@@ -1693,42 +1707,43 @@ echo "== fetch_board_cards: a caller's regular-file stderr survives the fetch (c
 #
 # THE FIXTURE'S PROPORTIONS ARE LOAD-BEARING, and the NUL leg is a decoration without them:
 # the caller must write MORE before the fetch (28 bytes) than curl writes into the truncated
-# file (18), or the caller's post-fetch write lands inside what curl re-wrote and overwrites
-# it in place, leaving no hole and a NUL count of 0 in the presence of the bug. Measured both
-# ways against the reverted fix: 28-over-18 gives 10 NULs; a longer curl note gave 0.
+# file (18), or the next write lands inside what curl wrote and overwrites it in place,
+# leaving no hole and a NUL count of 0 in the presence of the bug.
 _bytes()  { wc -c < "$1" | tr -d ' '; }
 _nuls()   { tr -dc '\000' < "$1" | wc -c | tr -d ' '; }
-# A stub that also WRITES to stderr, so the same block asserts the other half of the knob's
-# contract: under KB_FETCH_LOUD curl's own diagnostic must actually reach the caller.
-_stub_loud_curl() { printf 'curl: (7) refused\n' >&2; _stub_curl_respond "$1" 200; }
+# A curl that WRITES to stderr and fails, so the same block asserts whose words reach the caller:
+# under KB_FETCH_LOUD the fetch's own line, and curl's never.
+curl() { cat >/dev/null; printf 'curl: (7) refused\n' >&2; return 7; }
 ERRLOG="$TMP/caller-stderr.log"
 
 # LOUD: the caller opens run.log ONCE (as a shell does for `2>run.log`) and writes before
 # and after the fetch — the shape a logging agent actually runs.
-curl() { _STUB_ARGS=("$@"); _stub_loud_curl '{"data":[{"id":7}],"meta":{"last_page":1,"total":1}}'; }
 {
     echo "LINE-BEFORE-1" >&2
     echo "LINE-BEFORE-2" >&2
-    KB_FETCH_LOUD=1 fetch_board_cards "https://api.example" tok 8 >/dev/null
+    KB_FETCH_LOUD=1 fetch_board_cards "https://api.example" tok 8 >/dev/null || true
     echo "LINE-AFTER" >&2
 } 2>"$ERRLOG"
-loud_exp=$'LINE-BEFORE-1\nLINE-BEFORE-2\ncurl: (7) refused\nLINE-AFTER\n'
+loud_exp="LINE-BEFORE-1
+LINE-BEFORE-2
+fetch_board_cards: page 1 read failed for board 8 (curl rc=7) — $(_kb_curl_reason 7)
+LINE-AFTER
+"
 eq "loud: the lines written BEFORE the fetch are still there" "true" \
    "$(has $'LINE-BEFORE-1\nLINE-BEFORE-2' "$(cat "$ERRLOG")")"
-eq "loud: curl's own stderr reached the caller (the knob's contract)" "true" \
+eq "loud: curl's own stderr did not reach the caller" "false" \
    "$(has 'curl: (7) refused' "$(cat "$ERRLOG")")"
 eq "loud: the log is exactly those four lines, in order" "${loud_exp}." "$(cat "$ERRLOG"; printf '.')"
 eq "loud: byte count matches that content"  "$(printf '%s' "$loud_exp" | wc -c | tr -d ' ')" "$(_bytes "$ERRLOG")"
 eq "loud: no NUL fill (a truncated-then-re-extended log)" "0" "$(_nuls "$ERRLOG")"
 
-# QUIET (the default, board-snapshot's contract): the caller's lines are equally intact AND
-# curl's stderr is still swallowed. This is the control — a "fix" that simply passed curl's
-# stderr through unconditionally would satisfy the loud legs above and red here.
+# QUIET (the default, board-snapshot's contract): the caller's lines are equally intact, and
+# the same failure adds none of its own.
 : > "$ERRLOG"
 {
     echo "LINE-BEFORE-1" >&2
     echo "LINE-BEFORE-2" >&2
-    fetch_board_cards "https://api.example" tok 8 >/dev/null
+    fetch_board_cards "https://api.example" tok 8 >/dev/null || true
     echo "LINE-AFTER" >&2
 } 2>"$ERRLOG"
 quiet_exp=$'LINE-BEFORE-1\nLINE-BEFORE-2\nLINE-AFTER\n'
@@ -1736,7 +1751,7 @@ eq "quiet: the log is exactly the caller's own three lines" "${quiet_exp}." "$(c
 eq "quiet: byte count matches that content" "$(printf '%s' "$quiet_exp" | wc -c | tr -d ' ')" "$(_bytes "$ERRLOG")"
 eq "quiet: no NUL fill"                     "0" "$(_nuls "$ERRLOG")"
 
-unset -f _stub_loud_curl _bytes _nuls
+unset -f _bytes _nuls
 unset ERRLOG loud_exp quiet_exp
 
 unset -f curl _stub_page_curl

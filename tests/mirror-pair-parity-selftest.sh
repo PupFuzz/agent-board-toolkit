@@ -1078,6 +1078,22 @@ eq "control: the mutation applied" "false" "$([[ "$RFO_MUT" == "$RFO_B" ]] && ec
 eq "control: …and the copies now disagree on a .git origin" "false" \
    "$([[ "$(_rfo "$RFO_A" 'git@github.com:acme/widget.git')" == "$(_rfo "$RFO_MUT" 'git@github.com:acme/widget.git')" ]] && echo true || echo false)"
 unset -f _rfo
-unset RFO_A RFO_B RFO_MUT _rfo_corpus _v CCB
+unset RFO_A RFO_B RFO_MUT _rfo_corpus _v
+
+# ═══════════════════════ 11 — `curl_reason`: the standalones ↔ the lib's `_kb_curl_reason` ═════
+echo "== curl_reason: the standalone copies explain every curl exit status as the lib does =="
+_cr() { ( if [[ -n "$1" ]]; then eval "$1"; else curl_reason() { _kb_curl_reason "$@"; }; fi
+          for _n in {1..137}; do curl_reason "$_n"; echo; done ); }
+CR_LIB="$(_cr "")"
+eq "witness: the lib's table was read" "true" "$(has_line 'curl: (28) the request timed out' "$CR_LIB")"
+for _f in "$PRC" "$CCB"; do
+    CR_SRC="$(_fn_src "$_f" curl_reason)"
+    eq "curl_reason in ${_f##*/} agrees with the lib" "$CR_LIB" "$(_cr "$CR_SRC")"
+done
+CR_MUT="${CR_SRC/timed out/took too long}"
+eq "control: a copy with one other reason is caught" "true|false" \
+   "$([[ "$CR_MUT" != "$CR_SRC" ]] && echo true || echo false)|$([[ "$(_cr "$CR_MUT")" == "$CR_LIB" ]] && echo true || echo false)"
+unset -f _cr
+unset CR_LIB CR_SRC CR_MUT _f CCB
 
 _summary "mirror-pair-parity-selftest"

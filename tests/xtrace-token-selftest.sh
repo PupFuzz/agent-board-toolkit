@@ -1282,7 +1282,7 @@ for mode in on off; do
     done
     echo "KB_HTTP=$KB_HTTP"
     http=direct body=""
-    kb_api_status GET /no >"$4"; row "$mode/direct-no"
+    kb_api_status GET /no >"$4.no"; row "$mode/direct-no"
     kb_api_status GET /cut >"$4"; row "$mode/direct-cut"
 done
 CHILD
@@ -1290,14 +1290,16 @@ rc=0
 bash "$TMP/status-var.sh" "$LIB" "$KB_STUB_API" "$TOK" "$TMP/direct.out" >"$TMP/sv.out" 2>"$TMP/sv.err" || rc=$?
 _x10_rows() {
     printf '%s\n' "$1/yes|200|{\"ok\":" "\"Bearer TOK\"}|$1" "$1/no|403|{\"e\":\"Bearer TOK\"}|$1" "$1/empty|204||$1" \
-        "$1/cut|000|partial Bearer TOK|$1" "KB_HTTP=untouched" "$1/direct-no|direct||$1" "$1/direct-cut|direct||$1"
+        "$1/cut|000|curl: (28) the request timed out|$1" "KB_HTTP=untouched" "$1/direct-no|direct||$1" "$1/direct-cut|direct||$1"
 }
 eq "kb_api_status_var: status, body and trace state after a 2xx, a refusal, an empty body and a failed curl" \
     "0|$(_x10_rows on; _x10_rows off)" "$rc|$(cat "$TMP/sv.out")"
 eq "kb_api_status and kb_api_status_var: no body in the trace" "false" "$(_contains "$TOK" "$TMP/sv.err")"
 eq "control: every traced call is in that trace" "4|2" \
     "$(grep -cE '^\+ kb_api_status_var http body GET /(yes|no|empty|cut)$' "$TMP/sv.err")|$(grep -cE '^\+ kb_api_status GET /(no|cut)$' "$TMP/sv.err")"
-eq "kb_api_status still prints <http>, a newline and the body" "000|partial Bearer $TOK" "$(paste -sd'|' "$TMP/direct.out")"
+eq "kb_api_status prints <http>, a newline and the body" "403|{\"e\":\"Bearer $TOK\"}|" "$(paste -sd'|' "$TMP/direct.out.no")"
+eq "…and for a failed curl 000 and the reason, without the part of the answer already read" \
+   "000|curl: (28) the request timed out" "$(paste -sd'|' "$TMP/direct.out")"
 
 unset -f _x9_leg _x10_card _x10_converted _x10_reset _x10_call _x10_rows _x10_witnessed
 unset X9_ECHO ${!X10_@} COORD_CONFIG COORD_AGENT

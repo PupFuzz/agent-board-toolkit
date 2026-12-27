@@ -549,7 +549,35 @@ AUTH_HEADER=""; [ -z "$TOKEN" ] || AUTH_HEADER="$(printf 'Authorization: Bearer 
 [ -z "$_cc_x" ] || set -x
 BODY="$TMPD/resp.json"
 
-# api <url> — ONE GitHub GET. Prints the HTTP status; leaves the response body at $BODY.
+# curl_reason <curl exit status>: why curl failed, in this tool's own words. curl's stderr is never
+# shown, because it can quote a proxy setting with its password. A mirror of the lib's
+# _kb_curl_reason, which this standalone tool may not source; keep the two in sync
+# (tests/mirror-pair-parity-selftest.sh § 11 reds when they differ).
+curl_reason() {
+  local why
+  case "$1" in
+    2)  why="curl refused an option, possibly one in ~/.curlrc" ;;
+    3)  why="the URL is malformed" ;;
+    5)  why="the proxy setting could not be parsed, or the proxy's host name could not be resolved" ;;
+    6)  why="the host name could not be resolved" ;;
+    7)  why="no connection to the host or its proxy, or an unsupported proxy type" ;;
+    18) why="the answer ended before it was complete" ;;
+    28) why="the request timed out" ;;
+    35) why="the TLS handshake failed" ;;
+    52) why="the server sent no answer" ;;
+    55) why="sending the request failed" ;;
+    56) why="receiving the answer failed, or the proxy refused the connection" ;;
+    60) why="the server's TLS certificate could not be verified" ;;
+    77) why="the CA certificate file could not be read" ;;
+    97) why="the proxy handshake failed" ;;
+    126|127) why="curl could not be run" ;;
+    *)  why="see EXIT CODES in the curl manual" ;;
+  esac
+  printf 'curl: (%s) %s' "$1" "$why"
+}
+
+# api <url> — ONE GitHub GET. Prints the HTTP status; leaves the response body at $BODY, or, when the
+# status is 000 because the request did not complete, curl_reason's text.
 # $BODY is CLEARED before the call, because on a TRANSPORT failure curl neither creates nor
 # truncates its `-o` file (measured, curl 8.5.0 / 8.18.0) and the previous call's body would
 # otherwise be reported as this call's — the same property promote-released-cards' `api()`
@@ -557,19 +585,20 @@ BODY="$TMPD/resp.json"
 # A tokenless run sends no Authorization header at all rather than an empty one (an empty
 # bearer is a 401 whose message is about the token's VALUE, not about its absence).
 api() {
-  local code
+  local code rc=0
   : > "$BODY"
   if [ -n "${TOKEN:+set}" ]; then
     code="$(curl -sS -g --retry 5 --retry-connrefused --retry-max-time 60 \
               -o "$BODY" -w '%{http_code}' -H @- \
               -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
-              "$1" <<<"$AUTH_HEADER")" || code='000'
+              "$1" <<<"$AUTH_HEADER" 2>/dev/null)" || rc=$?
   else
     code="$(curl -sS -g --retry 5 --retry-connrefused --retry-max-time 60 \
               -o "$BODY" -w '%{http_code}' \
               -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
-              "$1" </dev/null)" || code='000'
+              "$1" </dev/null 2>/dev/null)" || rc=$?
   fi
+  if [ "$rc" -ne 0 ]; then curl_reason "$rc" > "$BODY"; code='000'; fi
   printf '%s' "${code:-000}"
 }
 
@@ -615,7 +644,7 @@ fetch_pages() {
       # wrong write.
       403) UNMEASURED="$label returned HTTP 403 — EITHER the credential lacks '$perm' (grant $perm to the workflow), OR GitHub is RATE-LIMITING this run: a wide unreleased window costs one request per commit and a secondary rate limit also answers 403, which curl does not retry. If earlier reads in this run succeeded, suspect the rate limit and re-run later; if this was the first read, suspect the permission"; return 1 ;;
       404) UNMEASURED="$label returned HTTP 404 — $hint404"; return 1 ;;
-      000) UNMEASURED="$label never reached the GitHub API (transport failure)"; return 1 ;;
+      000) UNMEASURED="$label did not get an answer from the GitHub API (transport failure — $(cat "$BODY"))"; return 1 ;;
       *)   UNMEASURED="$label returned HTTP $code"; return 1 ;;
     esac
     n="$(jq -r "$path | if type == \"array\" then length else \"x\" end" < "$BODY" 2>/dev/null || echo '')"

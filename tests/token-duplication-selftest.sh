@@ -522,6 +522,35 @@ else
     echo "  skip the unreadable host env and store rows (running as root)"
 fi
 
+echo "== an env that is a folder, and a file whose folder may not be searched, are named, not absent =="
+for src in .kanban-host.env .kanban-b-board.env; do
+    reset_seat
+    printf '%s\n' "$FAKE"  > "$SEAT/.kanban-a-token"
+    printf '%s\n' "$OTHER" > "$SEAT/.kanban-shared-token"
+    mk_board a "$SEAT/.kanban-a-token"
+    mkdir "$SEAT/$src"
+    run_check
+    eq "$src is a folder → rc 0, named, no ok, no second credential" "0|true|false|false" \
+       "$RC|$(has "$SEAT/$src is a folder, not a file" "$OUT")|$(has 'runtime-check: ok' "$OUT")|$(has 'SECOND kanban credential' "$OUT")"
+    rmdir "$SEAT/$src"
+done
+if [ "$(id -u)" -ne 0 ]; then
+    reset_seat
+    printf '%s\n' "$FAKE" > "$SEAT/.kanban-a-token"
+    mkdir "$SEAT/locked"; printf '%s\n' "$OTHER" > "$SEAT/locked/tok"
+    mk_board a "$SEAT/.kanban-a-token"
+    mk_board b "$SEAT/locked/tok"
+    chmod 600 "$SEAT/locked"; run_check; chmod 700 "$SEAT/locked"
+    eq "a declared token file in a folder without search permission → rc 0, named with the cause, no ok" "0|true|false" \
+       "$RC|$(has "token file could not be read: $SEAT/locked/tok (named by $SEAT/.kanban-b-board.env), because its folder may not be searched" "$OUT")|$(has 'runtime-check: ok' "$OUT")"
+    run_check
+    eq "control: searchable again → judged, and ok" "0|true" "$RC|$(has 'per-board isolation' "$OUT")"
+    mk_board b "$SEAT/locked/absent"; run_check
+    eq "control: a token file that is only missing is not reported" "false" "$(has 'could not be read' "$OUT")"
+else
+    echo "  skip the unsearchable folder rows (running as root)"
+fi
+
 echo "== a board env that exists but cannot be read is UNKNOWN, not skipped =="
 if [ "$(id -u)" -ne 0 ]; then
     reset_seat
@@ -631,7 +660,7 @@ eq "control: the mutated glob is in NO surface (README)" "false" "$(has "$MUT_LI
 
 # ── mirror parity: the three functions runtime-check duplicates from the lib ──────────────────
 echo "== mirror parity vs bin/_kb-board-lib.sh =="
-for fn in _rc_expand_home _rc_looks_like_pasted_secret _rc_store_unread _rc_store_pointer _rc_declared_token_file; do
+for fn in _rc_expand_home _rc_looks_like_pasted_secret _rc_unread _rc_store_pointer _rc_declared_token_file; do
     _adopt_fn "$CHECK" "$fn"
 done
 # shellcheck source=/dev/null

@@ -92,7 +92,9 @@ if [ -z "$found" ]; then
     tmp="$(mktemp -d "$CACHE/.stage.XXXXXX")" || die "could not create a staging folder in $CACHE"
     trap 'rm -rf "$tmp"' EXIT
     printf '_shellcheck-pinned: no shellcheck %s on this box%s\n_shellcheck-pinned: fetching %s\n' "$want" "$rejected" "$url" >&2
-    curl -fsSL --retry 3 -o "$tmp/$tarball" "$url" || die "could not download $url"
+    # curl's own text can quote a proxy setting with its password, so only its exit status is shown.
+    curl -fsSL --retry 3 -o "$tmp/$tarball" "$url" >/dev/null 2>&1 \
+        || die "could not download $url (curl exit $?; 126 or 127 means curl could not be run, for any other see EXIT CODES in the curl manual)"
     printf '%s  %s\n' "$sha" "$tmp/$tarball" | sha256sum -c --status \
         || die "sha256 MISMATCH on $tarball — refusing to run it (pinned $sha, see $PIN)"
     tar -xJf "$tmp/$tarball" -C "$tmp" --strip-components=1 "shellcheck-v$want/shellcheck" \

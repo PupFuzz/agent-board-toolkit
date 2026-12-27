@@ -950,8 +950,7 @@ kb_read_token() {
 # --- kanban API wrappers ----------------------------------------------------
 # Both wrappers use globals KB_API + KB_TOKEN and set KB_HTTP to the status of
 # the last call. -sS (not -f) so a 4xx/5xx body is captured and the status is
-# inspectable. curl's own error text is captured too, so a transport failure is
-# logged/visible.
+# inspectable. curl's own error text is discarded: _kb_curl_reason says why it failed.
 KB_HTTP=""
 
 # kb_debug_request <method> <base> <path> <status> <start>: under KBCARD_DEBUG=1, one stderr line
@@ -1517,7 +1516,9 @@ _kb_curl_reason() {
 # refused write's body can carry `Authorization: Bearer <KB_TOKEN>` verbatim, and the log line is
 # DURABLE. The FAILED-CURL line is included because a transfer cut off mid-body (a --max-time
 # expiry) leaves the part of the body already read in $out. The mask is kb_mask_token; an empty
-# token masks nothing. curl's own stderr is rendered nowhere: see _kb_curl_reason.
+# token masks nothing. curl's own stderr is rendered nowhere: see _kb_curl_reason. With
+# `stderr = "-"` in ~/.curlrc curl writes it to stdout instead, so $out is no body at all for the
+# statuses that quote a setting (2, 5, 7), where no server ever answered: it is dropped there.
 #
 # ⛔ AND NO NON-2xx BODY IS EVER IN A TRACED WORD (card#12177). xtrace prints an assignment with
 # its value, so `out=…`, `resp=…` and `KB_API_ERR_RESP=…` each printed that echoed token under
@@ -1544,6 +1545,7 @@ kb_api() {
         local crc=$? out_shown reason
         kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"
         reason="$(_kb_curl_reason "$crc")"
+        case "$crc" in 2|5|7) out="" ;; esac
         kb_mask_token out_shown "${KB_TOKEN:-}" "${out%$'\n__HTTP__'*}"
         [[ -n "${KB_LOG_FILE:-}" ]] && echo "$(date -u +%FT%TZ) $method $path FAILED-CURL $reason${out_shown:+ — partial body: $out_shown}" >> "$KB_LOG_FILE"
         kb_xtrace_restore _kbb
@@ -1573,7 +1575,8 @@ kb_api() {
 # "<http>\n<body>" to stdout and ALWAYS returns 0, so a caller capturing the
 # output via $() can branch on the EXACT status (e.g. dl-a1's idempotent
 # 409/422 = already-registered) — a status the kb_api global can't carry across
-# a command substitution. A transport failure yields http "000".
+# a command substitution. A transport failure yields http "000", and the body is then
+# _kb_curl_reason's text, never curl's own and never the part of an answer already read.
 #
 # ITS DISCRIMINATOR IS THE STATUS LINE, NOT AN rc — deliberately, and this is the sibling
 # half of card#6680. "000" is the ONE sentinel both functions use for "the request did not
@@ -1610,9 +1613,10 @@ kb_api_status() {
     kb_xtrace_off _kbx; hdr="$(kb_auth_header "$KB_TOKEN")"; kb_xtrace_restore _kbx
     local t0="${EPOCHREALTIME:-}"
     kb_xtrace_off _kbb
-    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 <<<"$hdr")" || {
+    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>/dev/null <<<"$hdr")" || {
+        local crc=$?
         KB_HTTP="000"; kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"
-        printf '000\n%s' "$out"; kb_xtrace_restore _kbb; return 0
+        printf '000\n%s' "$(_kb_curl_reason "$crc")"; kb_xtrace_restore _kbb; return 0
     }
     KB_HTTP="${out##*__HTTP__}"
     kb_debug_request "$method" "$KB_API" "$path" "$KB_HTTP" "$t0"
@@ -2398,18 +2402,9 @@ fetch_board_cards() {
     local curl_opts=(-sS -g)
     [[ -n "${KB_CURL_MAX_TIME:-}" ]] && curl_opts+=(--max-time "$KB_CURL_MAX_TIME")
     # KB_FETCH_LOUD=1 makes a page-fetch failure observable (kbcard's list contract):
-    # curl's own -S HTTP/transport error reaches stderr instead of the default quiet
-    # /dev/null (which backs board-snapshot's fail-soft SessionStart display), and
-    # when KB_LOG_FILE is set a failure line is appended to it. Default = silent
-    # (return-code only), so board-snapshot's behavior is unchanged.
-    #
-    # The target is a DESCRIPTOR: redirecting to the PATH /dev/stderr RE-OPENS the file
-    # behind the caller's stderr, and a regular-file stderr is re-opened O_TRUNC —
-    # destroying everything the caller logged before the first page fetch. fd 9 is the
-    # quiet sink, opened on the loop below; bash saves and restores a caller's own fd 9
-    # around that redirect, so the number cannot collide with one.
-    local errfd=9
-    [[ -n "${KB_FETCH_LOUD:-}" ]] && errfd=2
+    # a line on stderr says which page failed and why, and when KB_LOG_FILE is set a
+    # failure line is appended to it. Default = silent (return-code only), which backs
+    # board-snapshot's fail-soft SessionStart display.
     # THE RENDERABLE BASE, resolved ONCE for the whole scan (card#7500). Every failure line
     # below goes to $KB_LOG_FILE, which is DURABLE — a password in it outlives the run — and
     # an api_base is allowed to carry userinfo. The two prefixes differ only in that mask;
@@ -2434,13 +2429,14 @@ fetch_board_cards() {
         # portable (no /dev/fd process-sub dependency that breaks native mingw64 curl, #34).
         resp="$(curl "${curl_opts[@]}" -H @- -H "Accept: application/json" \
                 -w $'\n__HTTP__%{http_code}' \
-                "$url" 2>&"$errfd" <<<"$hdr")" || {
+                "$url" 2>/dev/null <<<"$hdr")" || {
             rc=$?
             kb_debug_request GET "$api" "$qs" 000 "$t0"
             if [[ -n "${KB_FETCH_LOUD:-}" ]]; then
-                echo "fetch_board_cards: page $page read failed for board $board (curl rc=$rc)" >&2
+                local reason; reason="$(_kb_curl_reason "$rc")"
+                echo "fetch_board_cards: page $page read failed for board $board (curl rc=$rc) — $reason" >&2
                 [[ -n "${KB_LOG_FILE:-}" ]] && \
-                    echo "$(date -u +%FT%TZ) GET $url_shown FAILED-FETCH curl-rc=$rc" >> "$KB_LOG_FILE"
+                    echo "$(date -u +%FT%TZ) GET $url_shown FAILED-FETCH curl-rc=$rc — $reason" >> "$KB_LOG_FILE"
             fi
             [[ "$page" -eq 1 ]] && return 1
             return 2
@@ -2586,7 +2582,7 @@ fetch_board_cards() {
             return 2
         fi
         page=$((page + 1))
-    done 9>/dev/null
+    done
     out="$(printf '%s\n' "$pages" | jq -c -s "$dedup" 2>/dev/null)"
     read_n="$(printf '%s' "$out" | jq 'length' 2>/dev/null)"
     # The census compares DISTINCT rows against page 1's meta.total, and any shortfall is rc 4.

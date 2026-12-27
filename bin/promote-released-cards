@@ -839,13 +839,40 @@ RC_UNVERIFIED=3
 # die with it, and the PATCH caller discards stdout.
 #   $API_BODY_FILE  curl's `-o` target, i.e. the response body verbatim.
 #   $API_ERR_FILE   line 1 = the HTTP status of the last api() call, or `000` meaning NO answer was
-#                   read at all; lines 2+ = that answer's body. Written on the FAILURE path only, and
-#                   read only through resp_detail below.
+#                   read at all; lines 2+ = that answer's body, or after `000` curl_reason's text.
+#                   Written on the FAILURE path only, and read only through resp_detail below.
 API_BODY_FILE="$(mktemp "${TMPDIR:-/tmp}/promote-api-body.XXXXXX")" \
   || die "cannot create a temporary file for the api response body"
 API_ERR_FILE="$(mktemp "${TMPDIR:-/tmp}/promote-api-detail.XXXXXX")" \
   || die "cannot create a temporary file for the api failure detail"
 trap 'rm -f "$API_BODY_FILE" "$API_ERR_FILE"' EXIT
+
+# curl_reason <curl exit status>: why curl failed, in this tool's own words. curl's stderr is never
+# shown, because it can quote a proxy setting with its password. A mirror of the lib's
+# _kb_curl_reason, which this standalone tool may not source; keep the two in sync
+# (tests/mirror-pair-parity-selftest.sh § 11 reds when they differ).
+curl_reason() {
+  local why
+  case "$1" in
+    2)  why="curl refused an option, possibly one in ~/.curlrc" ;;
+    3)  why="the URL is malformed" ;;
+    5)  why="the proxy setting could not be parsed, or the proxy's host name could not be resolved" ;;
+    6)  why="the host name could not be resolved" ;;
+    7)  why="no connection to the host or its proxy, or an unsupported proxy type" ;;
+    18) why="the answer ended before it was complete" ;;
+    28) why="the request timed out" ;;
+    35) why="the TLS handshake failed" ;;
+    52) why="the server sent no answer" ;;
+    55) why="sending the request failed" ;;
+    56) why="receiving the answer failed, or the proxy refused the connection" ;;
+    60) why="the server's TLS certificate could not be verified" ;;
+    77) why="the CA certificate file could not be read" ;;
+    97) why="the proxy handshake failed" ;;
+    126|127) why="curl could not be run" ;;
+    *)  why="see EXIT CODES in the curl manual" ;;
+  esac
+  printf 'curl: (%s) %s' "$1" "$why"
+}
 
 # api — the one request seam. Prints the response body on stdout and returns 0 when the call SUCCEEDED;
 # on any failure prints nothing on stdout, records the status and the server's own body in
@@ -871,10 +898,10 @@ api() {
   status="$(curl -sS -g --retry 5 --retry-connrefused --retry-max-time 60 \
                  -o "$API_BODY_FILE" -w '%{http_code}' \
                  -H @- -H "Accept: application/json" "$@" \
-                 <<<"$AUTH_HEADER")" || rc=$?
-  # THE REQUEST DID NOT COMPLETE: curl's own rc is returned and its message is already on stderr. For a
-  # WRITE the outcome is unknown, not "nothing was written".
-  if [ "$rc" -ne 0 ]; then printf '000\n' > "$API_ERR_FILE"; return "$rc"; fi
+                 <<<"$AUTH_HEADER" 2>/dev/null)" || rc=$?
+  # THE REQUEST DID NOT COMPLETE: curl's own rc is returned. For a WRITE the outcome is unknown, not
+  # "nothing was written".
+  if [ "$rc" -ne 0 ]; then { printf '000\n'; curl_reason "$rc"; } > "$API_ERR_FILE"; return "$rc"; fi
   case "$status" in
     [123]??) cat "$API_BODY_FILE"; return 0 ;;
   esac
@@ -915,7 +942,7 @@ resp_detail() {
   elif [ -z "$all" ]; then
     said='no HTTP outcome was recorded for this call'
   elif status="${all%%$'\n'*}"; [ "$status" = "000" ]; then
-    said='the request DID NOT COMPLETE, so no HTTP status came back at all and whether the server received it is UNKNOWN (curl reported the transport error above)'
+    said="the request DID NOT COMPLETE, so no HTTP status came back at all and whether the server received it is UNKNOWN (${all#*$'\n'})"
   else
     # A file holding ONLY the status line leaves status == all, i.e. the server sent no body.
     if [ "$status" = "$all" ]; then body=""; else body="${all#*$'\n'}"; fi
