@@ -457,23 +457,70 @@ run_check
 eq "control: with the real sha256sum the same seat reds" "1" "$RC"
 
 echo "== a token file that cannot be read is named as the cause, not sha256sum =="
-# A directory passes -r and -s and cannot be read. mawk fails on one and gawk skips it with a
-# warning, so the shim gives every host mawk's answer.
 reset_seat
 printf '%s\n' "$FAKE" > "$SEAT/.kanban-a-token"
 mkdir "$SEAT/tokdir"
 mk_board a "$SEAT/.kanban-a-token"
 mk_board b "$SEAT/tokdir"
-mkdir -p "$TMP/stub-awk"
-printf '#!/bin/sh\n[ ! -d /dev/fd/0 ] || exit 2\nexec %s "$@"\n' "$(command -v awk)" > "$TMP/stub-awk/awk"
-chmod +x "$TMP/stub-awk/awk"
-STUB_PATH="$TMP/stub-awk:" run_check --quiet
-eq "unreadable token file → rc 0, UNKNOWN, the file named" "0|true|true" \
-   "$RC|$(has "token file could not be read: $SEAT/tokdir (named by $SEAT/.kanban-b-board.env)" "$OUT")|$(has 'CANNOT BE VERIFIED' "$OUT")"
-eq "  …and sha256sum is not blamed"          "false" "$(has 'sha256sum' "$OUT")"
-rmdir "$SEAT/tokdir"; printf '%s\n' "$OTHER" > "$SEAT/tokdir"
-STUB_PATH="$TMP/stub-awk:" run_check
+# A folder passes -r and -s; gawk skips one with a warning and mawk fails on it.
+for awk_bin in gawk mawk; do
+    command -v "$awk_bin" >/dev/null 2>&1 || { echo "  skip the folder rows under $awk_bin (not installed)"; continue; }
+    mkdir -p "$TMP/stub-$awk_bin"; ln -sf "$(command -v "$awk_bin")" "$TMP/stub-$awk_bin/awk"
+    STUB_PATH="$TMP/stub-$awk_bin:" run_check
+    eq "$awk_bin: a token path that is a folder → rc 0, UNKNOWN, named, no ok about the tokens" "0|true|true|false" \
+       "$RC|$(has "token file could not be read: $SEAT/tokdir (named by $SEAT/.kanban-b-board.env), which is a folder" "$OUT")|$(has 'CANNOT BE VERIFIED' "$OUT")|$(has 'runtime-check: ok' "$OUT")"
+    eq "$awk_bin:   …and sha256sum is not blamed" "false" "$(has 'sha256sum' "$OUT")"
+done
+mk_board a "$SEAT/tokdir"; rm "$SEAT/.kanban-a-token"
+run_check --quiet
+eq "a folder as the ONLY token path → named, no ok" "0|true|false" "$RC|$(has 'which is a folder' "$OUT")|$(has 'runtime-check: ok' "$OUT")"
+printf '%s\n' "$FAKE" > "$SEAT/.kanban-a-token"
+mk_board a "$SEAT/.kanban-a-token"
+printf '%s\n' "$FAKE" > "$SEAT/.kanban-c-token"
+run_check
+eq "two files with one credential beside it are still a duplicate" "1|true" "$RC|$(has 'DUPLICATE kanban token' "$OUT")"
+rm "$SEAT/.kanban-c-token"; rmdir "$SEAT/tokdir"; printf '%s\n' "$OTHER" > "$SEAT/tokdir"
+run_check
 eq "control: a real file in its place → judged, and ok" "0|true" "$RC|$(has 'per-board isolation' "$OUT")"
+# The read fails after the permission probe passed, as an I/O error does.
+mkdir -p "$TMP/stub-awk"
+printf '#!/bin/sh\n[ ! /dev/fd/0 -ef "%s" ] || exit 2\nexec %s "$@"\n' "$SEAT/tokdir" "$(command -v awk)" > "$TMP/stub-awk/awk"
+chmod +x "$TMP/stub-awk/awk"
+STUB_PATH="$TMP/stub-awk:" run_check
+eq "a file whose read fails → rc 0, UNKNOWN, the file named, sha256sum not blamed" "0|true|true|false" \
+   "$RC|$(has "token file could not be read: $SEAT/tokdir (named by $SEAT/.kanban-b-board.env)" "$OUT")|$(has 'CANNOT BE VERIFIED' "$OUT")|$(has 'sha256sum' "$OUT")"
+if [ "$(id -u)" -ne 0 ]; then
+    chmod 000 "$SEAT/tokdir"; run_check; chmod 600 "$SEAT/tokdir"
+    eq "a declared token file without read permission → named, no ok" "0|true|false" \
+       "$RC|$(has "token file could not be read: $SEAT/tokdir" "$OUT")|$(has 'runtime-check: ok' "$OUT")"
+else
+    echo "  skip the unreadable token file row (running as root)"
+fi
+
+echo "== a host env or a store that cannot be read: what it declares is not called undeclared =="
+if [ "$(id -u)" -ne 0 ]; then
+    for src in .kanban-host.env .config/coord/credentials.ini; do
+        reset_seat
+        printf '%s\n' "$FAKE" > "$SEAT/.kanban-a-token"
+        printf '%s\n' "$OTHER" > "$SEAT/.kanban-shared-token"
+        mk_board a "$SEAT/.kanban-a-token"
+        mk_board b
+        if [ "$src" = .kanban-host.env ]; then printf 'export KBCARD_TOKEN_FILE="%s"\n' "$SEAT/.kanban-shared-token" > "$SEAT/$src"
+        else mk_store "$SEAT/.kanban-shared-token"; fi
+        run_check
+        eq "control: $src readable → ok" "0|true" "$RC|$(has 'per-board isolation' "$OUT")"
+        chmod 000 "$SEAT/$src"; run_check --quiet
+        eq "$src unreadable → rc 0, named, its token file not called a second credential" "0|true|false" \
+           "$RC|$(has "$SEAT/$src exists but is not readable" "$OUT")|$(has 'SECOND kanban credential' "$OUT")"
+        run_check
+        eq "  …and no ok" "false" "$(has 'runtime-check: ok' "$OUT")"
+        printf '%s\n' "$FAKE" > "$SEAT/.kanban-shared-token"; run_check
+        eq "  …and a duplicate is still a duplicate" "1|true" "$RC|$(has 'DUPLICATE kanban token' "$OUT")"
+        chmod 600 "$SEAT/$src"
+    done
+else
+    echo "  skip the unreadable host env and store rows (running as root)"
+fi
 
 echo "== a board env that exists but cannot be read is UNKNOWN, not skipped =="
 if [ "$(id -u)" -ne 0 ]; then
@@ -584,7 +631,7 @@ eq "control: the mutated glob is in NO surface (README)" "false" "$(has "$MUT_LI
 
 # ── mirror parity: the three functions runtime-check duplicates from the lib ──────────────────
 echo "== mirror parity vs bin/_kb-board-lib.sh =="
-for fn in _rc_expand_home _rc_looks_like_pasted_secret _rc_store_pointer _rc_declared_token_file; do
+for fn in _rc_expand_home _rc_looks_like_pasted_secret _rc_store_unread _rc_store_pointer _rc_declared_token_file; do
     _adopt_fn "$CHECK" "$fn"
 done
 # shellcheck source=/dev/null
@@ -651,10 +698,19 @@ if [ "$(id -u)" -ne 0 ]; then
     kb_coord_store_token_file >/dev/null 2>&1 || lrc=$?
     _rc_store_pointer >/dev/null 2>&1 || rrc=$?
     eq "store rung agrees on an unreadable store (rc)" "2|2" "$lrc|$rrc"
-    chmod 600 "$STORE"
+    chmod 600 "$STORE"; chmod 000 "${STORE%/*}"
+    n_store=$((n_store + 1)); lrc=0; rrc=0
+    kb_coord_store_token_file >/dev/null 2>&1 || lrc=$?
+    _rc_store_pointer >/dev/null 2>&1 || rrc=$?
+    chmod 700 "${STORE%/*}"
+    eq "store rung agrees on a store in a folder that may not be searched (rc)" "2|2" "$lrc|$rrc"
 else
-    echo "  skip unreadable-store parity row (running as root)"
+    echo "  skip unreadable-store parity rows (running as root)"
 fi
+n_store=$((n_store + 1)); lrc=0; rrc=0
+COORD_CREDENTIALS="$TMP" kb_coord_store_token_file >/dev/null 2>&1 || lrc=$?
+COORD_CREDENTIALS="$TMP" _rc_store_pointer >/dev/null 2>&1 || rrc=$?
+eq "store rung agrees on a store path that is a folder (rc)" "2|2" "$lrc|$rrc"
 
 echo "-- _rc_declared_token_file vs kb_board_env_get --"
 printf 'export KB_BOARD_ID=7\nexport KBCARD_TOKEN_FILE="%s"\n' "$TMP/store.token" > "$SEAT/.kanban-p-board.env"

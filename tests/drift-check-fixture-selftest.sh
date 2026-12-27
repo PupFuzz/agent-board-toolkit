@@ -280,6 +280,23 @@ if [[ "$(id -u)" -ne 0 ]]; then
     chmod 644 "$UNR/bin/_kb-board-lib.sh"
     _run "$UNR"
     eq "control: readable again: rc 0" "0" "$RC"
+    # Drift is in place throughout, so an OK here is a wrong answer and not a lucky one.
+    printf '\n# fixture divergence\n' >> "$UNR/bin/_kb-board-lib.sh"
+    for mode in 000 300 600; do
+        chmod "$mode" "$UNR/bin"; _run "$UNR"; chmod 755 "$UNR/bin"
+        eq "bin/ at mode $mode: rc 2, the folder named, no OK" "2|true|" \
+           "$RC|$(has "ERROR  the folder $UNR/bin could not be listed" "$ERR")|$OUT"
+    done
+    chmod 600 "$UNR"; _run "$UNR"; chmod 755 "$UNR"
+    eq "a repo folder that may not be searched: rc 2, named, no OK" "2|true|" \
+       "$RC|$(has "ERROR  the folder $UNR may not be searched" "$ERR")|$OUT"
+    _run "$UNR"
+    eq "control: all readable again: the drift is reported, rc 1" "1|true" "$RC|$(has "DRIFT  bin/_kb-board-lib.sh" "$ERR")"
+    chmod 600 "$NOVER/bin"
+    rc=0; "$DRIFT" "$NOVER" "$REC" >"$TMP/o" 2>"$TMP/stderr" || rc=$?
+    chmod 755 "$NOVER/bin"
+    eq "a toolkit bin/ that may not be searched: rc 2, named, no OK" "2|true|" \
+       "$rc|$(has "ERROR  the folder $NOVER/bin may not be searched" "$(cat "$TMP/stderr")")|$(cat "$TMP/o")"
     chmod 000 "$REC/.agent-board-toolkit-version"
     _run "$REC"
     eq "unreadable recorded version: rc 2, the file named" "2|true" \

@@ -392,7 +392,15 @@ kb_coord_store_token_file() {
       # framework at all must not be told about a store it does not have, and its refusal has to
       # read exactly as it did before this rung existed. PRESENT-BUT-UNREADABLE is NOT absence —
       # it is a fault hiding a credential the operator believes is configured — so it says so.
-      [[ -e "$store" ]] || return 1
+      if [[ ! -e "$store" ]]; then
+          [[ -d "${store%/*}" && ! -x "${store%/*}" ]] || return 1
+          echo "$(_kb_prog): the coord credential store $store could not be looked up, because its folder may not be searched, so its [kanban] api_token_file (if any) was not consulted" >&2
+          return 2
+      fi
+      if [[ -d "$store" ]]; then
+          echo "$(_kb_prog): the coord credential store $store is a folder, not a file, so no [kanban] api_token_file was read" >&2
+          return 2
+      fi
       if [[ ! -r "$store" ]]; then
           echo "$(_kb_prog): the coord credential store $store exists but is not readable, so its [kanban] api_token_file (if any) was not consulted" >&2
           return 2
@@ -1391,6 +1399,34 @@ kb_require_https_host() {
 # variable redefine what "the request never completed" means, up to and including 0.
 KB_API_RC_TRANSPORT=7
 
+# _kb_curl_reason <curl exit status>: why curl failed, on stdout, in this lib's own words.
+# ⛔ NOT CURL'S STDERR, masked or not. curl quotes its configuration there: with
+# http_proxy='user:PW/x@host' it prints the whole setting ("Unsupported proxy syntax in '…'"), and
+# with 'http://PW/x@host' it takes the password for a host name ("Could not resolve proxy: PW"),
+# where no mask can know it. A `verbose` in ~/.curlrc adds the request's Authorization header.
+_kb_curl_reason() {
+    local why
+    case "$1" in
+        2)  why="curl refused an option, possibly one in ~/.curlrc" ;;
+        3)  why="the URL is malformed" ;;
+        5)  why="the proxy setting could not be parsed, or the proxy's host name could not be resolved" ;;
+        6)  why="the host name could not be resolved" ;;
+        7)  why="no connection to the host or its proxy, or an unsupported proxy type" ;;
+        18) why="the answer ended before it was complete" ;;
+        28) why="the request timed out" ;;
+        35) why="the TLS handshake failed" ;;
+        52) why="the server sent no answer" ;;
+        55) why="sending the request failed" ;;
+        56) why="receiving the answer failed, or the proxy refused the connection" ;;
+        60) why="the server's TLS certificate could not be verified" ;;
+        77) why="the CA certificate file could not be read" ;;
+        97) why="the proxy handshake failed" ;;
+        126|127) why="curl could not be run" ;;
+        *)  why="see EXIT CODES in the curl manual" ;;
+    esac
+    printf 'curl: (%s) %s' "$1" "$why"
+}
+
 # kb_api <method> <path> [body]: fail-closed. Prints the response body on a 2xx and
 # returns 0; on any failure prints a diagnostic to stderr and returns non-zero with NO
 # body on stdout.
@@ -1480,8 +1516,8 @@ KB_API_RC_TRANSPORT=7
 # request's own headers into its error page (measured, card#9301 — see kb_render_refusal), so a
 # refused write's body can carry `Authorization: Bearer <KB_TOKEN>` verbatim, and the log line is
 # DURABLE. The FAILED-CURL line is included because a transfer cut off mid-body (a --max-time
-# expiry) leaves the part of the body already read in $out beside curl's error text. The mask is
-# kb_mask_token; an empty token masks nothing.
+# expiry) leaves the part of the body already read in $out. The mask is kb_mask_token; an empty
+# token masks nothing. curl's own stderr is rendered nowhere: see _kb_curl_reason.
 #
 # ⛔ AND NO NON-2xx BODY IS EVER IN A TRACED WORD (card#12177). xtrace prints an assignment with
 # its value, so `out=…`, `resp=…` and `KB_API_ERR_RESP=…` each printed that echoed token under
@@ -1504,24 +1540,12 @@ kb_api() {
     kb_xtrace_off _kbx; hdr="$(kb_auth_header "$KB_TOKEN")"; kb_xtrace_restore _kbx
     local t0="${EPOCHREALTIME:-}" _kbb
     kb_xtrace_off _kbb
-    # A failed curl's stderr is appended after a marker, so that its reason can be told from the
-    # part of a body that arrived before the failure.
-    out="$( exec 3>&1; crc=0
-            err="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>&1 >&3 3>&- <<<"$hdr")" || crc=$?
-            [[ "$crc" -eq 0 ]] || printf '\n__CURLERR__\n%s' "$err"
-            exit "$crc" )" || {
-        local crc=$? out_shown err line reason
+    out="$(curl "${args[@]}" -H @- -w $'\n__HTTP__%{http_code}' "$KB_API$path" 2>/dev/null <<<"$hdr")" || {
+        local crc=$? out_shown reason
         kb_debug_request "$method" "$KB_API" "$path" 000 "$t0"
-        err="${out##*$'\n__CURLERR__\n'}"; out="${out%$'\n__CURLERR__\n'*}$err"
-        kb_mask_token out_shown "${KB_TOKEN:-}" "$out"
-        # Only curl's own `curl: (N) …` line: a `verbose` in ~/.curlrc puts the request's
-        # Authorization header on the same stream.
-        reason="curl exited $crc"
-        while IFS= read -r line; do
-            [[ "$line" != 'curl: ('* ]] || { reason="$line"; break; }
-        done <<<"$err"
-        kb_mask_token reason "${KB_TOKEN:-}" "$reason"
-        [[ -n "${KB_LOG_FILE:-}" ]] && echo "$(date -u +%FT%TZ) $method $path FAILED-CURL $out_shown" >> "$KB_LOG_FILE"
+        reason="$(_kb_curl_reason "$crc")"
+        kb_mask_token out_shown "${KB_TOKEN:-}" "${out%$'\n__HTTP__'*}"
+        [[ -n "${KB_LOG_FILE:-}" ]] && echo "$(date -u +%FT%TZ) $method $path FAILED-CURL $reason${out_shown:+ — partial body: $out_shown}" >> "$KB_LOG_FILE"
         kb_xtrace_restore _kbb
         echo "$(_kb_prog): curl failed on $method $path: $reason" >&2
         # NOT rc 1 — nothing was read here, while rc 1 below means the server answered.

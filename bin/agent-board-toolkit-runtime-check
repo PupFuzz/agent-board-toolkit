@@ -26,7 +26,8 @@
 # which is what the lib's kb_token_file_read hands every one of them — is a copy that is redundant
 # today — FAIL. A readable token file no board resolves is a second live credential — WARN,
 # because its innocent twin is a supported install (docs/INSTALL.md §3b owns all three outcomes;
-# the reasoning for the split is at the arm itself in this file).
+# the reasoning for the split is at the arm itself in this file). A source, or a token file a source
+# names, that exists and cannot be read — WARN, and then neither `ok` nor a second credential.
 #
 # ITS POPULATION IS EVERY DECLARED SOURCE PLUS THE LITERAL GLOB `~/.kanban-*-token`, and the
 # second half is not a widening for its own sake: an install that moves onto the store's pointer
@@ -384,6 +385,15 @@ _rc_looks_like_pasted_secret() {
     [[ ${#v} -ge 24 && "$v" != *.* ]]
 }
 
+# _rc_store_unread <store> — why the credential store cannot be read, on stdout; rc 1 when it can
+# be, or is absent. The same three cases kb_coord_store_token_file refuses.
+_rc_store_unread() {
+    if [[ -d "$1" ]]; then printf 'is a folder, not a file'
+    elif [[ -e "$1" ]]; then [[ ! -r "$1" ]] && printf 'exists but is not readable'
+    else [[ -d "${1%/*}" && ! -x "${1%/*}" ]] && printf 'could not be looked up, because its folder may not be searched'
+    fi
+}
+
 # _rc_store_pointer — the token file the coord credential store POINTS AT, on stdout; rc 1 with
 # nothing on stdout when the store declares nothing this rung would act on. Mirror of the lib's
 # kb_coord_store_token_file MINUS its messages: the lib speaks for itself at every tool's use
@@ -396,8 +406,8 @@ _rc_store_pointer() {
     # does not source the lib, so it suspends xtrace itself.
     ( { set +x; } 2>/dev/null
       local store="${COORD_CREDENTIALS:-$HOME/.config/coord/credentials.ini}"
+      ! _rc_store_unread "$store" >/dev/null || return 2
       [[ -e "$store" ]] || return 1
-      [[ -r "$store" ]] || return 2
       local parsed verdict ptr
       parsed="$(awk -v sec='kanban' -v want='api_token_file' -v inl='api_token' '
           function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
@@ -577,6 +587,11 @@ _rc_add_source() {
         return 0
     fi
     p="$raw"
+    if [[ -d "$p" || ( -e "$p" && ! -r "$p" ) ]]; then
+        rc_unread=$((rc_unread + 1))
+        warn "a kanban token file could not be read: $p (named by $lbl)$([[ ! -d "$p" ]] || printf ', which is a folder') — so which token that source stands for CANNOT BE VERIFIED (UNKNOWN, not ok)"
+        return 0
+    fi
     # Only a file with content is a credential this seat CARRIES. A declaration naming a missing
     # or empty file is a misconfiguration the tools themselves refuse at use time ("token file
     # unreadable"); it is not a second token, and re-reporting it here would be a second voice on
@@ -599,8 +614,10 @@ rc_store_file="${COORD_CREDENTIALS:-$HOME/.config/coord/credentials.ini}"
 case $- in *x*) _rc_px=x; set +x ;; *) _rc_px= ;; esac
 rc_amb="${KBCARD_TOKEN_FILE:-}"
 rc_host_tok="$(_rc_declared_token_file "$rc_host_env" || true)"
-if [ -e "$rc_store_file" ] && [ ! -r "$rc_store_file" ]; then
-    warn "the coord credential store $rc_store_file exists but is not readable, so whether it points at a SECOND kanban token could not be judged (UNKNOWN, not ok)"
+rc_unread=0                # sources, and the token files they name, that exist and could not be read
+if rc_store_why="$(_rc_store_unread "$rc_store_file")"; then
+    rc_unread=$((rc_unread + 1))
+    warn "the coord credential store $rc_store_file $rc_store_why, so whether it points at a SECOND kanban token could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
 fi
 rc_store_tok="$(_rc_store_pointer || true)"
 
@@ -608,7 +625,6 @@ _rc_add_source "the KBCARD_TOKEN_FILE exported into this process's environment" 
 _rc_add_source "$rc_host_env" "$rc_host_tok"
 
 rc_boards=0
-rc_unread=0                # board envs that exist and could not be read
 for envf in "$HOME"/.kanban-*-board.env; do
     [ -e "$envf" ] || continue          # literal glob when none match
     rc_boards=$((rc_boards + 1))
@@ -633,6 +649,10 @@ for envf in "$HOME"/.kanban-*-board.env; do
     fi
 done
 
+if [ "$rc_boards" -gt 0 ] && [ -e "$rc_host_env" ] && [ ! -r "$rc_host_env" ]; then
+    rc_unread=$((rc_unread + 1))
+    warn "the host env $rc_host_env exists but is not readable, so which kanban token it declares for this seat's boards could not be judged (UNKNOWN, not ok); do not delete a token file on this check's word until it is"
+fi
 _rc_add_source "the coord credential store's [kanban] api_token_file pointer" "$rc_store_tok"
 [ -z "$_rc_px" ] || set -x
 
@@ -749,7 +769,7 @@ elif [ "${#TOK_PATHS[@]}" -ge 1 ]; then
         # ignore this tool. Reported, never gated — canon #21's three-way test, of which this
         # clears none. `runtime-check: ⚠` is the same channel the incomplete-install finding uses,
         # which is likewise definite and likewise non-blocking.
-        # It claims that NO board resolves the file, which an unreadable board env leaves unknown.
+        # It claims that NO board resolves the file, which a source that could not be read leaves unknown.
         for tp in "${TOK_PATHS[@]}"; do
             [ "$rc_unread" -eq 0 ] || break
             [ -n "${TOK_USED[$tp]:-}" ] && continue

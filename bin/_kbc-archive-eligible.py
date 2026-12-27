@@ -125,6 +125,7 @@ def main() -> int:
         checked = terminal[:_MAX_DETAIL]
         eligible: list = []
         unread: list = []   # one reason per card held only because GitHub gave no answer
+        held: list = []     # may_archive's reason for each other card it holds
         for card in checked:
             resolve = lib.make_github_state_resolver(kc, card, cfg_repo)
             try:
@@ -142,6 +143,8 @@ def main() -> int:
                     f"— {reason}")
             elif resolve.read_error:   # the gate stops at the source that holds the card
                 unread.append(resolve.read_error)
+            else:
+                held.append(f"#{card.get('id')}: {reason}")
 
         print(f"\n[ARCHIVE-ELIGIBLE] board {bc.get('board_id')} ({key}): "
               f"{len(terminal)} done card(s) not yet archived")
@@ -155,8 +158,8 @@ def main() -> int:
         if unread:
             print(f"    (GitHub could not be read for {len(unread)} of them, so whether those "
                   f"are safe to archive is unknown — first error: {unread[0]})")
-        elif not eligible:
-            print("    (none of the sample — a live source with no surviving twin holds them)")
+        elif held and not eligible:
+            print(f"    (none of the sample — first reason: {held[0]})")
         if len(terminal) > len(checked):
             print(f"  … {len(terminal) - len(checked)} more done card(s) not checked here — "
                   f"run `kbcard --board {key} archive --task <id>` to gate + tidy the backlog")

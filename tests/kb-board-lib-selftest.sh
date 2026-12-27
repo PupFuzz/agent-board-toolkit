@@ -409,8 +409,16 @@ else
     eq "  and says the store was not consulted"       "true" "$(has 'is not readable' "$msg")"
     eq "  and that is the ONE message"                "1|false" \
        "$(grep -c . <<<"$msg")|$(has 'no token file is declared' "$msg")"
+    chmod 600 "$DEFAULT_STORE"; chmod 000 "${DEFAULT_STORE%/*}"
+    rc=0; msg="$(kb_coord_store_token_file 2>&1)" || rc=$?
+    chmod 700 "${DEFAULT_STORE%/*}"
+    eq "a store in a folder that may not be searched: rc 2, not absent" "2|true" "$rc|$(has 'may not be searched' "$msg")"
 fi
 chmod 600 "$DEFAULT_STORE"
+rc=0; msg="$(COORD_CREDENTIALS="$TMP" kb_coord_store_token_file 2>&1)" || rc=$?
+eq "COORD_CREDENTIALS naming a folder: rc 2, and says so" "2|true" "$rc|$(has "$TMP is a folder" "$msg")"
+rc=0; msg="$(COORD_CREDENTIALS="$TMP" kb_declared_token_file x "" 2>&1)" || rc=$?
+eq "  and nothing says none is declared"             "1|false" "$rc|$(has 'no token file is declared' "$msg")"
 reset_env
 
 # ---------------------------------------------------------------------------
@@ -1494,7 +1502,7 @@ unset _ET_TOK _ET_LOG _ET_ERR _ET_SEEN
 
 echo "== kb_api: a transport failure's partial body is masked in the FAILED-CURL line (card#9777) =="
 # A transfer cut off mid-body (a --max-time expiry) leaves the part already read in kb_api's
-# capture beside curl's error text, and that capture is the FAILED-CURL log line.
+# capture, and that capture is in the FAILED-CURL log line.
 reset_env
 KB_API="https://kanban.test/api/v3"; KB_TOKEN="kbapi-partial-token-9777-abcdef"
 _FC_LOG="$TMP/kbapi-failed-curl.log"; : > "$_FC_LOG"
@@ -1502,32 +1510,59 @@ curl() { local h; h="$(cat)"; printf '{"debug":"%s' "$h"; echo 'curl: (28) Opera
 rc=0; KB_LOG_FILE="$_FC_LOG" kb_api GET /tasks/1.json >/dev/null 2>&1 || rc=$?
 eq "FAILED-CURL: rc \$KB_API_RC_TRANSPORT, the line written with the partial body masked" \
    "$KB_API_RC_TRANSPORT|true|true" \
-   "$rc|$(has 'GET /tasks/1.json FAILED-CURL {"debug":"Authorization: Bearer ***' "$(cat "$_FC_LOG")")|$(has 'Operation timed out' "$(cat "$_FC_LOG")")"
+   "$rc|$(has 'GET /tasks/1.json FAILED-CURL curl: (28) the request timed out — partial body: {"debug":"Authorization: Bearer ***' "$(cat "$_FC_LOG")")|$(has 'timed out' "$(cat "$_FC_LOG")")"
 eq "FAILED-CURL: the token is NOT in the durable log" "false" "$(has "$KB_TOKEN" "$(cat "$_FC_LOG")")"
 
-echo "== kb_api: curl's reason for a transport failure is on stderr, and nothing else it wrote =="
+echo "== kb_api: a transport failure is explained in the lib's words, and none of curl's reach any stream =="
 # The stub writes all that a real curl can put on either stream: part of a body, holding a line
-# shaped like curl's own, then a ~/.curlrc `verbose` trace of the request, then the reason.
+# shaped like curl's own, then a ~/.curlrc `verbose` trace of the request, then the reason; or,
+# when curl is killed, no stderr at all.
 curl() {
     local h; h="$(cat)"
     printf '{"debug":"%s"}\ncurl: (99) BODYMARK\n' "$h"
-    printf '* Trying\n> %s\ncurl: (28) Operation timed out for %s at https://u:PWMARK@h.test/x\nMore details\n' "$h" "$KB_TOKEN" >&2
-    return 28
+    [[ -z "$_FC_SAYS" ]] || printf '* Trying\n> %s\n%s\n' "$h" "$_FC_SAYS" >&2
+    return "$_FC_RC"
 }
-for _FC_SINK in "" "$_FC_LOG"; do
-    rc=0; _FC_ERR="$(KB_LOG_FILE="$_FC_SINK" kb_api GET /tasks/1.json 2>&1 >/dev/null)" || rc=$?
-    eq "log file '$_FC_SINK': one line, with curl's reason masked" \
-       "$KB_API_RC_TRANSPORT|$(_kb_prog): curl failed on GET /tasks/1.json: curl: (28) Operation timed out for *** at https://***@h.test/…" "$rc|$_FC_ERR"
-done
-_FC_ERR="$( { set -x; KB_LOG_FILE="" kb_api GET /tasks/1.json; } 2>&1 || true)"
-eq "under bash -x: the reason is there; token, header and body are not" "true|false|false|false|false" \
-   "$(has 'curl: (28) Operation timed out' "$_FC_ERR")|$(has "$KB_TOKEN" "$_FC_ERR")|$(has 'Authorization' "$_FC_ERR")|$(has BODYMARK "$_FC_ERR")|$(has PWMARK "$_FC_ERR")"
-curl() { cat >/dev/null; echo 'curl: option --nope: is unknown' >&2; return 2; }
-eq "no line of curl's own form → its exit status" "true" \
-   "$(has 'curl failed on GET /tasks/1.json: curl exited 2' "$(kb_api GET /tasks/1.json 2>&1 || true)")"
-curl() { cat >/dev/null; printf '{"ok":1}\n__HTTP__200'; }
+# _fc_case <curl's exit status> <curl's text> <the reason expected>
+_fc_case() {
+    local rc=0 err trace; _FC_RC="$1" _FC_SAYS="$2"
+    : > "$_FC_LOG"
+    err="$(KB_LOG_FILE="$_FC_LOG" kb_api GET /tasks/1.json 2>&1 >/dev/null)" || rc=$?
+    eq "curl ($1): one line on stderr, the reason ours" \
+       "$KB_API_RC_TRANSPORT|$(_kb_prog): curl failed on GET /tasks/1.json: $3" "$rc|$err"
+    eq "curl ($1): the log has the reason and the partial body, once, masked" "true|1|false" \
+       "$(has "FAILED-CURL $3" "$(cat "$_FC_LOG")")|$(grep -c BODYMARK "$_FC_LOG")|$(has "$KB_TOKEN" "$(cat "$_FC_LOG")")"
+    trace="$( { set -x; KB_LOG_FILE="$_FC_LOG" kb_api GET /tasks/1.json; } 2>&1 || true)"
+    eq "curl ($1): under bash -x the reason is there; token, header and body are not" "true|false|false|false" \
+       "$(has "$3" "$trace")|$(has "$KB_TOKEN" "$trace")|$(has Authorization "$trace")|$(has BODYMARK "$trace")"
+    eq "curl ($1): no part of what curl quoted is on stderr, in the log or in the trace" "false" \
+       "$(has PWMARK "$err$(cat "$_FC_LOG")$trace")"
+}
+_FC_PROXY="the proxy setting could not be parsed, or the proxy's host name could not be resolved"
+_fc_case 5 "curl: (5) Unsupported proxy syntax in 'user:PWMARK/x@proxy.invalid:3128': Port number was not a decimal number" "curl: (5) $_FC_PROXY"
+_fc_case 5 "curl: (5) Unsupported proxy syntax in 'http://user:a PWMARK@proxy.invalid': Malformed input" "curl: (5) $_FC_PROXY"
+_fc_case 5 "curl: (5) Could not resolve proxy: PWMARK" "curl: (5) $_FC_PROXY"
+_fc_case 7 "curl: (7) Unsupported proxy scheme for 'bad9://user:PWMARK@proxy.invalid'" "curl: (7) no connection to the host or its proxy, or an unsupported proxy type"
+_fc_case 28 "curl: (28) Failed to connect to PWMARK port 12: Timeout" "curl: (28) the request timed out"
+_fc_case 2 "curl: option --PWMARK: is unknown" "curl: (2) curl refused an option, possibly one in ~/.curlrc"
+_fc_case 137 "" "curl: (137) see EXIT CODES in the curl manual"
+unset -f curl _fc_case
+
+echo "== kb_api: the real curl, with a proxy setting it cannot use =="
+if command -v curl >/dev/null 2>&1; then
+    for _FC_PX in 'user:PWMARK/x@proxy.invalid:3128' 'user:PWMARK#x@proxy.invalid:3128' 'user:PWMARK x@proxy.invalid:3128' \
+                  'http://user:a PWMARK@proxy.invalid:3128' 'http://user:a#PWMARK@proxy.invalid:3128' 'bad9://user:PWMARK@proxy.invalid'; do
+        : > "$_FC_LOG"; rc=0
+        _FC_ERR="$(unset no_proxy NO_PROXY; export http_proxy="$_FC_PX"; { set -x; KB_API=http://kanban.invalid KB_LOG_FILE="$_FC_LOG" kb_api GET /tasks/1.json; } 2>&1)" || rc=$?
+        eq "http_proxy='${_FC_PX//PWMARK/…}': failed, the log line written, none of the password anywhere" "$KB_API_RC_TRANSPORT|true|false" \
+           "$rc|$(has 'FAILED-CURL curl: (' "$(cat "$_FC_LOG")")|$(has PWMARK "$_FC_ERR$(cat "$_FC_LOG")")"
+    done
+else
+    echo "  skip the real-curl proxy rows (no curl on PATH)"
+fi
+curl() { cat >/dev/null; printf '{"ok":1}\n__HTTP__200'; echo 'Warning: noise' >&2; }
 eq "control: a 2xx prints its body and nothing on stderr" '{"ok":1}' "$(kb_api GET /tasks/1.json 2>&1)"
-unset _FC_SINK _FC_ERR
+unset _FC_ERR _FC_PX _FC_PROXY _FC_RC _FC_SAYS
 unset -f curl
 unset _FC_LOG
 reset_env
