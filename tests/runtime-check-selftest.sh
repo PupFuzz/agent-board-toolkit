@@ -167,6 +167,22 @@ run_check "$TMP/bin4"
 eq "unverifiable copy → rc 0 (warn, honest UNKNOWN)" "0" "$RC"
 grep -q "CANNOT BE VERIFIED" <<<"$ERR" && ok "says UNKNOWN, not ok" || bad "missing cannot-verify warn"
 
+echo "== --reference with no value, or naming a folder that is no checkout =="
+run_check "$TMP/bin4" --reference
+eq "--reference without a value → rc 2, a usage error" "2|true" "$RC|$(has "runtime-check: --reference needs a dir" "$ERR")"
+run_check "$TMP/bin4" --reference ""
+eq "--reference with an empty value → rc 2" "2" "$RC"
+run_check "$TMP/bin4" --reference "$TMP/no-such-checkout"
+eq "--reference a folder that does not exist → rc 0, the path and the reason named" "0|true" \
+   "$RC|$(has "$TMP/no-such-checkout is not an existing folder" "$ERR")"
+mkdir -p "$TMP/ref-no-bin"
+run_check "$TMP/bin4" --reference "$TMP/ref-no-bin"
+eq "--reference a folder with no bin/ → rc 0, the path and the reason named" "0|true" \
+   "$RC|$(has "$TMP/ref-no-bin has no bin/" "$ERR")"
+run_check "$TMP/bin4" --reference "$TMP/repo1"
+eq "control: --reference a real checkout is compared, with neither message" "false|false" \
+   "$(has "not an existing folder" "$ERR")|$(has "has no bin/" "$ERR")"
+
 echo "== copies beside SEVERAL toolkit folders → no currency verdict, unless --reference names one =="
 mk_repo "$HOME/agent-board-toolkit"
 mk_repo "$HOME/agent-board-toolkit-dev"

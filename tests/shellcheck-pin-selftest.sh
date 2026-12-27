@@ -283,6 +283,33 @@ _wrap "$TMP/pin-good" "$TMP/cache-e" "$TMP/empty" -S error x.sh
 eq "rc 0 with curl gone from PATH" "0" "$WRC"
 eq "the cached binary ran" "true" "$(has "RAN $FAKEV ARGS -S error x.sh" "$(cat "$TMP/o")")"
 
+echo "-- 3g2: a wrapper that cannot stage or publish the download refuses at rc 9, not at a verdict's rc --"
+# _stub_failing <dir> <command> — the curl stub beside a <command> that always fails.
+_stub_failing() {
+    mkdir -p "$1"; cp "$TMP/stub/curl" "$1/curl"
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$1/$2"; chmod +x "$1/$2"
+}
+_stub_failing "$TMP/stub-mktemp" mktemp
+STUB_SERVE="$TMP/served.tar.xz" _wrap "$TMP/pin-good" "$TMP/cache-m" "$TMP/stub-mktemp" x.sh
+eq "no staging folder → rc 9, the cache named" "9|true" "$WRC|$(has "could not create a staging folder in $TMP/cache-m" "$(cat "$TMP/e")")"
+_stub_failing "$TMP/stub-chmod" chmod
+STUB_SERVE="$TMP/served.tar.xz" _wrap "$TMP/pin-good" "$TMP/cache-n" "$TMP/stub-chmod" x.sh
+eq "the binary cannot be made executable → rc 9, named" "9|true" "$WRC|$(has "/shellcheck executable" "$(cat "$TMP/e")")"
+mkdir -p "$TMP/cache-p"; : > "$TMP/cache-p/$FAKEV"
+STUB_SERVE="$TMP/served.tar.xz" _wrap "$TMP/pin-good" "$TMP/cache-p" "$TMP/stub" x.sh
+eq "a file where the cache folder goes → rc 9, the folder named" "9|true" "$WRC|$(has "could not create $TMP/cache-p/$FAKEV" "$(cat "$TMP/e")")"
+
+echo "-- 3g3: a SHELLCHECK_PIN_BIN that cannot be run is named, and the search goes on --"
+SHELLCHECK_PIN_BIN="$TMP/bins/absent" _wrap "$TMP/pin-noasset" "$TMP/cache-q" "$TMP/path-good" x.sh
+eq "missing, with a good PATH binary → that one runs, the missing file named" "0|true|true" \
+   "$WRC|$(has "RAN $FAKEV" "$(cat "$TMP/o")")|$(has "names $TMP/bins/absent, which does not exist" "$(cat "$TMP/e")")"
+printf 'not executable\n' > "$TMP/bins/plain"
+SHELLCHECK_PIN_BIN="$TMP/bins/plain" _wrap "$TMP/pin-noasset" "$TMP/cache-q" "$TMP/path-bad" x.sh
+eq "not executable, and nothing else usable → rc 9, the file named" "9|true" \
+   "$WRC|$(has "names $TMP/bins/plain, which is not an executable file" "$(cat "$TMP/e")")"
+SHELLCHECK_PIN_BIN="$TMP/bins/good" _wrap "$TMP/pin-noasset" "$TMP/cache-q" "$TMP/empty" x.sh
+eq "control: a usable one is not complained about" "0|false" "$WRC|$(has "trying the other places" "$(cat "$TMP/e")")"
+
 echo "-- 3h: an undeclared pin is refused rather than guessed --"
 _wrap "$TMP/no-such-pin-file" "$TMP/cache-h" "$TMP/path-good" -S error x.sh
 eq "rc 9 when the pin file is missing" "9" "$WRC"

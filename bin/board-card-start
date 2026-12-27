@@ -651,12 +651,17 @@ fi
 # DEFAULT tier any more (card#7245: the baked ~/.kanban-dev-token made one file the credential
 # for every board on the box). The store rung does not weaken the gate above it: it is
 # board-independent and lives outside the repo entirely, so a committed, PR-editable file
-# still cannot select which board's credential this hook sends. kb_declared_token_file names
-# the file to add the line to on its own stderr; this arm only has to carry the hook's
-# fail-soft policy.
+# still cannot select which board's credential this hook sends. kb_declared_token_file says on
+# stderr why there is no token file, which can be a credential store it could not read or refused.
+# The installed hook discards stderr, so that text is what the skip records; it is asked for in a
+# second call, so that stderr can never become part of the path.
 tok_where="${board_envf:-$HOME/.kanban-host.env}"
-tokfile="$(kb_declared_token_file "$tok_where" "$board_tok" "${KB_HOST_TOKEN_FILE:-}")" \
-    || { kb_xtrace_restore _bcs_px; bcs_skip "no kanban token file is declared for this board (see docs/INSTALL.md §3)"; }
+tokfile="$(kb_declared_token_file "$tok_where" "$board_tok" "${KB_HOST_TOKEN_FILE:-}" 2>/dev/null)" || {
+    tok_why="$(kb_declared_token_file "$tok_where" "$board_tok" "${KB_HOST_TOKEN_FILE:-}" 2>&1 >/dev/null)"
+    tok_why="${tok_why//"$KB_PROG: "/}"
+    kb_xtrace_restore _bcs_px
+    bcs_skip "no kanban token file: ${tok_why//$'\n'/ } (see docs/INSTALL.md §3)"
+}
 if ! kb_read_token "$tokfile"; then
     tokfile_shown="$(kb_path_shown "$tokfile")"
     kb_xtrace_restore _bcs_px
