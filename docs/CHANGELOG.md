@@ -6,6 +6,12 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Fixed
+
+- **card#15849** — **`agent-board-toolkit-runtime-check` no longer calls copied tools stale, or current, by comparing them with the wrong toolkit folder (#563).** With several `~/agent-board-toolkit*` folders, for example a development checkout beside the production one, it compared the copies with the first by name, while its help said the newest. It now gives no verdict on the copies in that case: it warns that it cannot verify them, lists the folders and asks for `--reference <folder>`. Only folders with a `VERSION` file and a `bin/` count, and a symlink to a folder counts as that folder. One folder, or `--reference`, works as before, and so does a symlink install.
+  - **Exit status:** with several folders and no `--reference`, copies that differ from the first folder gave `rc 1`; they now give `rc 0` with the warning. A script that relies on `rc 1` for stale copies must pass `--reference`. Any other failure in the same run still gives `rc 1`.
+  - **Upgrade:** re-run the install loop (`docs/INSTALL.md` §2) on a copies install, as after every upgrade. `board-snapshot` runs this check without `--reference`, so a copies install with several folders shows the warning at every session start.
+
 ### Security
 
 - **card#15847** — **Under `bash -x`, a board answer that repeats the board token no longer prints it in the trace wherever a tool reads the status and the body together, on refusals and on successes (#562).** This covers `kbcard owner-migrate --apply`, `move --card-start`, the owner claim (`move --stamp-owner` and `board-card-start`), `unlink`'s delete and `field retype`; the re-read of a card after a write (`archive`, `delete`, `move-board`, `board-card-start`); `board-card-start`'s card read; and `dl-a1-register-field`'s registration. A server only does this when it repeats the request's `Authorization` header, as a debug error page can. Output and exit codes are unchanged. **Still traced:** a success body read through `kb_api` (for example `kbcard show`), and a single value read out of a body.
