@@ -18,7 +18,7 @@
 #      another toolkit checkout, while staying report-only.
 #   4. the Open-PRs leg (card#5358) — which repos it queries, that each queried repo's output
 #      is labelled with that repo's name, that a repo with no local checkout is skipped, and
-#      that a failing `gh` is swallowed without stopping the repos after it.
+#      that a failing `gh` and a cut list are each reported without stopping the repos after it.
 #   5. the branch-reality leg (card#5370) — the OTHER BSC_WORKTREES consumer: that every present
 #      checkout gets one line under its own name in list order, that the dirty suffix tracks the
 #      porcelain output in both directions, that an unresolvable branch renders `?` whether git
@@ -100,17 +100,33 @@ eq "no override, no PATH coord, no marketplace, no cache ⇒ rc 1 empty" "1|" "$
 # ---------------------------------------------------------------------------
 # main's delegation — run the real bin with stubs + a FAKE python hook.
 # ---------------------------------------------------------------------------
+# mkbin <dir> — a copy of the bin with every delegated sibling present and quiet. The ritual
+# resolves its siblings beside itself, so running a copy is what makes a sibling's output and rc an
+# input, and what keeps the real siblings, which read the live board, out of this suite.
+mkbin() {
+    local d="$1" s
+    mkdir -p "$d"
+    cp "$BIN" "$d/board-session-close"
+    for s in _kbc-archive-eligible.py _kbc-stale-blocker.py; do
+        printf '%s\n' '#!/usr/bin/env python3' "print('$s fixture: quiet')" > "$d/$s"
+    done
+    for s in board-snapshot dependabot-deploy-reconcile; do
+        printf '%s\n' '#!/bin/sh' "echo '$s fixture: quiet'" > "$d/$s"
+        chmod +x "$d/$s"
+    done
+}
+mkbin "$TMP/quiet/bin"
+QBIN="$TMP/quiet/bin/board-session-close"
+
 SHIM="$TMP/shim"; mkdir -p "$SHIM"
 for s in git gh; do printf '#!/bin/sh\nexit 0\n' > "$SHIM/$s"; chmod +x "$SHIM/$s"; done
-SCRATCH="$TMP/run"; mkdir -p "$SCRATCH/.local/bin"
-printf '#!/bin/sh\nexit 0\n' > "$SCRATCH/.local/bin/board-snapshot"
-chmod +x "$SCRATCH/.local/bin/board-snapshot"
+SCRATCH="$TMP/run"; mkdir -p "$SCRATCH"
 
 # run_main <fake-hook-or-missing> — run the bin; echo "rc" and leave out/err files.
 OUTF="$TMP/out"; ERRF="$TMP/err"
 run_main() {
     HOME="$SCRATCH" PATH="$SHIM:$UB" KANBAN_RECONCILE_HOOK="$1" \
-        bash "$BIN" >"$OUTF" 2>"$ERRF"; echo $?
+        bash "$QBIN" >"$OUTF" 2>"$ERRF"; echo $?
 }
 
 echo "== main — SURFACES the hook's drift lines (positive control) =="
@@ -132,6 +148,35 @@ echo "== main — FAILS LOUD when the hook can't be found =="
 rc="$(run_main "$TMP/does-not-exist.py")"   # override to a missing file ⇒ no fallback
 eq "exit 1 when the hook is unresolvable" "1" "$rc"
 eq "stderr says the check DID NOT RUN" "true" "$(has 'DID NOT RUN' "$(cat "$ERRF")")"
+for s in _kbc-archive-eligible.py _kbc-stale-blocker.py dependabot-deploy-reconcile; do
+    eq "…and $s, which does not need that hook, still runs" "true" \
+       "$(has "$s fixture: quiet" "$(cat "$OUTF")")"
+done
+
+echo "== board snapshot — the copy beside the ritual runs, and a failure is reported =="
+SNDIR="$TMP/sn/bin"; mkbin "$SNDIR"
+SNHOME="$TMP/sn/home"; mkdir -p "$SNHOME/.local/bin"
+printf '%s\n' '#!/bin/sh' 'echo "snapshot from HOME"' > "$SNHOME/.local/bin/board-snapshot"
+chmod +x "$SNHOME/.local/bin/board-snapshot"
+run_sn() {
+    HOME="$SNHOME" PATH="$SHIM:$UB" KANBAN_RECONCILE_HOOK="$goodhook" \
+        bash "$SNDIR/board-session-close" >"$OUTF" 2>"$ERRF"; echo $?
+}
+rc="$(run_sn)"
+eq "the snapshot beside the ritual is the one that runs" "true" \
+   "$(has 'board-snapshot fixture: quiet' "$(cat "$OUTF")")"
+eq "…not the one in ~/.local/bin" "false" "$(has 'snapshot from HOME' "$(cat "$OUTF")")"
+printf '%s\n' '#!/bin/sh' 'echo "snapshot: boom" >&2' 'exit 1' > "$SNDIR/board-snapshot"
+rc="$(run_sn)"
+eq "a failing snapshot leaves the exit code at 0" "0" "$rc"
+eq "…its own reason is in the report" "true" "$(has '  snapshot: boom' "$(cat "$OUTF")")"
+eq "…and its exit status is named" "true" "$(has 'board-snapshot exited 1' "$(cat "$ERRF")")"
+rm -f "$SNDIR/board-snapshot"
+rc="$(run_sn)"
+eq "a missing snapshot leaves the exit code at 0" "0" "$rc"
+eq "…and is reported" "true" "$(has 'board-snapshot sibling not found' "$(cat "$ERRF")")"
+eq "…while the checks after it still run" "true" \
+   "$(has 'dependabot-deploy-reconcile fixture: quiet' "$(cat "$OUTF")")"
 
 echo "== main — PROPAGATES a non-zero hook exit (config/API failure not read as clean) =="
 badhook="$TMP/bad-hook.py"
@@ -183,9 +228,7 @@ eq "the skip is re-emitted as a ⚠ warning on STDERR naming the board key" \
 # contract is exactly how a stub starts lying about a leg nobody is asserting on.
 # ---------------------------------------------------------------------------
 echo "== Open-PRs leg — fixture =="
-PRHOME="$TMP/prs"; mkdir -p "$PRHOME/.local/bin"
-printf '#!/bin/sh\nexit 0\n' > "$PRHOME/.local/bin/board-snapshot"
-chmod +x "$PRHOME/.local/bin/board-snapshot"
+PRHOME="$TMP/prs"; mkdir -p "$PRHOME"
 # All FIVE BSC_WORKTREES entries exist here ON PURPOSE: the two -prod clones must be
 # absent from the query because the PR list excludes them, not because the `-e .git`
 # skip guard fired. Without them present, the absence assertions below would pass on a
@@ -240,6 +283,7 @@ printf '%s|%s\n' "$_r" "$*" >> "$GH_LOG"
 case "$_r" in
     "${GH_FAIL_REPO:-__no_such_repo__}") echo "gh: boom" >&2; exit 1 ;;
 esac
+[ -z "${GH_COUNT:-}" ] || { seq -f '%g OPEN counted-pr' "$GH_COUNT"; exit 0; }
 echo "11 OPEN first-pr"
 echo "22 OPEN second-pr"
 EOF
@@ -252,16 +296,16 @@ run_prs() {
     : > "$GH_LOG"
     HOME="$PRHOME" PATH="$PRSHIM:$UB" KANBAN_RECONCILE_HOOK="$goodhook" \
         GH_LOG="$GH_LOG" GH_FAIL_REPO="${1:-}" PR_NOREMOTE_REPO="${2:-}" \
-        bash "$BIN" >"$OUTF" 2>"$ERRF"; echo $?
+        bash "$QBIN" >"$OUTF" 2>"$ERRF"; echo $?
 }
 
 echo "== Open-PRs leg — queries exactly the three unique GitHub repos, in list order =="
 rc="$(run_prs)"
 eq "the ritual still exits 0" "0" "$rc"
 eq "exactly the three unique repos are queried, in BSC_WORKTREES order, with the same argv" \
-"agent-webhook-bridge-dev|pr list --state open --limit 10
-kanbanboard|pr list --state open --limit 10
-agent-board-toolkit|pr list --state open --limit 10" "$(cat "$GH_LOG")"
+"agent-webhook-bridge-dev|pr list --state open --limit 11
+kanbanboard|pr list --state open --limit 11
+agent-board-toolkit|pr list --state open --limit 11" "$(cat "$GH_LOG")"
 
 # ABSENCE + WITNESS, same run. A second checkout of an already-queried repo reports the
 # same open PRs twice, so the -prod clones must not be queried. Since card#5227 they are
@@ -294,10 +338,10 @@ echo "== Open-PRs leg — an UNREADABLE remote keeps its own slot; it is never d
 rc="$(run_prs "" agent-board-toolkit-prod)"
 eq "an unreadable remote does not change the ritual's exit code" "0" "$rc"
 eq "the unreadable checkout IS queried, on its own slot, after the three it could not join" \
-"agent-webhook-bridge-dev|pr list --state open --limit 10
-kanbanboard|pr list --state open --limit 10
-agent-board-toolkit|pr list --state open --limit 10
-agent-board-toolkit-prod|pr list --state open --limit 10" "$(cat "$GH_LOG")"
+"agent-webhook-bridge-dev|pr list --state open --limit 11
+kanbanboard|pr list --state open --limit 11
+agent-board-toolkit|pr list --state open --limit 11
+agent-board-toolkit-prod|pr list --state open --limit 11" "$(cat "$GH_LOG")"
 eq "…and the unreadable checkout is NAMED, not silently absorbed" "true" \
    "$(has '⚠ agent-board-toolkit-prod: could not read' "$(cat "$OUTF")")"
 # The warning is on STDOUT, inside this leg's own section — deliberately not stderr. The
@@ -319,11 +363,11 @@ eq "witness: the still-readable -prod bridge clone is STILL deduped away in that
 # and the single-unreadable case above cannot tell the two implementations apart.
 rc="$(run_prs "" "agent-webhook-bridge-prod agent-board-toolkit-prod")"
 eq "two unreadable remotes each keep their own slot — an empty key is not a dedup key" \
-"agent-webhook-bridge-dev|pr list --state open --limit 10
-agent-webhook-bridge-prod|pr list --state open --limit 10
-kanbanboard|pr list --state open --limit 10
-agent-board-toolkit|pr list --state open --limit 10
-agent-board-toolkit-prod|pr list --state open --limit 10" "$(cat "$GH_LOG")"
+"agent-webhook-bridge-dev|pr list --state open --limit 11
+agent-webhook-bridge-prod|pr list --state open --limit 11
+kanbanboard|pr list --state open --limit 11
+agent-board-toolkit|pr list --state open --limit 11
+agent-board-toolkit-prod|pr list --state open --limit 11" "$(cat "$GH_LOG")"
 eq "…and BOTH are named, not just the first" "true" \
    "$([[ $(grep -c '⚠ agent-.*: could not read' "$OUTF") == 2 ]] && echo true || echo false)"
 
@@ -341,13 +385,22 @@ mv "$PRHOME/kanbanboard/.git" "$PRHOME/kanbanboard/.git-off"
 rc="$(run_prs)"
 eq "a missing checkout does not change the ritual's exit code" "0" "$rc"
 eq "the checkout-less repo is not queried; the other two still are (witness in the same log)" \
-"agent-webhook-bridge-dev|pr list --state open --limit 10
-agent-board-toolkit|pr list --state open --limit 10" "$(cat "$GH_LOG")"
+"agent-webhook-bridge-dev|pr list --state open --limit 11
+agent-board-toolkit|pr list --state open --limit 11" "$(cat "$GH_LOG")"
 eq "…and the skipped repo produces no labelled output either" "false" \
    "$(has '  kanbanboard: ' "$(cat "$OUTF")")"
 mv "$PRHOME/kanbanboard/.git-off" "$PRHOME/kanbanboard/.git"
 
-echo "== Open-PRs leg — a failing gh is swallowed and does NOT stop the repos after it =="
+echo "== Open-PRs leg — a cut list says that it is cut =="
+rc="$(GH_COUNT=11 run_prs)"
+eq "eleven open PRs: ten are shown" "10" "$(grep -c '^  kanbanboard: [0-9]* OPEN ' "$OUTF")"
+eq "…and the list says that there are more" "true" \
+   "$(has '  kanbanboard: ⚠ only the first 10 are shown' "$(cat "$OUTF")")"
+rc="$(GH_COUNT=10 run_prs)"
+eq "exactly ten open PRs: all are shown" "10" "$(grep -c '^  kanbanboard: [0-9]* OPEN ' "$OUTF")"
+eq "…and nothing says the list is cut" "false" "$(has 'only the first 10' "$(cat "$OUTF")")"
+
+echo "== Open-PRs leg — a failing gh is reported and does NOT stop the repos after it =="
 # WITNESS for the stderr-suppression assertion below: the stub really does write that
 # string to stderr, so its absence from the ritual's stderr is SUPPRESSION and not a stub
 # that stayed silent.
@@ -360,8 +413,11 @@ eq "the repo AFTER the failing one is still queried" "true" \
    "$(has 'agent-board-toolkit|' "$(cat "$GH_LOG")")"
 eq "…and its PR lines still reach stdout" "true" \
    "$(has '  agent-board-toolkit: 11 OPEN first-pr' "$(cat "$OUTF")")"
-eq "the failing repo emits no labelled output" "false" \
-   "$(has '  kanbanboard: ' "$(cat "$OUTF")")"
+eq "the failing repo says that its list could not be read, and nothing else" \
+"  kanbanboard: ⚠ could not read the open PRs (exit status 1) — there may be some; run 'gh pr list' in $PRHOME/kanbanboard to see why" \
+   "$(grep '^  kanbanboard: ' "$OUTF")"
+eq "…and a repo that was read does not say so" "false" \
+   "$(has '  agent-board-toolkit: ⚠' "$(cat "$OUTF")")"
 eq "gh's stderr is suppressed, so its failure never reaches the ritual's stderr" "false" \
    "$(has 'gh: boom' "$(cat "$ERRF")")"
 
@@ -415,6 +471,7 @@ case "$1 ${2:-}" in
   'status --porcelain')
     case "$_d" in
       agent-webhook-bridge-prod) echo ' M bin/board-session-close' ;;
+      agent-board-toolkit-prod)  exit 128 ;;
     esac ;;
 esac
 exit 0
@@ -427,7 +484,7 @@ printf '#!/bin/sh\nexit 0\n' > "$BRSHIM/gh"; chmod +x "$BRSHIM/gh"
 run_br() {
     : > "$BR_LOG"
     HOME="$PRHOME" PATH="$BRSHIM:$UB" KANBAN_RECONCILE_HOOK="$goodhook" \
-        BR_LOG="$BR_LOG" bash "$BIN" >"$OUTF" 2>"$ERRF"; echo $?
+        BR_LOG="$BR_LOG" bash "$QBIN" >"$OUTF" 2>"$ERRF"; echo $?
 }
 # The leg's own section, bounded by its header and the blank line that closes it — NOT a
 # grep for 'branch=', under which a mutated label would read as an empty section rather
@@ -445,7 +502,7 @@ eq "every present checkout gets exactly one line, in list order, under its OWN n
 • agent-webhook-bridge-prod: branch=release/v1.2.3 (uncommitted changes)
 • kanbanboard: branch=main
 • agent-board-toolkit: branch=?
-• agent-board-toolkit-prod: branch=?" "$(brblock)"
+• agent-board-toolkit-prod: branch=? (⚠ could not read uncommitted changes: exit status 128)" "$(brblock)"
 eq "git is asked for BOTH the branch and the dirty state of every one of the five" \
 "agent-webhook-bridge-dev|branch --show-current
 agent-webhook-bridge-dev|status --porcelain
@@ -1342,24 +1399,12 @@ fi
 # sibling beside it: that copy is the only way to reach the missing-sibling arm at all,
 # and it turns the delegate's rc/stdout/stderr into an INPUT instead of an observation.
 #
-# The REAL helper is never executed here. The main-delegation cases far above DO execute
-# it — on a scratch HOME it finds no token and exits non-zero — so they have been
-# traversing this leg's failure arm all along with nothing asserting on it, which is
-# exactly the hole this block closes.
+# The REAL helper is never executed here.
 # ---------------------------------------------------------------------------
 echo "== Archive-eligible leg — fixture =="
-AEDIR="$TMP/ae/bin"; mkdir -p "$AEDIR"
-cp "$BIN" "$AEDIR/board-session-close"
+AEDIR="$TMP/ae/bin"; mkbin "$AEDIR"
 AEBIN="$AEDIR/board-session-close"
 AEHELPER="$AEDIR/_kbc-archive-eligible.py"
-# The OTHER advisory sibling must exist and be quiet here — mirroring what the Dependabot block
-# below does for this one. Without it that leg warns on every run in this block, and the
-# absence assertions at the end could only ever be written narrowly enough to exclude its
-# warning. With both siblings present-and-quiet the broad needle discriminates again.
-printf '%s\n' '#!/bin/sh' 'echo "dr fixture: quiet"' > "$AEDIR/dependabot-deploy-reconcile"
-chmod +x "$AEDIR/dependabot-deploy-reconcile"
-printf '%s\n' '#!/usr/bin/env python3' 'print("sb fixture: quiet")' > "$AEDIR/_kbc-stale-blocker.py"
-
 # run_ae <fake-reconcile-hook> — run the COPIED bin; echo rc, leave out/err in $OUTF/$ERRF.
 run_ae() {
     HOME="$SCRATCH" PATH="$SHIM:$UB" KANBAN_RECONCILE_HOOK="$1" \
@@ -1449,19 +1494,12 @@ eq "…and no missing-sibling ⚠ from ANY leg" \
 #
 # Same fixture shape as the archive block above: the sibling is resolved beside the BIN, so a
 # copied bin with a fake sibling is the only way to drive the delegate's rc/stdout as an input.
-# The real reconciler is never executed here (the main-delegation cases far above DO reach it,
-# on a scratch HOME with no .mcp.json, so they have been traversing its failure arm with
-# nothing asserted on it — which is the hole this block closes).
+# The real reconciler is never executed here.
 # ---------------------------------------------------------------------------
 echo "== Dependabot-reconcile leg — fixture =="
-DRDIR="$TMP/dr/bin"; mkdir -p "$DRDIR"
-cp "$BIN" "$DRDIR/board-session-close"
+DRDIR="$TMP/dr/bin"; mkbin "$DRDIR"
 DRBIN="$DRDIR/board-session-close"
 DRTOOL="$DRDIR/dependabot-deploy-reconcile"
-# The archive sibling must exist and be quiet here, or its own warnings would be the reason
-# any absence assertion below passes.
-printf '%s\n' '#!/usr/bin/env python3' 'print("ae fixture: quiet")' > "$DRDIR/_kbc-archive-eligible.py"
-printf '%s\n' '#!/usr/bin/env python3' 'print("sb fixture: quiet")' > "$DRDIR/_kbc-stale-blocker.py"
 
 run_dr_leg() {
     HOME="$SCRATCH" PATH="$SHIM:$UB" KANBAN_RECONCILE_HOOK="$1" \
@@ -1525,7 +1563,7 @@ echo "== Advisory legs are bounded in WALL-CLOCK, not just in exit code =="
 # "Advisory — never blocks the close" was true of the rc and false of the clock: a leg that
 # reaches the network (the reconciler makes five sequential `gh api` calls) could hang the
 # ritual indefinitely on a stalled connection, and a close that never returns is not one the
-# advisory contract protected. The bound lives in `_bsc_advisory_leg`, so every leg inherits it.
+# advisory contract protected. The bound lives in `_bsc_bounded`, which every leg runs through.
 #
 # BSC_ADVISORY_TIMEOUT is overridden to 1s here for exactly one reason: to test the bound
 # without making this suite wait out the real 60s budget. The real default is asserted below.
@@ -1539,8 +1577,8 @@ echo "== Advisory legs are bounded in WALL-CLOCK, not just in exit code =="
 # ritual's remaining work, and nothing that runs before the leg under test.
 #
 # THE BOUND IS 5 BECAUSE THE WINDOW IS NOW ~1s, AND THE ⚠ CELL CANNOT COVER FOR IT. The
-# `KILLED after 1s` assertion below reads the budget off `_bsc_advisory_leg`'s own `$budget`
-# variable, never off the measured duration, so it is green for a bound the helper announced
+# `KILLED after 1s` assertion below reads the budget off `BSC_ADVISORY_TIMEOUT`
+# itself, never off the measured duration, so it is green for a bound the helper announced
 # and then failed to apply. This cell is that regression's only witness, and the 15 it
 # inherited — chosen when the whole close sat inside the window — left it green. Measured 1s on
 # three consecutive runs at load ~8; 5 is 5x that, and it is watched red against a leg that
@@ -1586,6 +1624,31 @@ eq "…while still rendering its output into the report" "true" \
 eq "the real default budget is 60s, not whatever a test happened to set" "true" \
    "$(grep -qF 'BSC_ADVISORY_TIMEOUT:-60' "$BIN" && echo true || echo false)"
 
+echo "== the snapshot, git status, gh and the drift check are bounded too =="
+# Each one answers only after 6s, against a budget of 1s.
+HGDIR="$TMP/hang/bin"; mkbin "$HGDIR"
+HGHOME="$TMP/hang/home"; mkdir -p "$HGHOME/kanbanboard/.git"
+HGSHIM="$TMP/hang/shim"; mkdir -p "$HGSHIM"
+printf '%s\n' '#!/bin/sh' 'sleep 6; echo LATE-snapshot' > "$HGDIR/board-snapshot"
+printf '%s\n' '#!/bin/sh' 'case "$*" in *"status --porcelain"*) sleep 6 ;; esac' > "$HGSHIM/git"
+printf '%s\n' '#!/bin/sh' 'sleep 6; echo LATE-gh' > "$HGSHIM/gh"
+chmod +x "$HGSHIM/git" "$HGSHIM/gh"
+printf '%s\n' 'import time' 'time.sleep(6); print("LATE-hook")' > "$TMP/hang/hook.py"
+rc="$(HOME="$HGHOME" PATH="$HGSHIM:$UB" KANBAN_RECONCILE_HOOK="$TMP/hang/hook.py" BSC_ADVISORY_TIMEOUT=1 \
+        bash "$HGDIR/board-session-close" >"$OUTF" 2>"$ERRF"; echo $?)"
+eq "none of the four is waited for" "false" "$(has 'LATE-' "$(cat "$OUTF")")"
+eq "the snapshot is reported as killed" "true" \
+   "$(has 'board-snapshot was KILLED after 1s' "$(cat "$ERRF")")"
+eq "git status is reported as unanswered" "true" \
+   "$(has 'could not read uncommitted changes: no answer within 1s' "$(cat "$OUTF")")"
+eq "gh is reported as unanswered" "true" \
+   "$(has 'could not read the open PRs (no answer within 1s)' "$(cat "$OUTF")")"
+eq "the drift check is reported as unanswered" "true" \
+   "$(has 'kanban-reconcile.py --detect failed (no answer within 1s)' "$(cat "$ERRF")")"
+eq "…and an unfinished drift check makes the exit code non-zero" "124" "$rc"
+eq "the checks after them still run" "true" \
+   "$(has 'dependabot-deploy-reconcile fixture: quiet' "$(cat "$OUTF")")"
+
 echo "== a host with no \`timeout\` still RUNS the leg, and says the bound is gone =="
 # `timeout` is coreutils and not universal — macOS ships none by default, and the MSYS install
 # INSTALL.md §2 warns about is another. The bound was added to a helper extracted from two
@@ -1609,8 +1672,8 @@ eq "…the leg still RAN (its output is in the report)" "true" \
    "$(grep -qxF '  dr fixture: ran unbounded' "$OUTF" && echo true || echo false)"
 eq "…and the lost bound is stated, not silent" "true" \
    "$(has 'no `timeout` on PATH' "$(cat "$ERRF")")"
-eq "…naming the consequence precisely (clock, not exit code)" "true" \
-   "$(has 'it can hang its clock' "$(cat "$ERRF")")"
+eq "…once per run, not once per check" "1" "$(grep -c 'no `timeout` on PATH' "$ERRF")"
+eq "…naming the consequence" "true" "$(has 'can hang this report' "$(cat "$ERRF")")"
 eq "…and NOT mis-reported as the leg exiting 127" "false" \
    "$(has 'exited 127' "$(cat "$ERRF")")"
 # Control: the same fixture WITH timeout on PATH emits no such warning.
@@ -1635,13 +1698,9 @@ eq "…and no missing-timeout warning appears" "false" \
 # delegate's rc/stdout an input. Both other siblings are planted quiet here.
 # ---------------------------------------------------------------------------
 echo "== Stale-blocker leg — fixture =="
-SBDIR="$TMP/sb/bin"; mkdir -p "$SBDIR"
-cp "$BIN" "$SBDIR/board-session-close"
+SBDIR="$TMP/sb/bin"; mkbin "$SBDIR"
 SBBIN="$SBDIR/board-session-close"
 SBHELPER="$SBDIR/_kbc-stale-blocker.py"
-printf '%s\n' '#!/usr/bin/env python3' 'print("ae fixture: quiet")' > "$SBDIR/_kbc-archive-eligible.py"
-printf '%s\n' '#!/bin/sh' 'echo "dr fixture: quiet"' > "$SBDIR/dependabot-deploy-reconcile"
-chmod +x "$SBDIR/dependabot-deploy-reconcile"
 
 run_sb_leg() {
     HOME="$SCRATCH" PATH="$SHIM:$UB" KANBAN_RECONCILE_HOOK="$1" \
