@@ -175,6 +175,8 @@ rm -f "$SNDIR/board-snapshot"
 rc="$(run_sn)"
 eq "a missing snapshot leaves the exit code at 0" "0" "$rc"
 eq "…and is reported" "true" "$(has 'board-snapshot sibling not found' "$(cat "$ERRF")")"
+eq "…also on stdout, so a saved report has no unexplained gap" "1" \
+   "$(grep -cxF '  (board snapshot did not run — see the warning on stderr)' "$OUTF")"
 eq "…while the checks after it still run" "true" \
    "$(has 'dependabot-deploy-reconcile fixture: quiet' "$(cat "$OUTF")")"
 
@@ -1648,6 +1650,19 @@ eq "the drift check is reported as unanswered" "true" \
 eq "…and an unfinished drift check makes the exit code non-zero" "124" "$rc"
 eq "the checks after them still run" "true" \
    "$(has 'dependabot-deploy-reconcile fixture: quiet' "$(cat "$OUTF")")"
+
+echo "== what a killed python check had already printed is kept =="
+PKDIR="$TMP/killed/bin"; mkbin "$PKDIR"
+for s in hook.py _kbc-archive-eligible.py _kbc-stale-blocker.py dependabot-deploy-reconcile; do
+    printf '%s\n' '#!/usr/bin/env python3' 'import time' "print('EARLY $s')" 'time.sleep(6)' > "$PKDIR/$s"
+done
+rc="$(HOME="$SCRATCH" PATH="$SHIM:$UB" KANBAN_RECONCILE_HOOK="$PKDIR/hook.py" BSC_ADVISORY_TIMEOUT=1 \
+        bash "$PKDIR/board-session-close" >"$OUTF" 2>"$ERRF"; echo $?)"
+eq "the drift check was killed" "124" "$rc"
+eq "…and so were the three python siblings" "3" "$(grep -c 'was KILLED after 1s' "$ERRF")"
+for s in hook.py _kbc-archive-eligible.py _kbc-stale-blocker.py dependabot-deploy-reconcile; do
+    eq "$s: the line printed before the kill is in the report" "1" "$(grep -cxF "  EARLY $s" "$OUTF")"
+done
 
 echo "== a host with no \`timeout\` still RUNS the leg, and says the bound is gone =="
 # `timeout` is coreutils and not universal — macOS ships none by default, and the MSYS install

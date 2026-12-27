@@ -736,7 +736,8 @@ BSC_ADVISORY_TIMEOUT="${BSC_ADVISORY_TIMEOUT:-60}"
 # ships none, so without it the command runs unbounded, which main says once.
 _bsc_bounded() {
   if command -v timeout >/dev/null 2>&1; then
-    timeout "$BSC_ADVISORY_TIMEOUT" "$@"
+    # Python buffers its output to a pipe, so a killed check would lose what it already printed.
+    PYTHONUNBUFFERED=1 timeout "$BSC_ADVISORY_TIMEOUT" "$@"
   else
     "$@"
   fi
@@ -784,6 +785,7 @@ _bsc_advisory_leg() {
   local path out rc
   path="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/$sibling"
   if ! test "$predicate" "$path"; then
+    echo "  ($subject did not run — see the warning on stderr)"
     {
       echo "  ⚠ board-session-close: $sibling sibling not found or not runnable ($path) — the"
       echo "    $subject DID NOT RUN. It is advisory, so this does not block close;"
