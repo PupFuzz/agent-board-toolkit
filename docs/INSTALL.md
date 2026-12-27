@@ -200,6 +200,8 @@ echo 'export KBCARD_TOKEN_FILE="$HOME/.kanban-<name>-token"' >> ~/.kanban-<name>
 > - always pass `--board <name>`.
 >
 > Without one of these, a bare `kbcard` on a non-`dev` box exits `2` with `board env file not readable: …/.kanban-dev-board.env` — the error names these fixes and lists the `~/.kanban-*-board.env` files it did find, so a fresh box on a non-`dev` board isn't left reverse-engineering the default.
+>
+> **`next-dl` always needs a project, and that project's own board file comes before `KBCARD_BOARD_ENV`.** It reads the board file of the project you name: `~/.kanban-dev-board.env` for `kanban`, `~/.kanban-bridge-board.env` for `bridge`, `~/.kanban-<name>-board.env` for `--board` with any other name. Only when that file does not exist does it use the file in `KBCARD_BOARD_ENV`, and it then says so on stderr.
 
 ## 3c. Seat identity for the owner claim (agent seats)
 
