@@ -13,7 +13,7 @@ Two of these, and `python3` (not in the loop above — check it with `command -v
 
 - **`ps`** — `dependabot-deploy-reconcile` reads the whole process table to decide whether the tree it inspects is the one actually running. Without it that tool reports an instrument failure rather than a wrong answer.
 - **`python3`** — `next-dl`'s offline `max+1` scan reads local decision logs through `bin/_decision-log.py`, and refuses to mint without it (its atomic claim does not need it); `dl-collision-gate` refuses to run without it.
-- **`timeout`** (coreutils) — bounds each advisory leg of `board-session-close`. **macOS ships no `timeout` by default**, and the MSYS/Git-Bash install in §2 may not either. When it is absent the legs still run, and each one prints a one-line warning saying it is running **unbounded**: it can no longer hang the close's exit code, but it can hang its clock. Install coreutils (`brew install coreutils` provides `gtimeout`; symlink or alias it as `timeout`) to get the bound back.
+- **`timeout`** (coreutils) — bounds the checks of `board-session-close` that read a board, GitHub or a work tree, at 60 seconds each. **macOS ships no `timeout` by default**, and the MSYS/Git-Bash install in §2 may not either. When it is absent the checks still run, and the report says once that they run **unbounded**: one that gets no answer can hang the report. Install coreutils (`brew install coreutils` provides `gtimeout`; symlink or alias it as `timeout`) to get the bound back.
 
 
 ## 1. Get the toolkit
