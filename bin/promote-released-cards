@@ -847,32 +847,9 @@ API_ERR_FILE="$(mktemp "${TMPDIR:-/tmp}/promote-api-detail.XXXXXX")" \
   || die "cannot create a temporary file for the api failure detail"
 trap 'rm -f "$API_BODY_FILE" "$API_ERR_FILE"' EXIT
 
-# curl_reason <curl exit status>: why curl failed, in this tool's own words. curl's stderr is never
-# shown, because it can quote a proxy setting with its password. A mirror of the lib's
-# _kb_curl_reason, which this standalone tool may not source; keep the two in sync
-# (tests/mirror-pair-parity-selftest.sh § 11 reds when they differ).
-curl_reason() {
-  local why
-  case "$1" in
-    2)  why="curl refused an option, possibly one in ~/.curlrc" ;;
-    3)  why="the URL is malformed" ;;
-    5)  why="the proxy setting could not be parsed, or the proxy's host name could not be resolved" ;;
-    6)  why="the host name could not be resolved" ;;
-    7)  why="no connection to the host or its proxy, or an unsupported proxy type" ;;
-    18) why="the answer ended before it was complete" ;;
-    28) why="the request timed out" ;;
-    35) why="the TLS handshake failed" ;;
-    52) why="the server sent no answer" ;;
-    55) why="sending the request failed" ;;
-    56) why="receiving the answer failed, or the proxy refused the connection" ;;
-    60) why="the server's TLS certificate could not be verified" ;;
-    77) why="the CA certificate file could not be read" ;;
-    97) why="the proxy handshake failed" ;;
-    126|127) why="curl could not be run" ;;
-    *)  why="see EXIT CODES in the curl manual" ;;
-  esac
-  printf 'curl: (%s) %s' "$1" "$why"
-}
+# curl_reason <curl exit status>: why curl failed. curl's stderr is never shown, because it can quote
+# a proxy setting with its password.
+curl_reason() { printf 'curl exit %s (see EXIT CODES in the curl manual)' "$1"; }
 
 # api — the one request seam. Prints the response body on stdout and returns 0 when the call SUCCEEDED;
 # on any failure prints nothing on stdout, records the status and the server's own body in

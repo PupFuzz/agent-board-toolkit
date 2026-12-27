@@ -114,10 +114,10 @@ _leg "fetch_board_cards"      "page 1 read failed for board 42 (curl rc="       
 _leg "kbcard list"            "page 1 read failed for board 42 (curl rc="          "$BIN/kbcard" --board dev list
 _leg "next-dl"                "curl transport failure"                             "$BIN/next-dl" --board dev
 _leg "next-dl --peek"         "curl transport failure"                             "$BIN/next-dl" --board dev --peek
-_leg "promote-released-cards" "whether the server received it is UNKNOWN (curl: (" "$BIN/promote-released-cards" --config "$TMP/release-pr.json" --dls DL-100
-_leg "card-completeness"      "transport failure — curl: ("                        "$BIN/card-completeness" --repo acme/widget --cards 1 --release-head main --integration dev
+_leg "promote-released-cards" "whether the server received it is UNKNOWN (curl exit " "$BIN/promote-released-cards" --config "$TMP/release-pr.json" --dls DL-100
+_leg "card-completeness"      "transport failure — curl exit "                        "$BIN/card-completeness" --repo acme/widget --cards 1 --release-head main --integration dev
 unset GITHUB_TOKEN GH_TOKEN
-_leg "card-completeness, no token" "transport failure — curl: ("                   "$BIN/card-completeness" --repo acme/widget --cards 1 --release-head main --integration dev
+_leg "card-completeness, no token" "transport failure — curl exit "                   "$BIN/card-completeness" --repo acme/widget --cards 1 --release-head main --integration dev
 _leg "release-pr-body"        "the request did not complete (curl exit "           "$TMP/own-prs.sh"
 _leg "_shellcheck-pinned"     "tar.xz (curl exit "                                 "$BIN/_shellcheck-pinned" x.sh
 
