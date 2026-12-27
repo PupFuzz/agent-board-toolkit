@@ -113,8 +113,9 @@
 # leg red, a release section over the limit, or a CHANGELOG whose region cannot be carved (no
 # `## [<last tag>]` header, or no `## [Unreleased]` above it — a half-done release fold reds on
 # the release PR itself). 2 = could not judge: usage, a shallow clone, no `v*` tag, a missing or
-# malformed config / CHANGELOG, an unsupported `tag_format`, an unresolvable ref, or a classifier
-# refusal — none of these is ever read as a pass.
+# malformed config / CHANGELOG, an unsupported `tag_format`, an unresolvable ref, a merge delta or
+# a CHANGELOG revision the announce leg needs and this clone cannot read, or a classifier refusal —
+# none of these is ever read as a pass.
 set -euo pipefail
 
 ABTK_TOOL_VERSION='0.59.0'
@@ -643,7 +644,7 @@ _exempted_cards() {
 }
 
 # _unreleased_section <changelog> — the `## [Unreleased]` section's lines, header to the next
-# `## [` (exclusive). What the announce leg compares between the two ends of the merge delta.
+# `## [` (exclusive). `_unreleased_changed` compares it between two revisions.
 _unreleased_section() {
     awk 'f && index($0, "## [") == 1 { exit } index($0, "## [Unreleased]") == 1 { f = 1 } f' "$1"
 }
@@ -715,20 +716,33 @@ die() { _flush; _put_err "changelog-gate: $*"; exit 2; }
 # `tests/mirror-pair-parity-selftest.sh` derives the copy set from the tree and drives this copy.
 require_value() { [ -n "${2:-}" ] || die "$1 requires a non-empty value"; }
 
-# _config_at <rev> <rootrel-path> — the config committed at <rev>, or `{}` when <rev> holds none.
-# THREE OUTCOMES, kept apart: the tree is LISTED first, so "no such file at <rev>" (an empty
-# listing — the adoption PR's own fork point) is told apart from "this clone cannot read <rev>"
-# (a failed listing or blob read), which returns 1 for the caller to refuse on. Folding the second
-# into the first would hand a run every key's default — `exempt_paths` strict, but
-# `announce_paths` and the size limit OFF — off a read that never happened.
-_config_at() {
+# _file_at <rev> <rootrel-path> <absent-text> — the file committed at <rev>, or <absent-text> when
+# <rev> holds none. THREE OUTCOMES, kept apart: the tree is LISTED first, so "no such file at
+# <rev>" (an empty listing) is told apart from "this clone cannot read <rev>" (a failed listing or
+# blob read), which returns non-zero for the caller to refuse on.
+_file_at() {
     local listing
     listing="$(git -C "$CG_ROOT" ls-tree "$1" -- "$2")" || return 1
     if [[ -z "$listing" ]]; then
-        printf '{}\n'
+        printf '%s' "$3"
         return 0
     fi
     git -C "$CG_ROOT" show "$1:$2"
+}
+
+# _config_at <rev> <rootrel-path> — the config committed at <rev>, or `{}` when <rev> holds none
+# (the adoption PR's own fork point). Reading an unreadable <rev> as `{}` too would hand a run
+# every key's default — `exempt_paths` strict, but `announce_paths` and the size limit OFF — off a
+# read that never happened.
+_config_at() { _file_at "$1" "$2" $'{}\n'; }
+
+# _unreleased_changed <rootrel-changelog> <base> <head> — does its `## [Unreleased]` section differ
+# between the two revisions? A revision without the file has an empty one; one this clone cannot
+# read is a refusal.
+_unreleased_changed() {
+    _file_at "$2" "$1" '' > "$TMP/a-base" || die "cannot read $1 at $2 in this clone"
+    _file_at "$3" "$1" '' > "$TMP/a-head" || die "cannot read $1 at $3 in this clone"
+    [[ "$(_unreleased_section "$TMP/a-base")" != "$(_unreleased_section "$TMP/a-head")" ]]
 }
 
 _cg_main() {
@@ -949,21 +963,23 @@ _cg_main() {
         refs="$(_pr_merge_refs "$CG_ROOT")"
         if [[ -n "$refs" ]]; then dbase="${refs%% *}"; dhead="$(git -C "$CG_ROOT" rev-parse HEAD)"
         else dbase="$(git -C "$CG_ROOT" merge-base "$BASE" "$HEAD_SHA")"; dhead="$HEAD_SHA"; fi
-        git -C "$CG_ROOT" show "$dbase:$CL_PATH" > "$TMP/a-base" 2>/dev/null || : > "$TMP/a-base"
-        git -C "$CG_ROOT" show "$dhead:$CL_PATH" > "$TMP/a-head" 2>/dev/null || : > "$TMP/a-head"
         if [[ "$CLASS" == release ]]; then
             _say "  ..   skipped: classified release $RELEASE_V (a release or back-merge PR consumes [Unreleased])"
         elif [[ -n "$HEAD_REF" ]] && printf '%s\n' "$HEAD_REF" | _path_match "$BMEM" any; then
             _say "  ..   skipped: head branch '$HEAD_REF' is under changelog.announce_exempt_branches"
         elif [[ -n "$(_title_card "$TITLE")" ]]; then
             _say "  ..   skipped: the PR title carries a card token, so the token leg above owns it"
-        elif ! _delta_paths "$CG_ROOT" "$dbase" "$dhead" | _path_match "$AMEM" any; then
-            _say "  ok   this PR's merge delta touches no changelog.announce_paths member"
-        elif [[ "$(_unreleased_section "$TMP/a-base")" != "$(_unreleased_section "$TMP/a-head")" ]]; then
-            _say "  ok   no card token, and this PR changes the [Unreleased] section"
         else
-            FAILED=1
-            _say "::error::changelog-gate: this PR touches a changelog.announce_paths member and leaves the [Unreleased] section of $CL_PATH unchanged. Its title carries no card# token, so the entry is the only signal this change exists before a release is cut. Add an [Unreleased] entry (and, if the work has a card, put its token in the PR title)."
+            _delta_paths "$CG_ROOT" "$dbase" "$dhead" > "$TMP/a-delta" ||
+                die "cannot read the merge delta $dbase..$dhead in this clone"
+            if ! _path_match "$AMEM" any < "$TMP/a-delta"; then
+                _say "  ok   this PR's merge delta touches no changelog.announce_paths member"
+            elif _unreleased_changed "$CL_PATH" "$dbase" "$dhead"; then
+                _say "  ok   no card token, and this PR changes the [Unreleased] section"
+            else
+                FAILED=1
+                _say "::error::changelog-gate: this PR touches a changelog.announce_paths member and leaves the [Unreleased] section of $CL_PATH unchanged. Its title carries no card# token, so the entry is the only signal this change exists before a release is cut. Add an [Unreleased] entry (and, if the work has a card, put its token in the PR title)."
+            fi
         fi
     fi
 
