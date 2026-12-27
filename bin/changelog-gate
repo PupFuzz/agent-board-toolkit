@@ -740,11 +740,9 @@ _config_at() { _file_at "$1" "$2" $'{}\n'; }
 # between the two revisions? A revision without the file has an empty one; one this clone cannot
 # read is a refusal.
 _unreleased_changed() {
-    local rev
-    for rev in "$2" "$3"; do
-        _file_at "$rev" "$1" '' > "$TMP/changelog.$rev" || die "cannot read $1 at $rev in this clone"
-    done
-    [[ "$(_unreleased_section "$TMP/changelog.$2")" != "$(_unreleased_section "$TMP/changelog.$3")" ]]
+    _file_at "$2" "$1" '' > "$TMP/a-base" || die "cannot read $1 at $2 in this clone"
+    _file_at "$3" "$1" '' > "$TMP/a-head" || die "cannot read $1 at $3 in this clone"
+    [[ "$(_unreleased_section "$TMP/a-base")" != "$(_unreleased_section "$TMP/a-head")" ]]
 }
 
 _cg_main() {

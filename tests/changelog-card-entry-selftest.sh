@@ -1205,6 +1205,20 @@ _cg_run "$AN" dev --base dev --head "$(g -C "$AN" rev-parse chore-x)" --title 'c
 eq "with an [Unreleased] change the same PR is GREEN" "0 true" \
    "$CG_RC $(has 'no card token, and this PR changes the [Unreleased] section' "$CG_OUT")"
 
+echo "== announce_paths: --head may be a branch name with a slash =="
+# Off a PR merge the leg reads the --head value itself, not a commit id.
+ANB="$TMP/announce-branch-name"
+_cg_repo "$ANB" '{"announce_paths": ["app/"]}'
+g -C "$ANB" checkout -q -b feat/x
+_cg_commit "$ANB" app/x.txt 'chore: an app change with no card'
+_cg_run "$ANB" dev --base dev --head feat/x --title 'chore: an app change with no card'
+eq "CONTROL: with [Unreleased] unchanged the PR is RED on the announce leg" "1 true" \
+   "$CG_RC $(has 'touches a changelog.announce_paths member and leaves the [Unreleased] section' "$CG_OUT")"
+_cg_entry "$ANB" '- an app change with no card.' 'docs(changelog): announce it'
+_cg_run "$ANB" dev --base dev --head feat/x --title 'chore: an app change with no card'
+eq "with an [Unreleased] change it is GREEN" "0 true" \
+   "$CG_RC $(has 'no card token, and this PR changes the [Unreleased] section' "$CG_OUT")"
+
 echo "== announce_paths: a CHANGELOG or a delta git cannot read is a refusal, an absent one is not =="
 # A git that fails when its arguments contain GIT_FAIL_ON.
 REAL_GIT="$(command -v git)"; export REAL_GIT
