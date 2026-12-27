@@ -1538,6 +1538,10 @@ if command -v git >/dev/null 2>&1 && [[ -n "${TMP:-}" && "${HOME:-}" == "${TMP:-
        "$(kb_stub_bodies PATCH /tasks/4242.json)"
     eq "⭐ …the durable log names that function and the rc" "true" \
        "$(has "kb_card_start_stage_verdict returned rc 127, which is not one of its answers" "$_ologtxt")"
+    BCS_RUN="$(_bin_beside_stale_lib "$TMP/bcs-stale-read" "$BCS" kb_api_status_var)"
+    _vrun fix/card-4242-dl-77-x
+    eq "⭐ lib without kb_api_status_var: rc 0, NOTHING written" "0|" "$_rc|$(kb_stub_bodies PATCH /tasks/4242.json)"
+    eq "⭐ …the durable log names it as not defined" "true" "$(has "kb_api_status_var is not defined" "$_ologtxt")"
     unset BCS_RUN _sc
 
     _vrun docs/adoption-guide

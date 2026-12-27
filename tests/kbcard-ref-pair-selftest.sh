@@ -673,11 +673,11 @@ eq "control: show beside that lib → rc 0 and it reached the wire" "0|true" \
    "$rc|$([[ "$(kb_stub_total)" -ge 1 ]] && echo true || echo false)"
 unset ISS42 _ref _seg _noun _nf _uf _nk _uk _held _psstale _args _v
 # --- ⭐ beside a lib without kb_xtrace_off, the verbs whose own lines call it refuse (card#11204) --
-# move-board and unlink run `kb_xtrace_off <var>` as a statement; under kbcard's `set -e` that is
-# rc 127 beside an older lib (move-board before any request, unlink after its DELETE). Asked for
-# at dispatch instead: rc 2, no request, the function named.
+# move-board, archive and delete run `kb_xtrace_off <var>` as a statement; under kbcard's `set -e`
+# that is rc 127 beside an older lib (archive and delete after their write). Asked for at dispatch
+# instead: rc 2, no request, the function named.
 _xostale="$(_bin_beside_stale_lib "$TMP/stale-xtrace" "$BIN" kb_xtrace_off)"
-for _args in "move-board --task 505 --to-board dev --column backlog --dry-run" "unlink --link-id 9 --on 505"; do
+for _args in "move-board --task 505 --to-board dev --column backlog --dry-run" "archive --task 505" "delete --task 505"; do
     kb_stub_reset; rc=0
     # shellcheck disable=SC2086
     out="$("$_xostale" $_args 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
@@ -690,7 +690,26 @@ kb_stub_reset; rc=0
 "$_xostale" show --task 505 >/dev/null 2>"$TMP/e" || rc=$?
 eq "control: show beside that lib → rc 0 and it reached the wire" "0|true" \
    "$rc|$([[ "$(kb_stub_total)" -ge 1 ]] && echo true || echo false)"
-unset _xostale _args
+# --- ⭐ the same for kb_api_status_var, which unlink, move --card-start and owner-migrate --apply send
+# their requests through (card#15847). owner-migrate without --apply is a read and is not refused.
+_svstale="$(_bin_beside_stale_lib "$TMP/stale-status-var" "$BIN" kb_api_status_var)"
+printf '{"project":"acme","roster":[]}\n' > "$TMP/coord-empty.json"
+for _args in "unlink --link-id 9 --on 505" "move --task 505 --column in_progress --card-start" "owner-migrate --apply"; do
+    kb_stub_reset; rc=0
+    # shellcheck disable=SC2086
+    out="$(COORD_CONFIG="$TMP/coord-empty.json" "$_svstale" $_args 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
+    eq "⭐ lib without kb_api_status_var: $_args → rc 2, NO request at all" "2|0" "$rc|$(kb_stub_total)"
+    eq "⭐ …names kb_api_status_var as not defined, and that nothing was written" "true|true" \
+       "$(has "kb_api_status_var is not defined — the _kb-board-lib.sh beside this kbcard predates it" "$err")|$(has 'NOTHING was written' "$err")"
+done
+for _args in "move --task 505 --column in_progress" "owner-migrate"; do
+    kb_stub_reset
+    # shellcheck disable=SC2086
+    COORD_CONFIG="$TMP/coord-empty.json" "$_svstale" $_args >/dev/null 2>"$TMP/e" || true
+    eq "control: $_args beside that lib is not refused for it, and reached the wire" "false|true" \
+       "$(has 'kb_api_status_var is not defined' "$(cat "$TMP/e")")|$([[ "$(kb_stub_total)" -ge 1 ]] && echo true || echo false)"
+done
+unset _xostale _svstale _args
 
 unset -f kb_stub_route ppay npatch nget
 unset KB_STUB_PAYLOAD KB_STUB_READ PR178 _p _r _ng _u

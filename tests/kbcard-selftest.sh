@@ -2245,23 +2245,22 @@ eq "control: …and re-read the board's field index to confirm the converge" "2"
 eq "control: …and projects the reconciled option set" '["a","b"]' \
    "$(jq -c '[.options[].value]' <<<"$out")"
 
-# ⭐ a kbcard beside a lib without kb_xtrace_off refuses field retype BEFORE its conversion POST,
-# not after it (card#9777 review round). retype's own non-2xx report calls it around its masking
-# line AFTER the POST already went out — asked for by definedness at cmd_field's own dispatch
-# instead: rc 2, no request at all, the lib named. No other field sub-verb is asked for it, driven
-# below as the negative half of that same claim.
-_fstale="$(_bin_beside_stale_lib "$TMP/stale-field-xtrace" "$BIN" kb_xtrace_off)"
+# ⭐ a kbcard beside a lib without kb_api_status_var refuses field retype before any request. retype
+# sends its conversion through it, after its own field read, so it is asked for by definedness at
+# cmd_field's own dispatch: rc 2, no request at all, the lib named. No other field sub-verb is asked
+# for it, driven below as the negative half of that same claim.
+_fstale="$(_bin_beside_stale_lib "$TMP/stale-field-status" "$BIN" kb_api_status_var)"
 kb_stub_reset; rc=0
 out="$("$_fstale" field retype --field stage --to string 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
-eq "⭐ lib without kb_xtrace_off: field retype --field stage --to string → rc 2, NO request at all" "2|0" "$rc|$(kb_stub_total)"
+eq "⭐ lib without kb_api_status_var: field retype --field stage --to string → rc 2, NO request at all" "2|0" "$rc|$(kb_stub_total)"
 eq "⭐ …names the function as not defined, says re-vendor, and that nothing was written" "true|true|true" \
-   "$(has "kbcard: field retype: kb_xtrace_off is not defined — the _kb-board-lib.sh beside this kbcard predates it" "$err")|$(has 're-vendor the lib with this kbcard' "$err")|$(has 'NOTHING was written' "$err")"
+   "$(has "kbcard: field retype: kb_api_status_var is not defined — the _kb-board-lib.sh beside this kbcard predates it" "$err")|$(has 're-vendor the lib with this kbcard' "$err")|$(has 'NOTHING was written' "$err")"
 for _fsub in "list" "set-options --field stage --options a,b" "create --key probe --label Probe --type string" "delete --field stage"; do
     kb_stub_reset; rc=0
     # shellcheck disable=SC2086
     out="$("$_fstale" field $_fsub 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
-    eq "⭐ …and field $_fsub is UNAFFECTED (not asked for kb_xtrace_off)" "false" \
-       "$(has 'kb_xtrace_off is not defined' "$err")"
+    eq "⭐ …and field $_fsub is UNAFFECTED (not asked for kb_api_status_var)" "false" \
+       "$(has 'kb_api_status_var is not defined' "$err")"
 done
 unset _fsub
 # Control for the zero count: the SAME call through the real kbcard does reach the wire.

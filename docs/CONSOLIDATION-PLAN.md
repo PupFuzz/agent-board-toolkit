@@ -889,12 +889,12 @@ finding with no owner is abandoned, not filed.
   `_kbc_field_create_call` is the `field create` verb's one POST site (it was shared with `field
   retype` until that verb became a thin call on the server's atomic conversion route, which creates
   nothing), and `dl-a1-register-field` carries a second, inline
-  `kb_api_status POST /boards/<id>/custom_fields.json` with its own body literal. Recorded at the
+  `kb_api_status_var … POST /boards/<id>/custom_fields.json` with its own body literal. Recorded at the
   moment the second copy was *created*, per the ground rules — but migrating it is **decision-gated,
   not a cleanup**, and the reason is the shape rule this document already states (*mechanism belongs
   in the primitive; policy belongs at the caller*): the two disagree on **what a non-2xx means**.
   `dl-a1-register-field` is idempotent by contract — its headline re-run guarantee is that a
-  **409/422 is success** (already registered) — and it reads the exact status through `kb_api_status`
+  **409/422 is success** (already registered) — and it reads the exact status through `kb_api_status_var`
   to get that; `_kbc_field_create_call` reports rc only, treats an id-less 2xx as an **unverified
   write**, and its caller `_kbc_field_create` refuses a duplicate key at rc 2 *before* the POST, off
   a board field-index read the one-shot bin does not perform. Adopting the primitive would therefore
@@ -2159,15 +2159,15 @@ finding with no owner is abandoned, not filed.
   `kb_parse_resp`, then test the result for emptiness and refuse with a "nothing was read"
   diagnostic — because a 2xx whose body carries no card is not an empty card, which is this
   program's own *empty vs absent* trap (§ *Diagnosis*, item 1) at the read boundary. **The population, re-derived rather than quoted:**
-  `command grep -n 'kb_api\(_status\)\? GET "/tasks/\$' bin/kbcard bin/_kb-board-lib.sh` — the
+  `command grep -n 'kb_api\(_status\(_var [^ ]* [^ ]*\)\?\)\? GET "/tasks/\$' bin/kbcard bin/_kb-board-lib.sh` — the
   lib is in the derivation because `kb_card_witness` now lives there (card#10029), and so does a
   hit that is NOT a kbcard spelling (`kb_owner_claim`'s card read); the same grep over all of
   `bin/` adds each other bin's own single-card read, each with its own refusal vocabulary.
   ⚠ No figure is written here on purpose: the one this entry used to carry went stale as kbcard
   grew verbs, which is the drift a written count invites. Re-run the grep.
-  ⛔ **THE `kb_api\(_status\)\?` ALTERNATION IS THE LOAD-BEARING PART OF THAT PATTERN, and it is
+  ⛔ **THE `_status` / `_status_var` ALTERNATION IS THE LOAD-BEARING PART OF THAT PATTERN, and it is
   here because the narrower one FAILED.** This entry originally derived on `kb_api GET
-  "/tasks/\$` — and `kb_card_witness` (then `_kbc_card_witness`), the seventh spelling, reads through **`kb_api_status`**,
+  "/tasks/\$` — and `kb_card_witness` (then `_kbc_card_witness`), the seventh spelling, read through **`kb_api_status`** (now `kb_api_status_var`),
   so the narrow grep returned 6 both before and after the commit that minted it. The trigger this
   entry exists to arm was therefore standing on a count that could not move. An instrument that
   greps a NAME answers about the NAME, and a population derived BEFORE an edit cannot see what
@@ -2206,7 +2206,7 @@ finding with no owner is abandoned, not filed.
   consolidating a guard deletes it silently applies here in full.
   ⛔ **AND `kb_card_witness` DIFFERS ON THE WIRE, not just in its posture, which is the part a
   hoist would silently lose.** It is the only one of the seven that reads through
-  **`kb_api_status`** rather than `kb_api` — because a 404 and a 403 are two different answers
+  **`kb_api_status_var`** rather than `kb_api` — because a 404 and a 403 are two different answers
   there and `kb_api` collapses both to rc 1 with `KB_HTTP` stranded in a subshell — and the only
   one that sends **`?trashed=1`**, without which a merely SOFT-deleted card answers 404 exactly as
   a purged one does and a `--hard` read-back reports a DL ref released that is still pinning the

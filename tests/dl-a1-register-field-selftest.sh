@@ -843,9 +843,9 @@ out="$("$_a1stale" 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
 eq "⭐ lib without kb_mask_token/kb_stage_write: the happy-path invocation → rc 2, NO request at all" "2|0" "$rc|$(kb_stub_total)"
 eq "⭐ …names the functions as not defined, says re-vendor, and that nothing was requested" "true|true|true" \
    "$(has "the _kb-board-lib.sh beside this script predates kb_mask_token / kb_stage_write" "$err")|$(has 're-vendor _kb-board-lib.sh alongside this tool' "$err")|$(has 'Nothing was requested' "$err")"
-# Each function missing ALONE is found too — declare -F takes both names in one check, so either
+# Each function missing ALONE is found too — declare -F takes every name in one check, so either
 # one's absence trips it.
-for _fn in kb_mask_token kb_stage_write; do
+for _fn in kb_mask_token kb_stage_write kb_api_status_var; do
     _a1stale1="$(_bin_beside_stale_lib "$TMP/stale-a1-$_fn" "$A1" "$_fn")"
     kb_stub_reset; rc=0
     out="$("$_a1stale1" 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
