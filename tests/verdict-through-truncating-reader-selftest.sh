@@ -188,6 +188,7 @@ DRIVERS=(
   "bin/install-board-hooks|--help"
   "bin/kbcard|help all"
   "bin/next-dl|--help"
+  "bin/pin-check|--help"
   "bin/pr-base-snapshot|--help"
   "bin/promote-released-cards|--help"
   "bin/release-artifacts-check|--help"
@@ -212,6 +213,7 @@ DISPOSITIONED=(
   "bin/changelog-gate|SURVIVES|BUILT SAFE (card#11698) — \`trap '' PIPE\` as the first statement of a RUN (not when sourced: the selftest owns that shell), and every byte — help, report, refusal — written once through a tolerated \`_put\`/\`_put_err\`. Verdict path NOT separately driven here; its run needs a repository with a release tag."
   "bin/dl-collision-gate|SURVIVES|BUILT SAFE (card#12338) — \`trap '' PIPE\` as the first statement after \`set\`, and every byte (help, refusal, and the predicate's report, captured and re-emitted) written through a tolerated \`_put\`/\`_put_err\`. Verdict path NOT separately driven here; its run needs a PR-merge fixture, which tests/dl-collision-gate-selftest.sh builds."
   "bin/pr-base-snapshot|SURVIVES|BUILT SAFE (card#12338) — the same two mechanisms. Verdict path NOT separately driven here; tests/pr-base-snapshot-selftest.sh drives it over merge fixtures without a truncating reader."
+  "bin/pin-check|SURVIVES|BUILT SAFE — \`trap '' PIPE\` before the first write, and every byte written through a tolerated \`_put\`/\`_put_err\`. Verdict path NOT separately driven here."
   "bin/board-stats|SURVIVES|NOT AT RISK — no errexit AND the report renders through child processes, so a killed child neither kills the shell nor is promoted into one. BOTH halves are load-bearing (see defect 2 in the header); adding \`set -e\` alone would move this to LOSES. Its verdict path was measured directly under card#6911: rc 1 and 150 B of stderr survive \`head -n 0\`, \`head -c 1\` and \`head -n 1\`."
 
   # ── KNOWN DEFECTS. Each is a live instance of card#6911 awaiting the two-mechanism fix. They

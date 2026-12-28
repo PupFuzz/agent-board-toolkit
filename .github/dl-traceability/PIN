@@ -15,5 +15,5 @@
 # from the repo root, and replace the `version` and `sha256` lines with `sha256sum` output for the
 # new bytes. Never edit the vendored file in place; the pin check exists to refuse that.
 
-version 0.88.0
-sha256  8d59a1c67f007520b9e95faec4c8017d50a9d5eccf56288fe064c9236ed18c51  dl-traceability.selftest.sh
+version 0.90.0
+sha256  50c7b833fb6cd7c3c580ad3a6f9b96acf4694ae38e79e4fb486ed89ead167fdb  dl-traceability.selftest.sh

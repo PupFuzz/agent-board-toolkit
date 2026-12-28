@@ -514,6 +514,8 @@ _fold_census() {
 #     leading word that matched (`operator`) in lower case for the reader. It folds a word
 #     from the rule file for display, not a source, so it is declared rather than reworded;
 #   * bin/_kbc-stale-blocker.py x1 — `answered lower down` in the module docstring.
+#   * bin/pin-check x1 — the words `lowercase hex digits` in a refusal: they describe the digest that
+#     a PIN line must hold, nothing is folded;
 #   * bin/card-completeness x1 and bin/release-pr-body x1 — `local al='abc…xyzABC…XYZ'` in
 #     `repo_from_origin_url` (card#12169): the ASCII letters written out as a `case`-pattern SET for
 #     GitHub's owner/repo charset, nothing folded. They are spelled out rather than written `A-Za-z`
@@ -540,7 +542,7 @@ eq "the bins naming canonicalizeSource are exactly the two that mirror it" \
 _FOLD_CENSUS_EXPECTED="$(printf '%s\n' '_kb-board-lib.sh=5' '_kbc-stale-blocker.py=1' \
                                        '_shellcheck-pinned=1' 'adopt-to-dl=1' \
                                        'agent-board-toolkit-runtime-check=5' 'card-completeness=1' \
-                                       'gitignore-secret-family-check=4' 'kbcard=8' \
+                                       'gitignore-secret-family-check=4' 'kbcard=8' 'pin-check=1' \
                                        'promote-released-cards=2' 'release-artifacts-check=1' \
                                        'release-pr-body=3')"
 eq "every line under bin/ this predicate admits, attributed per file" \
@@ -549,7 +551,7 @@ eq "every line under bin/ this predicate admits, attributed per file" \
 # and compares them against one number, so a file added to leg 2 without that number moving reds
 # here. ⚠ WHAT IT DOES NOT DO is check the declaration's prose groups against that total — prose
 # does not red on its own — which is exactly why no group figures are written up there any more.
-eq "the per-file census sums to the declared total" "32" \
+eq "the per-file census sums to the declared total" "33" \
    "$(printf '%s\n' "$_FOLD_CENSUS_EXPECTED" | awk -F= '{ n += $2 } END { print n+0 }')"
 
 # LEG 3 — each mirror is WHERE its census says it is. Leg 2's counts alone are satisfied by two

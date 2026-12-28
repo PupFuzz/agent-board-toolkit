@@ -7,7 +7,7 @@
 # whose header maps each rule to the row of the IN/OUT tables it comes from. A body is checked in CI
 # and not only in review because it is also the SQUASH MESSAGE, which outlives the PR page.
 #
-# THIS REPO'S COPY — the framework's template (coord 0.89.0) with its path lines adapted:
+# THIS REPO'S COPY — the framework's template (coord 0.90.0) with its path lines adapted:
 #   * the lint, its selftest and fixtures are VENDORED in `.github/pr-body-lint/`, pinned by the
 #     sha256 lines of `PIN` there (which also says why not `bin/`: here `bin/` is the shipped
 #     product). The lint step reads the base's copy from that path, not `bin/pr-body-lint.py`;
@@ -91,6 +91,7 @@ jobs:
     # body edited while the PR is closed is still judged.
     if: ${{ github.event.pull_request.merged != true }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
       # `fetch-depth: 2` is what puts the BASE side of the PR's merge commit in this checkout: the
       # step below runs the lint out of that commit, so do not drop it (the step fails without it).
