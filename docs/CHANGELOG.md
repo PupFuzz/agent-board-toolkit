@@ -6,6 +6,14 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Changed
+
+- **card#15980** (#584) — **The toolkit's own test run takes less time in CI.** The two longest selftests are split into seven shorter files, each of the four parts of the run tests four files at a time instead of two, and the table that spreads the files over the parts has newer times. Every check is still there. `bash tests/_run-suite.sh` still runs all of them, on your machine too. No tool changes.
+
+### Fixed
+
+- **card#15980** — **`kbcard` no longer prints stray `Broken pipe` lines when it runs under a service or in CI.** Next to its normal output, `kbcard` sometimes wrote `kbcard: line …: printf: write error: Broken pipe` on stderr, once or several times. The result and the exit code were right, but a script that reads stderr saw lines that mean nothing. It happened when `kbcard` looked up a column by name or by id, for example in `kbcard stages` and `kbcard show`, and only where the program that starts it ignores the signal for a closed pipe, as systemd services and CI runners do. **Upgrade:** none. **[vendor]** re-vendor `bin/kbcard` to get it.
+
 ## [0.61.0] - 2026-12-28
 
 **Minor — Security (card#15934): `gitignore-secret-family-check` finds many copies of secret files that it used to miss, so a repository that passed can now fail; `kbcard` has short built-in help, and `kbcard` without arguments prints a short list instead of its whole manual (card#15959, card#15960); the new command and action `pin-check` find copied files that no longer match their recorded checksum (card#15966); reading a large board and the session-start board summary take less time (card#15961, card#15962, card#15979); the toolkit's own test run lists how long each selftest took and its pull-request checks are refreshed to coord v0.90.0 (card#15980, card#12616).** The PRs in `v0.60.0..v0.61.0` that carry a change are #573, #574, #576, #577, #578, #579, #580, #581, #582 and #583, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **minor**: a new tool, a new action and new `kbcard` help, and **acceptance narrowings** in `gitignore-secret-family-check` only: a repository that it passed at `rc 0` in v0.60.0 can now end at `rc 1` (a copy that can be committed, or a `!` rule that it cannot judge) or at `rc 2` (a sparse checkout that leaves out a tracked `.gitignore`, or a `git` command that fails). `git log --oneline v0.60.0..v0.61.0` re-prints the range. Upgrade actions: `docs/UPGRADE.md` §6 v0.61.0.
