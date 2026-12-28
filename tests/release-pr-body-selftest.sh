@@ -39,6 +39,8 @@ _mktmp_scratch; T="$TMP"   # T keeps the fixture's short name; the prelude owns 
 source "$HERE/_gh-own-pr-stub.sh"
 gh_own_pr_stub "$T/gh"
 
+_part_new "the baseline, the tag and the version flags"; ( _part_begin
+T="$TMP"
 # --- fixture: origin + seed (drives the "remote" side) -----------------------
 g init --bare -q "$T/origin.git"
 g -C "$T/origin.git" symbolic-ref HEAD refs/heads/main
@@ -796,6 +798,168 @@ rc=0; (cd "$W" && "$BIN" --version 0.3.0 --base HEAD --head HEAD) >/dev/null 2>"
 eq "control: an empty range → rc 0"                  "0"     "$rc"
 eq "control: …and no correlation-gap report"         "false" "$(has 'correlation gap:' "$(cat "$T/emptyrange.err")")"
 
+echo "== value-taking flags reject an EMPTY value (card#5146) =="
+# `--base ""` previously fell through to deriving the baseline from LOCAL tags — the exact
+# reading this tool takes pains to make explicit, silently substituted for the one the caller
+# named. Every value-taking flag now dies by name instead.
+# The population is DERIVED from the bin, not typed here (card#6645). A hand list cannot go red
+# when the bin grows a flag, so a totality claim made over one narrows silently with every
+# release — measured on this repo: `promote-stage-guard-selftest` named five of
+# `promote-released-cards`' six guarded flags for two minor versions under the same claim.
+# `expect_value_flags` compares the list below against the bin's own guard call sites and reds
+# in both directions, so this block's claim cannot outlive the population it is about.
+VALUE_FLAGS=(--version --base --head --config)
+expect_value_flags "$BIN" "${VALUE_FLAGS[@]}"
+for f in "${VALUE_FLAGS[@]}"; do
+    rc=0; err="$("$BIN" "$f" "" 2>&1)" || rc=$?
+    eq "$f \"\" → rc 2"           "2"    "$rc"
+    eq "$f \"\" names the flag"   "true" "$(case "$err" in *"$f requires a non-empty value"*) echo true ;; *) echo false ;; esac)"
+done
+rc=0; err="$("$BIN" --base 2>&1)" || rc=$?
+eq "trailing --base → rc 2"                   "2"     "$rc"
+eq "trailing --base does not leak set -u"     "false" "$(case "$err" in *'unbound variable'*) echo true ;; *) echo false ;; esac)"
+
+echo "== --tag prints just the tag name, without touching the network (card#7203) =="
+# `tag_format` had ONE reader — this tool — and `bin/release-tag-check` needed the same answer,
+# so it hardcoded `v${VERSION}` and polled for a tag that cannot exist under any other scheme.
+# `--tag` is how that second caller asks the owner instead of carrying a second copy of the
+# mapping, and it must answer WITHOUT the baseline fetch below it: the caller is a CI gate whose
+# whole job is to survive a remote it may not be able to read.
+tokencfg 'DL-[0-9]+'   # config still carries tag_format: release-{{version}}
+rc=0; tagout="$( (cd "$W" && "$BIN" --tag --version 0.3.0) 2>&1 )" || rc=$?
+eq "--tag → rc 0"                            "0"                "$rc"
+eq "…prints the tag_format tag, alone"       "release-0.3.0"    "$tagout"
+
+# THE NO-NETWORK PROPERTY, MEASURED rather than asserted from reading: origin is repointed at a
+# path that is not a repository, which makes the baseline fetch fail HARD (the tool's documented
+# fail-loud). `--tag` must still answer.
+g -C "$W" remote set-url origin "$T/no-such-origin.git"
+rc=0; tagout2="$( (cd "$W" && "$BIN" --tag --version 0.3.0) 2>&1 )" || rc=$?
+eq "--tag answers with origin unreachable"   "0"                "$rc"
+eq "…with the same tag"                      "release-0.3.0"    "$tagout2"
+# CONTROL — the SAME invocation without --tag must fail on that unreachable origin, or the arm
+# above proves nothing about the early return (it would pass for a tool that never fetches).
+rc=0; out="$( (cd "$W" && "$BIN" --version 0.3.0) 2>&1 )" || rc=$?
+eq "control: a full body on the same remote fails" "2"          "$rc"
+eq "control: …because the baseline fetch is fatal" "true"       "$(has 'cannot fetch origin' "$out")"
+g -C "$W" remote set-url origin "$T/origin.git"
+
+# There is no default scheme since card#12945: no key ⇒ refused (the tag_format-is-REQUIRED block
+# below drives every mode), and the v-prefixed scheme is spelled out.
+cat > "$W/.release-pr.json" <<'EOF'
+{ "ref_token_regex": "DL-[0-9]+" }
+EOF
+rc=0; ( cd "$W" && "$BIN" --tag --version 0.3.0 ) >/dev/null 2>&1 || rc=$?
+eq "no tag_format ⇒ --tag refuses (rc 2)"    "2"                "$rc"
+cat > "$W/.release-pr.json" <<'EOF'
+{ "ref_token_regex": "DL-[0-9]+", "tag_format": "v{{version}}" }
+EOF
+eq "a v-prefixed scheme ⇒ v<version>"        "v0.3.0"           "$( (cd "$W" && "$BIN" --tag --version 0.3.0) 2>&1 )"
+cat > "$W/.release-pr.json" <<'EOF'
+{ "ref_token_regex": "DL-[0-9]+", "tag_format": "{{version}}" }
+EOF
+eq "an unprefixed scheme ⇒ the bare version" "0.3.0"            "$( (cd "$W" && "$BIN" --tag --version 0.3.0) 2>&1 )"
+
+# The version may also come from version_file+version_regex, which is the path a caller with no
+# --version takes.
+cat > "$W/.release-pr.json" <<'EOF'
+{ "ref_token_regex": "DL-[0-9]+", "version_file": "VERSION", "version_regex": "[0-9]+\\.[0-9]+\\.[0-9]+", "tag_format": "release-{{version}}" }
+EOF
+printf '0.9.9\n' > "$W/VERSION"
+eq "…and --tag resolves it from version_file" "release-0.9.9"   "$( (cd "$W" && "$BIN" --tag) 2>&1 )"
+
+echo "== the query modes are mutually exclusive, COUNTED not pairwise =="
+# Each mode replaces the whole output with one answer, so any two means one is silently lost.
+# The check was a single `--manifest && --card-manifest` test; with a third mode a pairwise
+# test admits exactly the combination nobody wrote down. The modes are DERIVED from the bin's
+# own `query_mode` registrations and every pair is driven, so a mode added there is covered here
+# the day it lands; the two named witnesses keep an empty derivation from passing.
+mapfile -t QMODES < <(command grep -oE '^query_mode "\$[A-Z_]+"[[:space:]]+--[a-z-]+' "$BIN" | awk '{print $NF}')
+eq "derivation witness: --tag is a query mode"          "true" "$(has_line --tag "$(printf '%s\n' "${QMODES[@]}")")"
+eq "derivation witness: --tool-version is a query mode" "true" "$(has_line --tool-version "$(printf '%s\n' "${QMODES[@]}")")"
+# Completeness: a registration spelled in a shape the pattern above misses would otherwise drop
+# its pairs silently. Every `query_mode` call line must have been derived.
+eq "derivation covers every query_mode registration line" \
+   "$(command grep -cE '^[[:space:]]*query_mode[[:space:]]' "$BIN")" "${#QMODES[@]}"
+for ((i = 0; i < ${#QMODES[@]}; i++)); do
+  for ((j = i + 1; j < ${#QMODES[@]}; j++)); do
+    pair="${QMODES[i]} ${QMODES[j]}"
+    rc=0; err="$( (cd "$W" && "$BIN" "${QMODES[i]}" "${QMODES[j]}" --version 0.3.0) 2>&1 )" || rc=$?
+    eq "$pair → rc 2"                          "2"                "$rc"
+    eq "…naming both modes"                    "true"             "$(has "${QMODES[i]}, ${QMODES[j]} are mutually exclusive query modes" "$err")"
+  done
+done
+# CONTROL — one mode alone is accepted, so the refusal above is about the COMBINATION.
+rc=0; (cd "$W" && "$BIN" --tag --version 0.3.0) >/dev/null 2>&1 || rc=$?
+eq "control: one mode alone is fine"         "0"                "$rc"
+
+echo "== --tool-version prints the toolkit version this FILE is — from a copy, with no checkout =="
+# `--version` is an INPUT naming the release; `--tool-version` asks the tool what it is. The
+# answer must come from the file itself: a seat's copy under ~/.local/bin has no checkout, no
+# VERSION beside it and no config, and every one of those is absent or a DECOY below.
+TOOLKIT_VERSION="$(tr -d '\n' < "$HERE/../VERSION")"
+printf '%s\n' "$TOOLKIT_VERSION" > "$T/tv-want"
+SEAT="$T/seat"; mkdir -p "$SEAT/bin" "$SEAT/cwd"
+cp "$BIN" "$SEAT/bin/release-pr-body"
+if git -C "$SEAT/cwd" rev-parse --git-dir >/dev/null 2>&1; then
+  bad "fixture broken: the copy's cwd is inside a git work tree"
+else
+  ok "the copy runs outside every git work tree"
+fi
+if [ -L "$SEAT/bin/release-pr-body" ] || [ -e "$SEAT/VERSION" ] || [ -e "$SEAT/cwd/.release-pr.json" ]; then
+  bad "fixture broken: the copy is a symlink or has a VERSION/config beside it"
+else
+  ok "the copy is a plain file with no VERSION or config beside it"
+fi
+
+# _tv <dir> <bin> <args...> — run from <dir>; stdout/stderr to tv-out/tv-err, rc to TV_RC.
+_tv() { local d="$1"; shift; TV_RC=0; (cd "$d" && "$@") >"$T/tv-out" 2>"$T/tv-err" || TV_RC=$?; }
+
+_tv "$SEAT/cwd" "$SEAT/bin/release-pr-body" --tool-version
+eq "copy: --tool-version → rc 0"                   "0"    "$TV_RC"
+eq "copy: stdout is exactly VERSION and a newline" "true" "$(cmp -s "$T/tv-out" "$T/tv-want" && echo true || echo false)"
+eq "copy: stderr is silent"                        ""     "$(cat "$T/tv-err")"
+
+# DECOYS — a VERSION where a path-relative read would look (beside bin/, and in the cwd) and a
+# config naming a different release. An implementation reading any of them prints 6.6.6.
+printf '6.6.6\n' > "$SEAT/VERSION"; printf '6.6.6\n' > "$SEAT/cwd/VERSION"
+printf '{ "tag_format": "v{{version}}", "version_file": "VERSION", "version_regex": "[0-9.]+" }\n' > "$SEAT/cwd/.release-pr.json"
+_tv "$SEAT/cwd" "$SEAT/bin/release-pr-body" --tool-version
+eq "decoys: still exactly the toolkit version"     "true" "$(cmp -s "$T/tv-out" "$T/tv-want" && echo true || echo false)"
+eq "decoys: control — the release version IS 6.6.6 here" "v6.6.6" "$( (cd "$SEAT/cwd" && "$SEAT/bin/release-pr-body" --tag) 2>&1 )"
+
+echo "== --version keeps its meaning: the RELEASE version, an input =="
+# Presence witnesses, green before and after: the flag the card could not repurpose still names
+# the release and still demands a value.
+eq "--tag --version maps the RELEASE version"      "release-3.4.5" "$( (cd "$W" && "$BIN" --tag --version 3.4.5) 2>&1 )"
+_tv "$W" "$BIN" --version
+eq "bare --version → rc 2"                         "2"    "$TV_RC"
+eq "…still asking for the release version's value" "true" "$(has '--version requires a non-empty value' "$(cat "$T/tv-err")")"
+eq "…and prints nothing on stdout"                 ""     "$(cat "$T/tv-out")"
+
+echo "== --tool-version with other arguments =="
+# Inputs are ignored: the answer needs no config, no range and no release version, so neither a
+# missing config nor unresolvable refs are consulted. Another QUERY mode is refused (the pairs
+# above); a malformed argument is still refused, wherever it sits.
+_tv "$W" "$BIN" --tool-version --version 3.4.5 --config "$T/no-such.json" --base no-such-ref --head no-such-ref
+eq "with every input flag → rc 0"                  "0"    "$TV_RC"
+eq "…printing the TOOL version, not 3.4.5 or 0.9.9" "true" "$(cmp -s "$T/tv-out" "$T/tv-want" && echo true || echo false)"
+_tv "$W" "$BIN" --version 3.4.5 --tool-version
+eq "flag order does not matter"                    "true" "$(cmp -s "$T/tv-out" "$T/tv-want" && echo true || echo false)"
+_tv "$W" "$BIN" --tool-version --no-such-flag
+eq "an unknown argument after it → rc 2"           "2"    "$TV_RC"
+eq "…named"                                        "true" "$(has "unknown arg '--no-such-flag'" "$(cat "$T/tv-err")")"
+eq "…and no version printed"                       ""     "$(cat "$T/tv-out")"
+_tv "$W" "$BIN" --tool-version --base
+eq "a value flag missing its value → rc 2"         "2"    "$TV_RC"
+eq "…named"                                        "true" "$(has '--base requires a non-empty value' "$(cat "$T/tv-err")")"
+
+echo "== --help lists --tool-version =="
+eq "usage names the flag"                          "true" "$(has_line '#   release-pr-body --tool-version    # print the agent-board-toolkit version THIS FILE is, and exit' "$("$BIN" --help)")"
+_part_end ) &>"$PART_LOG" &
+
+_part_new "the card coverage, the footer and the artifacts"; ( _part_begin
+T="$TMP"
 echo "== the card-coverage gate can FIRE on a card#-spelled range (card#5877) =="
 # WHAT WAS BROKEN. `card_coverage_section` computed its manifest from `ref_token_regex` only,
 # and short-circuited on an empty one with a confident `_No shipped DL refs in range._`. This
@@ -1495,165 +1659,7 @@ eq "every DECLARED field is emitted, in order, and nothing else" "$SPL_DECLARED"
 rc=0; ( cd "$CR" && "$BIN" --version 0.2.0 --base v0.1.0 --head HEAD --card-manifest ) >/dev/null 2>"$SPL/q.err" || rc=$?
 eq "control: --card-manifest → rc 0"                    "0"     "$rc"
 eq "control: …and emits no announce block"              "false" "$(has 'announce:begin' "$(cat "$SPL/q.err")")"
-
-echo "== value-taking flags reject an EMPTY value (card#5146) =="
-# `--base ""` previously fell through to deriving the baseline from LOCAL tags — the exact
-# reading this tool takes pains to make explicit, silently substituted for the one the caller
-# named. Every value-taking flag now dies by name instead.
-# The population is DERIVED from the bin, not typed here (card#6645). A hand list cannot go red
-# when the bin grows a flag, so a totality claim made over one narrows silently with every
-# release — measured on this repo: `promote-stage-guard-selftest` named five of
-# `promote-released-cards`' six guarded flags for two minor versions under the same claim.
-# `expect_value_flags` compares the list below against the bin's own guard call sites and reds
-# in both directions, so this block's claim cannot outlive the population it is about.
-VALUE_FLAGS=(--version --base --head --config)
-expect_value_flags "$BIN" "${VALUE_FLAGS[@]}"
-for f in "${VALUE_FLAGS[@]}"; do
-    rc=0; err="$("$BIN" "$f" "" 2>&1)" || rc=$?
-    eq "$f \"\" → rc 2"           "2"    "$rc"
-    eq "$f \"\" names the flag"   "true" "$(case "$err" in *"$f requires a non-empty value"*) echo true ;; *) echo false ;; esac)"
-done
-rc=0; err="$("$BIN" --base 2>&1)" || rc=$?
-eq "trailing --base → rc 2"                   "2"     "$rc"
-eq "trailing --base does not leak set -u"     "false" "$(case "$err" in *'unbound variable'*) echo true ;; *) echo false ;; esac)"
-
-echo "== --tag prints just the tag name, without touching the network (card#7203) =="
-# `tag_format` had ONE reader — this tool — and `bin/release-tag-check` needed the same answer,
-# so it hardcoded `v${VERSION}` and polled for a tag that cannot exist under any other scheme.
-# `--tag` is how that second caller asks the owner instead of carrying a second copy of the
-# mapping, and it must answer WITHOUT the baseline fetch below it: the caller is a CI gate whose
-# whole job is to survive a remote it may not be able to read.
-tokencfg 'DL-[0-9]+'   # config still carries tag_format: release-{{version}}
-rc=0; tagout="$( (cd "$W" && "$BIN" --tag --version 0.3.0) 2>&1 )" || rc=$?
-eq "--tag → rc 0"                            "0"                "$rc"
-eq "…prints the tag_format tag, alone"       "release-0.3.0"    "$tagout"
-
-# THE NO-NETWORK PROPERTY, MEASURED rather than asserted from reading: origin is repointed at a
-# path that is not a repository, which makes the baseline fetch fail HARD (the tool's documented
-# fail-loud). `--tag` must still answer.
-g -C "$W" remote set-url origin "$T/no-such-origin.git"
-rc=0; tagout2="$( (cd "$W" && "$BIN" --tag --version 0.3.0) 2>&1 )" || rc=$?
-eq "--tag answers with origin unreachable"   "0"                "$rc"
-eq "…with the same tag"                      "release-0.3.0"    "$tagout2"
-# CONTROL — the SAME invocation without --tag must fail on that unreachable origin, or the arm
-# above proves nothing about the early return (it would pass for a tool that never fetches).
-rc=0; out="$( (cd "$W" && "$BIN" --version 0.3.0) 2>&1 )" || rc=$?
-eq "control: a full body on the same remote fails" "2"          "$rc"
-eq "control: …because the baseline fetch is fatal" "true"       "$(has 'cannot fetch origin' "$out")"
-g -C "$W" remote set-url origin "$T/origin.git"
-
-# There is no default scheme since card#12945: no key ⇒ refused (the tag_format-is-REQUIRED block
-# below drives every mode), and the v-prefixed scheme is spelled out.
-cat > "$W/.release-pr.json" <<'EOF'
-{ "ref_token_regex": "DL-[0-9]+" }
-EOF
-rc=0; ( cd "$W" && "$BIN" --tag --version 0.3.0 ) >/dev/null 2>&1 || rc=$?
-eq "no tag_format ⇒ --tag refuses (rc 2)"    "2"                "$rc"
-cat > "$W/.release-pr.json" <<'EOF'
-{ "ref_token_regex": "DL-[0-9]+", "tag_format": "v{{version}}" }
-EOF
-eq "a v-prefixed scheme ⇒ v<version>"        "v0.3.0"           "$( (cd "$W" && "$BIN" --tag --version 0.3.0) 2>&1 )"
-cat > "$W/.release-pr.json" <<'EOF'
-{ "ref_token_regex": "DL-[0-9]+", "tag_format": "{{version}}" }
-EOF
-eq "an unprefixed scheme ⇒ the bare version" "0.3.0"            "$( (cd "$W" && "$BIN" --tag --version 0.3.0) 2>&1 )"
-
-# The version may also come from version_file+version_regex, which is the path a caller with no
-# --version takes.
-cat > "$W/.release-pr.json" <<'EOF'
-{ "ref_token_regex": "DL-[0-9]+", "version_file": "VERSION", "version_regex": "[0-9]+\\.[0-9]+\\.[0-9]+", "tag_format": "release-{{version}}" }
-EOF
-printf '0.9.9\n' > "$W/VERSION"
-eq "…and --tag resolves it from version_file" "release-0.9.9"   "$( (cd "$W" && "$BIN" --tag) 2>&1 )"
-
-echo "== the query modes are mutually exclusive, COUNTED not pairwise =="
-# Each mode replaces the whole output with one answer, so any two means one is silently lost.
-# The check was a single `--manifest && --card-manifest` test; with a third mode a pairwise
-# test admits exactly the combination nobody wrote down. The modes are DERIVED from the bin's
-# own `query_mode` registrations and every pair is driven, so a mode added there is covered here
-# the day it lands; the two named witnesses keep an empty derivation from passing.
-mapfile -t QMODES < <(command grep -oE '^query_mode "\$[A-Z_]+"[[:space:]]+--[a-z-]+' "$BIN" | awk '{print $NF}')
-eq "derivation witness: --tag is a query mode"          "true" "$(has_line --tag "$(printf '%s\n' "${QMODES[@]}")")"
-eq "derivation witness: --tool-version is a query mode" "true" "$(has_line --tool-version "$(printf '%s\n' "${QMODES[@]}")")"
-# Completeness: a registration spelled in a shape the pattern above misses would otherwise drop
-# its pairs silently. Every `query_mode` call line must have been derived.
-eq "derivation covers every query_mode registration line" \
-   "$(command grep -cE '^[[:space:]]*query_mode[[:space:]]' "$BIN")" "${#QMODES[@]}"
-for ((i = 0; i < ${#QMODES[@]}; i++)); do
-  for ((j = i + 1; j < ${#QMODES[@]}; j++)); do
-    pair="${QMODES[i]} ${QMODES[j]}"
-    rc=0; err="$( (cd "$W" && "$BIN" "${QMODES[i]}" "${QMODES[j]}" --version 0.3.0) 2>&1 )" || rc=$?
-    eq "$pair → rc 2"                          "2"                "$rc"
-    eq "…naming both modes"                    "true"             "$(has "${QMODES[i]}, ${QMODES[j]} are mutually exclusive query modes" "$err")"
-  done
-done
-# CONTROL — one mode alone is accepted, so the refusal above is about the COMBINATION.
-rc=0; (cd "$W" && "$BIN" --tag --version 0.3.0) >/dev/null 2>&1 || rc=$?
-eq "control: one mode alone is fine"         "0"                "$rc"
-
-echo "== --tool-version prints the toolkit version this FILE is — from a copy, with no checkout =="
-# `--version` is an INPUT naming the release; `--tool-version` asks the tool what it is. The
-# answer must come from the file itself: a seat's copy under ~/.local/bin has no checkout, no
-# VERSION beside it and no config, and every one of those is absent or a DECOY below.
-TOOLKIT_VERSION="$(tr -d '\n' < "$HERE/../VERSION")"
-printf '%s\n' "$TOOLKIT_VERSION" > "$T/tv-want"
-SEAT="$T/seat"; mkdir -p "$SEAT/bin" "$SEAT/cwd"
-cp "$BIN" "$SEAT/bin/release-pr-body"
-if git -C "$SEAT/cwd" rev-parse --git-dir >/dev/null 2>&1; then
-  bad "fixture broken: the copy's cwd is inside a git work tree"
-else
-  ok "the copy runs outside every git work tree"
-fi
-if [ -L "$SEAT/bin/release-pr-body" ] || [ -e "$SEAT/VERSION" ] || [ -e "$SEAT/cwd/.release-pr.json" ]; then
-  bad "fixture broken: the copy is a symlink or has a VERSION/config beside it"
-else
-  ok "the copy is a plain file with no VERSION or config beside it"
-fi
-
-# _tv <dir> <bin> <args...> — run from <dir>; stdout/stderr to tv-out/tv-err, rc to TV_RC.
-_tv() { local d="$1"; shift; TV_RC=0; (cd "$d" && "$@") >"$T/tv-out" 2>"$T/tv-err" || TV_RC=$?; }
-
-_tv "$SEAT/cwd" "$SEAT/bin/release-pr-body" --tool-version
-eq "copy: --tool-version → rc 0"                   "0"    "$TV_RC"
-eq "copy: stdout is exactly VERSION and a newline" "true" "$(cmp -s "$T/tv-out" "$T/tv-want" && echo true || echo false)"
-eq "copy: stderr is silent"                        ""     "$(cat "$T/tv-err")"
-
-# DECOYS — a VERSION where a path-relative read would look (beside bin/, and in the cwd) and a
-# config naming a different release. An implementation reading any of them prints 6.6.6.
-printf '6.6.6\n' > "$SEAT/VERSION"; printf '6.6.6\n' > "$SEAT/cwd/VERSION"
-printf '{ "tag_format": "v{{version}}", "version_file": "VERSION", "version_regex": "[0-9.]+" }\n' > "$SEAT/cwd/.release-pr.json"
-_tv "$SEAT/cwd" "$SEAT/bin/release-pr-body" --tool-version
-eq "decoys: still exactly the toolkit version"     "true" "$(cmp -s "$T/tv-out" "$T/tv-want" && echo true || echo false)"
-eq "decoys: control — the release version IS 6.6.6 here" "v6.6.6" "$( (cd "$SEAT/cwd" && "$SEAT/bin/release-pr-body" --tag) 2>&1 )"
-
-echo "== --version keeps its meaning: the RELEASE version, an input =="
-# Presence witnesses, green before and after: the flag the card could not repurpose still names
-# the release and still demands a value.
-eq "--tag --version maps the RELEASE version"      "release-3.4.5" "$( (cd "$W" && "$BIN" --tag --version 3.4.5) 2>&1 )"
-_tv "$W" "$BIN" --version
-eq "bare --version → rc 2"                         "2"    "$TV_RC"
-eq "…still asking for the release version's value" "true" "$(has '--version requires a non-empty value' "$(cat "$T/tv-err")")"
-eq "…and prints nothing on stdout"                 ""     "$(cat "$T/tv-out")"
-
-echo "== --tool-version with other arguments =="
-# Inputs are ignored: the answer needs no config, no range and no release version, so neither a
-# missing config nor unresolvable refs are consulted. Another QUERY mode is refused (the pairs
-# above); a malformed argument is still refused, wherever it sits.
-_tv "$W" "$BIN" --tool-version --version 3.4.5 --config "$T/no-such.json" --base no-such-ref --head no-such-ref
-eq "with every input flag → rc 0"                  "0"    "$TV_RC"
-eq "…printing the TOOL version, not 3.4.5 or 0.9.9" "true" "$(cmp -s "$T/tv-out" "$T/tv-want" && echo true || echo false)"
-_tv "$W" "$BIN" --version 3.4.5 --tool-version
-eq "flag order does not matter"                    "true" "$(cmp -s "$T/tv-out" "$T/tv-want" && echo true || echo false)"
-_tv "$W" "$BIN" --tool-version --no-such-flag
-eq "an unknown argument after it → rc 2"           "2"    "$TV_RC"
-eq "…named"                                        "true" "$(has "unknown arg '--no-such-flag'" "$(cat "$T/tv-err")")"
-eq "…and no version printed"                       ""     "$(cat "$T/tv-out")"
-_tv "$W" "$BIN" --tool-version --base
-eq "a value flag missing its value → rc 2"         "2"    "$TV_RC"
-eq "…named"                                        "true" "$(has '--base requires a non-empty value' "$(cat "$T/tv-err")")"
-
-echo "== --help lists --tool-version =="
-eq "usage names the flag"                          "true" "$(has_line '#   release-pr-body --tool-version    # print the agent-board-toolkit version THIS FILE is, and exit' "$("$BIN" --help)")"
+_part_end ) &>"$PART_LOG" &
 
 echo "== the Review: sentence reports each bundled change's review record (card#11149, card#15178) =="
 # THE CONTRACT: one verifier call per bundled PR, `<verifier> <owner>/<repo>#<pr>`; exit 0 is a
@@ -1729,6 +1735,36 @@ _rv() {
   RV_LINE="$(printf '%s\n' "$RV_OUT" | awk 'p { print; exit } $0 == "## Bundled (generated — do not hand-edit)" { p = 1 }')"
 }
 
+# CTRL-C REACHES IT. A terminal's Ctrl-C is a SIGINT to the foreground process GROUP; `timeout`
+# runs the verifier in a group of its own, so only an interrupt the generator itself acts on stops
+# the wait. The generator runs as its own group leader (setsid) under a wrapper that records its
+# rc; SIGINT goes to that group while the verifier hangs 20s on the first PR, under a 30s bound.
+# The launch is an ASYNC list, and with job control off POSIX has an async list start with SIGINT
+# and SIGQUIT IGNORED — an ignore every exec below would inherit, so the generator could not trap
+# the very interrupt this case sends. bash 5.2 skipped that ignore for an and-list like `cd … &&
+# …`; bash 5.3 applies it (Ubuntu 26.04 ships 5.3, card#12948), which is how this case went red
+# there with the generator untouched. The `trap - INT QUIT` inside the async list resets them to
+# default (POSIX interp 751, which 5.3 implements), so the generator starts the way a terminal
+# starts it, on either bash.
+# In a part the reset does not work, because the part is itself an async list: this check is outside them.
+_need -x "$(command -v setsid || echo setsid)" setsid
+printf '%s\n' '#!/usr/bin/env bash' 'echo $$ > "$RV_PG"' "trap ':' INT" '"$@"' 'echo $? > "$RV_RCF"' > "$RV/int-run"
+chmod +x "$RV/int-run"
+rm -f "$RV/pg" "$RV/rcf"
+RV_T0="$(date +%s)"
+( { trap - INT QUIT; cd "$RVR" && RV_PG="$RV/pg" RV_RCF="$RV/rcf" setsid "$RV/int-run" env -u RELEASE_PR_REVIEW_VERIFIER -u RELEASE_PR_REVIEW_VERIFIER_TIMEOUT \
+    PATH="$RVB:$RV_PATH" GITHUB_REPOSITORY=acme/widget RV_LOG="$RV/log" RV_SLOW=all RV_SLEEP=20 \
+    "$BIN" --version 0.2.0 --base v0.1.0 --head "$RV_MID" >"$RV/out" 2>"$RV/err"; } & )
+for _i in $(seq 1 50); do [[ -s "$RV/pg" ]] && break; sleep 0.1; done
+sleep 1.5
+kill -INT -- "-$(cat "$RV/pg")" 2>/dev/null || true
+for _i in $(seq 1 300); do [[ -s "$RV/rcf" ]] && break; sleep 0.1; done
+RV_SECS=$(( $(date +%s) - RV_T0 ))
+eq "SIGINT while the verifier hangs: the generator stops promptly (<10s of a 20s hang)" "true" "$([[ -s "$RV/rcf" && "$RV_SECS" -lt 10 ]] && echo true || echo false)"
+eq "…as an interrupted run (rc 130), not a finished one" "130" "$(cat "$RV/rcf" 2>/dev/null)"
+eq "…and it prints no body"                              "" "$(cat "$RV/out")"
+
+_part_new "the Review: sentence"; ( _part_begin
 _rv "$RV_MID"
 eq "all records → rc 0"                                  "0" "$RV_RC"
 eq "…the sentence is the first line under ## Bundled"   "Review: 3 of 3 bundled changes have an independent review record." "$RV_LINE"
@@ -1780,34 +1816,6 @@ _rv v0.1.0 RELEASE_PR_REVIEW_VERIFIER=off
 eq "zero bundled changes, verifier turned off"          "Review: no bundled changes." "$RV_LINE"
 _rv v0.1.0 PATH="$RV_PATH"
 eq "zero bundled changes, no verifier"                  "Review: no bundled changes." "$RV_LINE"
-
-# CTRL-C REACHES IT. A terminal's Ctrl-C is a SIGINT to the foreground process GROUP; `timeout`
-# runs the verifier in a group of its own, so only an interrupt the generator itself acts on stops
-# the wait. The generator runs as its own group leader (setsid) under a wrapper that records its
-# rc; SIGINT goes to that group while the verifier hangs 20s on the first PR, under a 30s bound.
-# The launch is an ASYNC list, and with job control off POSIX has an async list start with SIGINT
-# and SIGQUIT IGNORED — an ignore every exec below would inherit, so the generator could not trap
-# the very interrupt this case sends. bash 5.2 skipped that ignore for an and-list like `cd … &&
-# …`; bash 5.3 applies it (Ubuntu 26.04 ships 5.3, card#12948), which is how this case went red
-# there with the generator untouched. The `trap - INT QUIT` inside the async list resets them to
-# default (POSIX interp 751, which 5.3 implements), so the generator starts the way a terminal
-# starts it, on either bash.
-_need -x "$(command -v setsid || echo setsid)" setsid
-printf '%s\n' '#!/usr/bin/env bash' 'echo $$ > "$RV_PG"' "trap ':' INT" '"$@"' 'echo $? > "$RV_RCF"' > "$RV/int-run"
-chmod +x "$RV/int-run"
-rm -f "$RV/pg" "$RV/rcf"
-RV_T0="$(date +%s)"
-( { trap - INT QUIT; cd "$RVR" && RV_PG="$RV/pg" RV_RCF="$RV/rcf" setsid "$RV/int-run" env -u RELEASE_PR_REVIEW_VERIFIER -u RELEASE_PR_REVIEW_VERIFIER_TIMEOUT \
-    PATH="$RVB:$RV_PATH" GITHUB_REPOSITORY=acme/widget RV_LOG="$RV/log" RV_SLOW=all RV_SLEEP=20 \
-    "$BIN" --version 0.2.0 --base v0.1.0 --head "$RV_MID" >"$RV/out" 2>"$RV/err"; } & )
-for _i in $(seq 1 50); do [[ -s "$RV/pg" ]] && break; sleep 0.1; done
-sleep 1.5
-kill -INT -- "-$(cat "$RV/pg")" 2>/dev/null || true
-for _i in $(seq 1 300); do [[ -s "$RV/rcf" ]] && break; sleep 0.1; done
-RV_SECS=$(( $(date +%s) - RV_T0 ))
-eq "SIGINT while the verifier hangs: the generator stops promptly (<10s of a 20s hang)" "true" "$([[ -s "$RV/rcf" && "$RV_SECS" -lt 10 ]] && echo true || echo false)"
-eq "…as an interrupted run (rc 130), not a finished one" "130" "$(cat "$RV/rcf" 2>/dev/null)"
-eq "…and it prints no body"                              "" "$(cat "$RV/out")"
 
 _rv HEAD
 eq "a bundled line with no PR number → rc 0"             "0" "$RV_RC"
@@ -1871,7 +1879,10 @@ eq "origin [https://github.com/mona-cat_octo/gizmo]: the verifier is asked mona-
    "$(printf 'mona-cat_octo/gizmo#%s\n' 11 12 13)" "$(printf '%s\n' "$RV_CALLS" | sort)"
 g -C "$RVR" remote set-url origin git@github.com:acme/gadget.git
 unset _u RV_SECRET
+_part_end ) &>"$PART_LOG" &
 
+_part_new "the merge train, and direct-push reverts"; ( _part_begin
+RV="$TMP"
 echo "== a merge-train range is bundled and reviewed per PR, not per commit (card#11580) =="
 # THE DEFECT (measured on agent-board-framework v0.64.0): a range carrying a merge-train commit
 # listed the train's PRs as raw branch-commit subjects with no PR number, and the Review: sentence's
@@ -2120,7 +2131,20 @@ eq "fixture: the clone is shallow and cannot read the reverted commit" \
 eq "a revert whose reverted commit is unreadable in a shallow clone is not measured, not credited" \
    "0|Review: 0 of 1 bundled changes have an independent review record; not measured: $(g -C "$RV/shal" rev-parse --short HEAD)." "$SH_RC|$SH_LINE"
 eq "…and the verifier is not asked about it" "" "$(cat "$RV/log")"
+_part_end ) &>"$PART_LOG" &
 
+# The fixture of a REVERTED MERGE COMMIT, which two parts below read: #31 merges `feat: m` (#30), and is
+# reverted by `git revert -m 1`.
+MX="$T/mx"; g init -q "$MX"
+echo 0 > "$MX/f"; g -C "$MX" add f; g -C "$MX" commit -qm "chore: init"; g -C "$MX" tag v0.1.0
+g -C "$MX" checkout -qb m; echo 1 > "$MX/m"; g -C "$MX" add m; g -C "$MX" commit -qm "feat: m DL-8 (card#10) (#30)"
+g -C "$MX" checkout -q main; echo 2 > "$MX/o"; g -C "$MX" add o; g -C "$MX" commit -qm "fix: other (#29)"
+g -C "$MX" merge -q --no-ff m -m "Merge pull request #31 from acme/m"; MX_M="$(g -C "$MX" rev-parse HEAD)"
+g -C "$MX" revert --no-edit -m 1 "$MX_M" >/dev/null; MX_R="$(g -C "$MX" rev-parse HEAD)"
+echo '{"tag_format": "v{{version}}","ref_token_regex":"DL-[0-9]+","card_token_regex":"card#[0-9]+"}' > "$MX/.release-pr.json"
+
+_part_new "the refs of a revert and of what it reverts"; ( _part_begin
+T="$TMP"
 echo "== a card or DL a revert names is not shipped; a reverted change is named in the body (card#11602) =="
 # THE DEFECT: `feat: x DL-5 (closes card#7) (#21)` is squash-merged, then `git revert`ed by a direct
 # push whose subject is `Revert "feat: x DL-5 (closes card#7) (#21)"`. The manifests read every
@@ -2196,13 +2220,6 @@ eq "--classify-commits without --base refuses rc 2 rather than fetching or guess
 # A REVERTED MERGE COMMIT takes back every commit on its merged side: `git revert -m 1` of a PR merged
 # with a merge commit names the merge in its body line, and the merge is no row of commit_rows' own
 # (it reads non-merge commits), so the side commit is what must stop shipping.
-MX="$T/mx"; g init -q "$MX"
-echo 0 > "$MX/f"; g -C "$MX" add f; g -C "$MX" commit -qm "chore: init"; g -C "$MX" tag v0.1.0
-g -C "$MX" checkout -qb m; echo 1 > "$MX/m"; g -C "$MX" add m; g -C "$MX" commit -qm "feat: m DL-8 (card#10) (#30)"
-g -C "$MX" checkout -q main; echo 2 > "$MX/o"; g -C "$MX" add o; g -C "$MX" commit -qm "fix: other (#29)"
-g -C "$MX" merge -q --no-ff m -m "Merge pull request #31 from acme/m"; MX_M="$(g -C "$MX" rev-parse HEAD)"
-g -C "$MX" revert --no-edit -m 1 "$MX_M" >/dev/null; MX_R="$(g -C "$MX" rev-parse HEAD)"
-echo '{"tag_format": "v{{version}}","ref_token_regex":"DL-[0-9]+","card_token_regex":"card#[0-9]+"}' > "$MX/.release-pr.json"
 _mx() { (cd "$MX" && "$BIN" --version 0.2.0 --base v0.1.0 --head HEAD "$@"); }
 eq "fixture: the merge's revert names the merge in its body line" "true" "$(has "This reverts commit $MX_M" "$(g -C "$MX" log -1 --format=%b "$MX_R")")"
 eq "a reverted merge: the card on its merged side is not shipped" "" "$(_mx --card-manifest 2>/dev/null)"
@@ -2316,7 +2333,10 @@ eq "fixture: the squash body reverts W and a branch-only commit, and W is gone f
 eq "shape (b): the squash ships its own PR and title, and W is withheld as not measured" \
    "revert|41|$QB_W|feat: q DL-78 (closes card#13) (#41)+unmeasured||$QB_S|" "$(_qbcc "$QB_S")+$(_qbcc "$QB_W")"
 eq "…so the squash's card ships and W's does not" "13" "$(cd "$QB" && "$BIN" --version 0.2.0 --base v0.1.0 --head HEAD --card-manifest 2>/dev/null | paste -sd' ' -)"
+_part_end ) &>"$PART_LOG" &
 
+_part_new "merges reverted by a parent number, rewritten commits, and failed git reads"; ( _part_begin
+T="$TMP"
 echo "== \`git revert -m 2\` of a merge takes back the MAINLINE side, which the kept parent names (card#11652) =="
 # THE DEFECT: the merge arm always took back `^1..merge`, the merged side. `git revert -m 2 M` keeps
 # parent 2 and takes back what M brought in relative to it — the mainline commit — and git says so
@@ -2666,7 +2686,12 @@ _fault "fault: the body path's reverted-merge side from before the range"       
 # answers `unknown` on failure, which is read as shallow, so the revert is not measured.
 FC_OUT="$(cd "$RB" && PATH="$FS:$PATH" FAULT="--is-shallow-repository" "$BIN" --classify-commits --base v0.1.0 --head HEAD 2>/dev/null | awk 'BEGIN { FS = "\037" } $1 == "shipped" && $5 ~ /feat: x/ { print "shipped" }')"
 eq "fault: the shallow probe fails closed — the reverted copy is never shipped" "" "$FC_OUT"
+_part_end ) &>"$PART_LOG" &
 
+_part_new "tag_format, and the pull request GitHub records"; ( _part_begin
+T="$TMP"
+# A stub directory of its own, because one check below adds a `gh` to it.
+gh_own_pr_stub "$T/gh"; RV_PATH="$T/gh:$RV_PATH"
 echo "== tag_format is REQUIRED: no default, refused by name where a tag or baseline is needed (card#12945) =="
 # WHAT WAS SILENT. A config with no `tag_format` read as `v{{version}}`, so a repo tagging under any
 # other scheme that forgot the key got the wrong tag name and baseline at rc 0. The framework treats
@@ -2878,5 +2903,6 @@ _opc d 'fix: the `half-open title (#14)'; _opc d 'fix: a `closed` one (#15)'
 _op HEAD
 eq "a merged subject with an odd backtick does not block the release: it is written escaped" \
    "0|true|true" "$OP_RC|$(has_line '- **#14** fix: the \`half-open title' "$OP_OUT")|$(has_line '- **#15** fix: a `closed` one' "$OP_OUT")"
+_part_end ) &>"$PART_LOG" &
 
 _summary "release-pr-body-selftest"
