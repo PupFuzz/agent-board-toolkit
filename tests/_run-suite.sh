@@ -10,7 +10,7 @@
 # reported as a LEAK even when it also failed. A line of a passing selftest that starts with "skip",
 # in any case, is printed under its name: that part of it did not run here.
 #
-# The run ends with the time of every selftest, slowest first: wall seconds, and the CPU seconds of
+# The run ends with the time of every selftest that finished, slowest first: wall seconds, and the CPU seconds of
 # the programs it ran. Compare CPU seconds between runs: other work on the host changes them less.
 # The times never decide the result.
 #
@@ -71,18 +71,18 @@ plan() {
                            load[b] += $1; print b, $2 }'
 }
 
-# spent <start, in microseconds> <name> — "<wall> <cpu> <name>", in seconds; cpu is that of this
+# spent <EPOCHREALTIME at the start> <name> — "<wall> <cpu> <name>", in seconds; cpu is that of this
 # process's finished children.
-# EPOCHREALTIME has the locale's decimal separator, so callers strip it to get microseconds.
+# EPOCHREALTIME has the locale's decimal separator: without it, the value is in microseconds.
 spent() {
-    awk -v us="$((${EPOCHREALTIME/[![:digit:]]/} - $1))" -v hz="$(getconf CLK_TCK)" -v name="$2" \
+    awk -v us="$((${EPOCHREALTIME/[![:digit:]]/} - ${1/[![:digit:]]/}))" -v hz="$(getconf CLK_TCK)" -v name="$2" \
         '{ printf "%.1f %.1f %s\n", us / 1e6, ($16 + $17) / hz, name }' "/proc/$$/stat"
 }
 
 # probe <results-dir> <script> — run one selftest and record "<rc> <left in HOME>", and its times.
 # The verdict file is written last, so a probe that dies leaves none and is reported as a failure.
 probe() {
-    local results="$1" script="$2" name home left rc=0 started="${EPOCHREALTIME/[![:digit:]]/}"
+    local results="$1" script="$2" name home left rc=0 started="${EPOCHREALTIME:-}"
     name="$(basename "$script" .sh)"
     home="$(mktemp -d "$results/home.XXXXXX")"
     mkdir "$home/.tmpdir"

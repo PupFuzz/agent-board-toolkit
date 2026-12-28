@@ -103,6 +103,12 @@ FIXTURE
 eq "a failure whose time cannot be recorded is still that failure" "1 true" \
    "$RC $(has 'untimed-selftest  FAIL (rc 3)' "$OUT")"
 
+# bash before 5.0 has no EPOCHREALTIME.
+printf 'unset EPOCHREALTIME\n' >"$TMP/no-clock.bash"
+BASH_ENV="$TMP/no-clock.bash" suite_over noclock <<<'true'
+eq "without a clock a pass is still a pass, without a row" "0 true " \
+   "$RC $(has 'ok  noclock-selftest' "$OUT") $(timed_rows)"
+
 echo "== a run that measured nothing is not a pass =="
 mkdir -p "$TMP/empty"
 RC=0; OUT="$(bash "$HERE/_run-suite.sh" --tests-dir "$TMP/empty" 2>&1)" || RC=$?
