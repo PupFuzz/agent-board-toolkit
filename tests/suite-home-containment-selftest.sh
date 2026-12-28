@@ -76,6 +76,39 @@ eq "…with each notice printed" "true true true" \
 eq "…and no other line that mentions skipping" "false false" \
    "$(has 'a skipped card' "$OUT") $(has 'not a notice' "$OUT")"
 
+echo "== the time of every selftest is printed, slowest first, and never decides the result =="
+# timed_rows — "<wall> <cpu> <name>" of each time row of the last run, in its order.
+timed_rows() { awk '$1 == "time" { print $2 + 0, $3 + 0, $5 }' <<<"$OUT"; }
+mkdir -p "$TMP/timed"
+printf 'exit 3\n' >"$TMP/timed/a-quick-selftest.sh"
+suite_over timed <<'FIXTURE'
+sleep 0.5
+FIXTURE
+eq "a passing and a failing selftest both have a row, slowest first" "timed-selftest a-quick-selftest" \
+   "$(timed_rows | awk '{ print $3 }' | paste -sd' ')"
+eq "…the wall time includes waiting, the CPU time does not" "true" \
+   "$(timed_rows | awk 'NR == 1 { print ($1 >= 0.5 && $2 < 0.5 ? "true" : "false: " $0) }')"
+eq "…and the failure still fails the suite, with its status" "1 true" \
+   "$RC $(has 'a-quick-selftest  FAIL (rc 3)' "$OUT")"
+# A directory in the place of the time file makes recording it fail.
+suite_over untimed <<'FIXTURE'
+mkdir "$HOME/../untimed-selftest.time"
+FIXTURE
+eq "a pass whose time cannot be recorded is still a pass, without a row" "0 true " \
+   "$RC $(has 'ok  untimed-selftest' "$OUT") $(timed_rows)"
+suite_over untimed <<'FIXTURE'
+mkdir "$HOME/../untimed-selftest.time"
+exit 3
+FIXTURE
+eq "a failure whose time cannot be recorded is still that failure" "1 true" \
+   "$RC $(has 'untimed-selftest  FAIL (rc 3)' "$OUT")"
+
+# bash before 5.0 has no EPOCHREALTIME.
+printf 'unset EPOCHREALTIME\n' >"$TMP/no-clock.bash"
+BASH_ENV="$TMP/no-clock.bash" suite_over noclock <<<'true'
+eq "without a clock a pass is still a pass, without a row" "0 true " \
+   "$RC $(has 'ok  noclock-selftest' "$OUT") $(timed_rows)"
+
 echo "== a run that measured nothing is not a pass =="
 mkdir -p "$TMP/empty"
 RC=0; OUT="$(bash "$HERE/_run-suite.sh" --tests-dir "$TMP/empty" 2>&1)" || RC=$?
