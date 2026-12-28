@@ -3268,6 +3268,30 @@ KB_BOARD_ID="$KB_BOARD_ID_SAVED"; unset KB_BOARD_ID_SAVED AG_ROWS AG_BAD _id _nm
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@}
 
+# A lookup that matches the FIRST of many columns says nothing on stderr. Where SIGPIPE is ignored, as
+# under a service manager or a CI runner, a lookup that stops reading there leaves the lister to print
+# "write error: Broken pipe". The later names add up to more than a pipe holds, so the lister cannot
+# finish before the lookup has its match.
+_long="$(printf 'X%.0s' {1..20000})"
+export KB_STAGE_A=100
+for _i in 1 2 3; do printf -v "KB_STAGE_B${_i}_$_long" '%s' "20$_i"; done
+eq "witness: the later columns are more than a pipe's 64 KiB" "true" \
+   "$( (( $(_kbc_stage_columns | tail -n +2 | wc -c) > 65536 )) && echo true || echo false)"
+eq "stage_id: the first column matches, SIGPIPE ignored → its id, and no other line" "100" \
+   "$(trap '' PIPE; stage_id a 2>&1)"
+eq "stage_name: the same → the column's name, and no other line" "a" "$(trap '' PIPE; stage_name 100 2>&1)"
+# shellcheck disable=SC2086
+unset _long _i ${!KB_STAGE_@}
+export KB_STAGE_A=100 KB_STAGE_B=100
+eq "stage_name: an id that two columns hold → the first column's name" "a" "$(stage_name 100)"
+# shellcheck disable=SC2086
+unset ${!KB_STAGE_@}
+rc=0; out="$(stage_id "" 2>&1)" || rc=$?
+eq "stage_id: a board env with no column at all → rc 2" "2" "$rc"
+eq "  …with the refusal as its one line" "1|true" "$(grep -c . <<<"$out")|$(has 'is not defined on this board' "$out")"
+rc=0; out="$(stage_name "" 2>&1)" || rc=$?
+eq "stage_name: the same → rc 1, and nothing printed" "1|" "$rc|$out"
+
 # --- process-level: every verb that takes a --column, through the real bin ----
 _fresh_home
 # shellcheck disable=SC2086

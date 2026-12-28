@@ -1174,7 +1174,9 @@ KB_FETCH_LOUD=1
 # It is the INVERSE fold (var → lowercased suffix), not _kbc_env_var's upcasing forward fold:
 # accepting exactly the names this walk prints keeps `DONE` / `wont-do` refused, as they always
 # were, instead of widening --column to spellings `stages` never shows. Names expand sorted, so
-# every reader walks the pairs in the same order.
+# every reader walks the pairs in the same order. A reader reads to the END, also after its match:
+# one that leaves early closes the pipe on this printf, and where SIGPIPE is ignored (a service, a
+# CI runner) bash then prints `write error: Broken pipe` on kbcard's stderr.
 _kbc_stage_columns() {
     local var sfx
     for var in "${!KB_STAGE_@}"; do
@@ -1188,12 +1190,11 @@ _kbc_stage_columns() {
 # such variable is set (or it is empty); the line keeps the "is not defined on this board"
 # wording the dispatch hook relays.
 stage_id() {
-    local name var
+    local name var id=""
     while IFS=$'\t' read -r name var; do
-        [[ "$name" == "$1" && -n "${!var}" ]] || continue
-        echo "${!var}"
-        return 0
+        if [[ -z "$id" && "$name" == "$1" ]]; then id="${!var}"; fi
     done < <(_kbc_stage_columns)
+    if [[ -n "$id" ]]; then echo "$id"; return 0; fi
     echo "kbcard: column '$1' is not defined on this board — no non-empty KB_STAGE_* variable in ${KB_BOARD_ENV:-the board env} is named for it; \`kbcard stages\` lists the columns this board env declares" >&2
     return 2
 }
@@ -1202,13 +1203,12 @@ stage_id() {
 # output when no var maps the id. A duplicate id resolves to the first pair in that sorted walk
 # — deterministic, and duplicates are a board-env bug, not a shape to support.
 stage_name() {
-    local name var
+    local name var found=""
     while IFS=$'\t' read -r name var; do
-        [[ -n "${!var}" && "${!var}" == "$1" ]] || continue
-        printf '%s' "$name"
-        return 0
+        if [[ -z "$found" && -n "${!var}" && "${!var}" == "$1" ]]; then found="$name"; fi
     done < <(_kbc_stage_columns)
-    return 1
+    [[ -n "$found" ]] || return 1
+    printf '%s' "$found"
 }
 # Resolve a --type alias to the board's NATIVE card_type_id, config-driven from
 # KB_TYPE_<ALIAS> in the board env — ANY alias, not a hardcoded six (so a board's
