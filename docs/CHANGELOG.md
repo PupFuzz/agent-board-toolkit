@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-28
+
+**Minor — `kbcard` refuses a card rules file with a mistake in it (card#15927); `board-session-close` says so when a check could not run, and stops a check that gives no answer in 60 seconds (card#15890); `card-completeness`, `dl-a0-backfill-triaged` and `changelog-gate` no longer report a good result when one of their steps failed (card#15891); the toolkit's own `CLAUDE.md` no longer loads a file that is not in the repo (card#15922).** The PRs in `v0.59.0..v0.60.0` that carry a change are #568, #569, #570 and #571, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **minor**, for **acceptance narrowings** with no new tool or flag, each `rc 0` in v0.59.0: (1) a `kbcard` command that uses the card rules, beside a `bin/_card-text-rules.json` with a mistake that it used to pass over, is now `rc 2`; (2) `board-session-close` whose drift check needs more than 60 seconds now ends with exit code 124; (3) `card-completeness` (now `rc 6`), `dl-a0-backfill-triaged` (now `rc 1`) and the `changelog-gate` `announce_paths` check (now `rc 2`) when one of the steps they depend on fails. `git log --oneline v0.59.0..v0.60.0` re-prints the range. Upgrade actions: `docs/UPGRADE.md` §6 v0.60.0.
+
 ### Changed
 
 - **card#15927** (#571) — **⚠ Narrowed: `kbcard` refuses a card rules file (`bin/_card-text-rules.json`) with a mistake in it.** A missing or misspelled key, or a value of the wrong type, used to switch a rule off without a word: a card could be created with a title or tag that the rules forbid, or without a tag that it should get. `kbcard` now checks the whole file when it first needs it. If it finds a mistake, it exits with code 2, sends nothing, and names the file and each wrong entry.
