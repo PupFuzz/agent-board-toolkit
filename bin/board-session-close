@@ -5,6 +5,8 @@
 # matches what git/PRs show) gets fixed BEFORE the session ends. Read-only — it
 # surfaces what to reconcile; the actual kbcard writes are the agent's call.
 #
+# Usage: board-session-close [-h|--help]
+#
 # The inverse-drift leg (In-Review cards tracking no open PR) is DELEGATED to the
 # shipped, framework-maintained `kanban-reconcile.py --detect` — the sanctioned
 # conforming implementation of the inverse-drift CONTRACT (the framework coord
@@ -818,6 +820,7 @@ _bsc_advisory_leg() {
 }
 
 main() {
+  case "${1:-}" in -h|--help) awk 'NR>1 { if (substr($0,1,1) == "#") print; else exit }' "${BASH_SOURCE[0]}"; return 0 ;; esac
   local d wt b dirty st hook rc out line cur_key
   local pr_max=10
   local pr_key pr_dup pr_k

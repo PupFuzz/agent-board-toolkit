@@ -3,6 +3,8 @@
 # BOARD (not memory) is the source of truth surfaced at SessionStart. Read-only,
 # fail-soft: a slow/down API prints a notice and exits 0, never blocking startup.
 #
+# Usage: board-snapshot [-h|--help]
+#
 # Boards: 5 = kanban-board ("Kanban Product Backlog"), 8 = agent-webhook-bridge.
 set -uo pipefail
 
@@ -363,6 +365,7 @@ boards_stop() {
 # can source this file for its pure functions (board_env_scrub / board_report)
 # without rendering a live snapshot. Mirrors the main-guard every other bin uses.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+case "${1:-}" in -h|--help) kb_print_header "$0"; exit ;; esac
 
 # PREFLIGHT, before any board is read: the api base must name a host somebody declared
 # (card#7245). Fail-SOFT like everything else here — a SessionStart hook must never block —

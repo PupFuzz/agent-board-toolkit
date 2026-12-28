@@ -75,17 +75,19 @@ CLIS=(promote-released-cards card-completeness release-pr-body release-artifacts
       changelog-gate
       agent-board-toolkit-runtime-check dependabot-deploy-reconcile board-stats gh-code-search
       gitignore-secret-family-check run-coverage-check board-hooks-check
-      dl-collision-gate pr-base-snapshot)
+      dl-collision-gate pr-base-snapshot
+      next-dl install-board-hooks agent-board-toolkit-drift-check board-snapshot board-session-close)
 
 # Bins that carry `--help` and are deliberately NOT asserted above. Each entry states WHY, and
 # the reason is machine-checked below — an exclusion here is a claim, not a licence. A one-line
-# usage string can never satisfy a line-count equality against a multi-line header, so the
-# assertion simply does not apply to the entries below.
+# usage string, or a list of verbs, can never satisfy a line-count equality against a multi-line
+# header, so the assertion simply does not apply to the entries below.
 EXCLUDED=(
     adopt-to-dl             # usage() one-liner
     board-card-start        # $_bcs_usage one-liner
     dl-a0-backfill-triaged  # $USAGE one-liner
     dl-a1-register-field    # $USAGE one-liner
+    kbcard                  # a short list of verbs; tests/kbcard-help-selftest.sh owns its content
 )
 
 # _registry — the two hand-written lists as one C-collated set: what this file answers for.
@@ -128,8 +130,9 @@ _channel() {
         "$([ -s "$TMP/ch.err" ] && echo data || echo empty)"
 }
 
-# The contiguous-header idiom, used ONLY to challenge an exclusion (see the header rationale).
-HEADER_IDIOM="awk 'NR>1"
+# _header_idiom <file> — rc 0 when the file prints its contiguous header: with its own awk, or
+# through the lib's kb_print_header. Used ONLY to challenge an exclusion (see the header rationale).
+_header_idiom() { grep -qE -- "awk 'NR>1|kb_print_header \"" "$1"; }
 
 # ---------------------------------------------------------------------------
 # Positive control FIRST. The completeness legs below are assertions of ABSENCE ("nothing
@@ -158,12 +161,18 @@ echo "== EXCLUDED is verified, not merely asserted =="
 # would also pass for a grep that can never match anything.
 for cli in "${CLIS[@]}"; do
     eq "witness: $cli DOES carry the contiguous-header idiom" "true" \
-       "$(grep -qF -- "$HEADER_IDIOM" "$BINDIR/$cli" && echo true || echo false)"
+       "$(_header_idiom "$BINDIR/$cli" && echo true || echo false)"
 done
 for cli in "${EXCLUDED[@]}"; do
     _need -r "$BINDIR/$cli"
     eq "$cli is excluded on FORM: it does not carry the header idiom" "false" \
-       "$(grep -qF -- "$HEADER_IDIOM" "$BINDIR/$cli" && echo true || echo false)"
+       "$(_header_idiom "$BINDIR/$cli" && echo true || echo false)"
+done
+
+echo "== next-dl and board-snapshot print their header through the lib, not with a copy =="
+for cli in next-dl board-snapshot; do
+    eq "$cli calls kb_print_header and holds no awk of its own" "1|0" \
+       "$(grep -c 'kb_print_header "' "$BINDIR/$cli" || true)|$(grep -c "awk 'NR>1" "$BINDIR/$cli" || true)"
 done
 
 echo "== --help goes to the CALLER's channel, over the WHOLE registry =="
@@ -246,7 +255,10 @@ echo "== prove-it-can-fail: the exclusion challenge FIRES on a bin that adopts t
 mkdir -p "$TMP/idiom"
 printf '%s\n' "        -h|--help) awk 'NR>1 { print }' \"\$0\"; exit 0 ;;" > "$TMP/idiom/converted"
 eq "a converted bin trips the header-idiom discriminator" "true" \
-   "$(grep -qF -- "$HEADER_IDIOM" "$TMP/idiom/converted" && echo true || echo false)"
+   "$(_header_idiom "$TMP/idiom/converted" && echo true || echo false)"
+printf '%s\n' "        -h|--help) kb_print_header \"\$0\"; exit ;;" > "$TMP/idiom/converted"
+eq "…and so does one that converts through the lib" "true" \
+   "$(_header_idiom "$TMP/idiom/converted" && echo true || echo false)"
 
 echo "== prove-it-can-fail: both channel predicates REPORT the shapes they exist to catch =="
 # Two fixtures, each carrying exactly one of the two defects, and each therefore the OTHER's

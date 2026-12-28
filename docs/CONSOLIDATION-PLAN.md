@@ -793,8 +793,8 @@ finding with no owner is abandoned, not filed.
   drifts, it disarms the assertion that was supposed to notice.
 - **A driver that reads the invoking user's `$HOME` measures the box, not the tool** (card#6911) —
   recorded here because it is a shape, not a one-off: `tests/verdict-through-truncating-reader-selftest.sh`
-  drove `bin/kbcard` with no arguments, which prints usage at rc 0 on a configured box and exits **2
-  with 0 B of stdout** on a bare one, because `kb_load_config` resolves `$HOME/.kanban-dev-board.env`
+  drove `bin/kbcard` with no arguments, which then printed usage at rc 0 on a configured box and exited
+  **2 with 0 B of stdout** on a bare one, because `kb_load_config` resolved `$HOME/.kanban-dev-board.env`
   before the no-argument help arm. The gate therefore returned **different verdicts for the same
   commit** depending on who ran it, and only CI could see it. Closed with a planted config plus a
   control that drives both sides — but the control is a **CI-side guard only** (measured: deleting
@@ -802,8 +802,8 @@ finding with no owner is abandoned, not filed.
   this shape survive review. **The whole 42-selftest CI matrix was re-run under a bare `$HOME`
   looking for siblings and found none**, so this is one instance, not a class — recorded so the next
   gate author knows the axis exists and that `--help`-shaped is not the same as host-independent.
-  One residual is named at the gate: `board-session-close`'s direct rc and byte count still vary by
-  box, though its classification does not.
+  Superseded by card#15959: `kbcard` answers help before it reads any config, so the planted config
+  and its control are gone, and the gate drives the two bins that do read `$HOME` over an empty one.
 - **CI's shell-file population, hand-copied into three class gates** (card#6911) — **EXTRACTED;
   which adoptions remain is DERIVED, never counted here** (a figure would be right today and
   wrong the day the next adoption lands, with nothing to red — card#10311 r2):

@@ -8,6 +8,12 @@
 # tiers, the coord credential store's `[kanban] api_token_file` POINTER is discovered
 # (card#7316) — a path an operator wrote in their own store, never one baked in here.
 #
+# HELP HAS ONE SOURCE: the block below. A `# @verb <name>  <summary>` line opens the section
+# `kbcard help <name>` prints and is that verb's line in the short list; markers on consecutive
+# lines share a section. `# @topic` does the same for text no single verb owns. Marker lines are
+# never printed. _kbc_help reads them; tests/kbcard-help-selftest.sh holds them to the dispatch.
+#
+# @topic common  board choice, the --…-file pairs, and the text and tag rules verbs share
 # Usage:
 #   EVERY VERB IS BOARD-SCOPED, AND THE BOARD IS THE BOARD ENV'S KB_BOARD_ID (card#10385). A board
 #   env that declares none is rc 2 before any request, whatever the verb; an exported KB_BOARD_ID
@@ -68,6 +74,7 @@
 #   an acceptance change, asked and granted (card#9421). patch --add-tags / --remove-tags take the
 #   same refusal on the same terms, and split the same way.
 #
+# @verb create-card  create a card
 #   kbcard create-card --type <alias> --name "title"|--name-file PATH \
 #                      --column COLUMN \
 #     <alias> is config-driven: any KB_TYPE_<ALIAS> in the board env writes that
@@ -120,7 +127,8 @@
 #     under `patch` below owns the rule, for both verbs.
 #     THE BOARD IS THE BOARD ENV'S KB_BOARD_ID, and a success names it on stderr:
 #     `kbcard: create-card: card <id> created on board <n>` (stdout is unchanged, so do not
-#     merge stderr into a JSON pipe). The board-id rule itself is at the top of this block.
+#     merge stderr into a JSON pipe). The board-id rule itself is in `kbcard help common`.
+# @verb move  move a card to another column
 #   kbcard move --task ID-OR-EXT --column COLUMN [--keep-refs] [--stamp-owner] [--card-start] [--partial "reason"]
 #     Changes the card's COLUMN on THIS board only. To take a card to ANOTHER board, use
 #     `move-board` (below) — `move` has no board option: `--to-board` is refused with a pointer
@@ -187,6 +195,7 @@
 #     would land the card finished and unmarked). `patch` takes it too. Remove the
 #     marker with `patch --remove-tags terminal:partial`. Rules: README.md § The terminal:partial
 #     marker.
+# @verb reorder  rank cards within one column
 #   kbcard reorder --ids "ID-OR-EXT[,ID-OR-EXT...]" --placement top|bottom
 #   kbcard reorder --ids "ID-OR-EXT[,ID-OR-EXT...]" --before-task ID-OR-EXT
 #   kbcard reorder --ids "ID-OR-EXT[,ID-OR-EXT...]" --after-task ID-OR-EXT
@@ -313,6 +322,7 @@
 #     that as ONE `lane.cards_renumbered`, never as N moves. `ranked` is the cards THIS call
 #     ranked and never the re-spaced ones, and the flag is called out on stderr in those words so
 #     a reader cannot take it for a bigger move than it was.
+# @verb move-board  move a card to another board, keeping its id and history
 #   kbcard move-board --task ID-OR-EXT --to-board NAME|ID --column COLUMN
 #                     [--card-type ALIAS|ID] [--swimlane NAME-OR-ID|none] [--yes|-y] [--dry-run]
 #     Move a card to ANOTHER board IN PLACE, through the board's own move-board route: the card
@@ -370,6 +380,7 @@
 #     reads on. Still on its old board is rc 1 HARD FAILURE (it did not move). On the target but
 #     in another stage / type / lane is rc 1 HARD FAILURE too, and says the card moved
 #     partially — re-read it before acting. A re-read that cannot be made is rc 3.
+# @verb patch  change fields of a card: text, tags, PR, owner, blocker, column
 #   kbcard patch --task ID-OR-EXT [--pr N] [--pr-url URL] [--issue N] [--issue-url URL] [--version VER] [--column COL] [--swimlane NAME-OR-ID] [--description "..."|--description-file PATH] [--clear-description] [--dl DL-NNN] [--triaged] [--keep-refs] \
 #                [--name "title"|--name-file PATH] [--tags "tag1,tag2"] [--add-tags "a,b"] [--remove-tags "c"] [--type <alias>] [--external-id 12345] [--origin <origin>] \
 #                [--assign <seat|user-id> [--steal]] [--unassign] \
@@ -625,6 +636,7 @@
 #     --pr-url / --issue-url are URLs and are not covered — the pre-PR placeholder .../pull/0
 #     is a URL and rides there, untouched by this shape check (the pair check and the
 #     pr_number/pr_url invariant above still apply to it).
+# @verb list  list cards as JSON, by column, type or swimlane
 #   kbcard list  [--column COL] [--type TYPE] [--swimlane NAME-OR-ID]
 #     Prints a JSON array projecting id, name, stage, type, swimlane_id, swimlane,
 #     external_id, tags, assigned_user_id, assignee, dl, pr, position per card — and
@@ -665,6 +677,7 @@
 #     `stage` is a NATIVE NUMERIC ID and `--column` takes a NAME: `kbcard stages` prints
 #     the map between them, so a consumer joins the two at run time instead of pinning a
 #     number this install happens to use.
+# @verb stages  print the column ids and names
 #   kbcard stages
 #     READ the stage id → column name map as JSON, symmetric with `field list`: one
 #     {"id": <n>, "name": "<column>"} object per mapped stage, and no other key. This is
@@ -697,6 +710,7 @@
 #     from — so this read cannot disagree with it: ANY KB_STAGE_* var maps (a board's own
 #     taxonomy included) and a duplicate id resolves once. And every name it prints is one
 #     --column accepts, because stage_id resolves through the same pairs.
+# @verb owner-migrate  turn old owner tags into card assignees
 #   kbcard owner-migrate [--apply]
 #     The ONE-TIME move off the retired `owner:<project>/<seat>` tag: every card on this board
 #     carrying one is classified against the coord roster's seat → kanban user mapping
@@ -722,6 +736,7 @@
 #     1 when the board read is incomplete, or under --apply when any write was refused, not
 #     applied, or skipped on an unreadable card; 3 when every write was sent but one or more
 #     could not be read back.
+# @verb search  find cards by their text
 #   kbcard search <query> [--column COL] [--type TYPE] [--brief | --count]
 #     READ: the server's own free-text search over this board, printed as one BLOCK per hit —
 #     a `card <id> · stage <sid> · <name>` header line, then the card's FULL description
@@ -776,7 +791,9 @@
 #     TOGETHER THEY ARE rc 2 BEFORE ANY REQUEST. --count is not a narrower --brief, it answers
 #     a different question, and silently picking one would hand back a number where header
 #     lines were asked for — the shape both flags exist to prevent.
+# @verb link  link two cards
 #   kbcard link --from TASK --to TASK --relation "bundles"|"blocks"|"caused"
+# @verb unlink  remove a link between two cards
 #   kbcard unlink --link-id N --on ID-OR-EXT
 #   kbcard unlink --from TASK --to TASK --relation "bundles"|"blocks"|"caused"
 #     REMOVE a task link — the half `link` shipped without, and without which a mislink is
@@ -813,6 +830,7 @@
 #     removal is machine-readable in the spelling the creation already uses. relation_type is
 #     projected off the card's own entry, so an entry carrying no such key reports JSON `null`
 #     rather than the string "null" a consumer could round-trip back into `link --relation`.
+# @verb show  print one card in full
 #   kbcard show --task ID-OR-EXT
 #     The card WHOLE, plus this tool's own annotations resolved from the board env: `stage` /
 #     `column` (the column name for the stage id) and `assignee` (the KB_USER_<SEAT> name for
@@ -823,6 +841,7 @@
 #     (even when one text IS a card), no `.data` (an API or gateway error envelope), or a
 #     `.data` that is not an object — is rc 1 with nothing on stdout, never a printed `null`
 #     (card#10489).
+# @verb comment  add a comment to a card
 #   kbcard comment --task ID-OR-EXT --content "text" | --content-file PATH
 #     WRITE a card comment — the routine audit trail — and print the CREATED COMMENT ID on
 #     stdout. That id is the write verification — never a card timestamp: whether a comment
@@ -833,14 +852,15 @@
 #     task-detail GET carries (the only read surface a comment has — GET on the comments path
 #     is 405), which is complete rather than a first page. Absent there is rc 1 HARD FAILURE;
 #     a card that could not be re-read is rc 3.
-#     Text sourcing is the shared free-text contract at the top of this block, with the one
-#     difference that block states: this pair is REQUIRED — neither source given is rc 2, not a
+#     Text sourcing is the shared free-text contract in `kbcard help common`, with the one
+#     difference that text states: this pair is REQUIRED — neither source given is rc 2, not a
 #     silent no-op, because the text IS the request. Its INLINE half is NORMALIZED like its file
 #     half (CRLF folded, trailing newlines trimmed); THAT is what distinguishes this pair from
 #     --name/--description, and blank-checking is no longer a difference at all — every
 #     free-text pair refuses a text-free value through both halves — so `--content "  "` is rc 2
 #     exactly as an all-whitespace --content-file is. A comment's own indentation is content and
 #     survives; only trailing newlines are trimmed.
+# @verb comments  print the comments of a card
 #   kbcard comments --task ID-OR-EXT
 #     READ the card's comments, one block each: `comment <id> · user <user_id> · <created_at>`
 #     followed by the content indented. The author is a bare user id because that is the only
@@ -864,6 +884,7 @@
 #     line's own fields come from the same untrusted body and are sanitized too, more strictly:
 #     EVERY C0 control there, newline and tab included, since a newline in a header field would
 #     forge a second attribution block where one in the content cannot (content is indented).
+# @verb archive  take a card off the board, recoverably
 #   kbcard archive --task ID-OR-EXT [--force] [--dry-run]
 #     Take the card off the board without deleting it (PATCH _action:archive) —
 #     the row stays live + recoverable and keeps its stable id + dl_number.
@@ -875,6 +896,7 @@
 #     The PATCH is READ BACK: `archived_at` must be stamped on a re-read of the card before
 #     this reports an archive. Still on the board is rc 1 HARD FAILURE; a card that could not
 #     be re-read is rc 3.
+# @verb delete  trash a card, or remove it for good with --hard
 #   kbcard delete --task ID-OR-EXT [--hard] [--yes|-y] [--dry-run]
 #     Default: soft-delete (trashed, recoverable within the retention window; RETAINS
 #     dl_number). --hard: permanent force-delete (cascades subtasks/comments/links;
@@ -893,6 +915,8 @@
 #     irreversible request does not go out behind a precondition nobody read. A 2xx over a
 #     card that did not move is rc 1 HARD FAILURE; a card that could not be re-read is rc 3,
 #     and on --hard that rc explicitly says NOT to treat the DL ref as released.
+# @verb title-check  check a card title against the title rules, offline
+# @verb description-check  check a card description against the text rules, offline
 #   kbcard title-check --name "title"|--name-file PATH
 #   kbcard description-check --description "..."|--description-file PATH
 #     DRY RUN: the create-card / patch title rules (T1-T6), resp. the filing bar and D1, run over
@@ -901,6 +925,7 @@
 #     the same refusal create-card prints otherwise. On a board that opts out (KB_TITLE_BAR=off,
 #     resp. KB_MINT_BAR=off) it says so and exits rc 0, which is what create-card would do there.
 #     A census can pipe existing titles through title-check, so the rules stay in one place.
+# @verb field  list, create, retype, delete or set options of custom fields
 #   kbcard field list
 #     READ: list the board's custom fields (id/key/label/type); enum & multi_select
 #     fields include their full {value,label} option sets (a legacy bare-string option
@@ -1043,6 +1068,7 @@
 #     verification read could not observe it (UNKNOWN state) · not a DL number at all ·
 #     outside this pass's census (the remainder above). Requires --to string.
 #
+# @topic exit-codes  what exit codes 0, 1, 2 and 3 mean
 # ─── WHAT A WRITE VERB'S EXIT CODE MEANS ────────────────────────────────────
 #   0  APPLIED — the mutation was READ BACK and the read agrees with what was asked. Every
 #      write verb below confirms on a surface the caller can go and read for itself, and a
@@ -1102,6 +1128,7 @@
 # including what a `[]` from `list` does and does not establish. It is the ONE owner of that
 # statement: this block deliberately does not restate it.
 #
+# @topic debug  see the requests a call sends
 # DEBUGGING WITHOUT `bash -x` (card#11204): KBCARD_DEBUG=1 prints one stderr line per request —
 # method, url (userinfo masked), HTTP status and elapsed ms — and never the bearer token. A trace
 # is safe too: `bash -x kbcard …` suspends xtrace on every line that expands the token, so it never
@@ -7021,6 +7048,76 @@ cmd_description_check() {
     echo "kbcard: description-check: the description passes the filing bar and D1" >&2
 }
 
+# _kbc_help_list verb|topic — the short-list line, name then summary, of every such marker.
+_kbc_help_list() {
+    KBC_HELP_KIND="@$1" awk '
+        /^$/ { exit }
+        $1 == "#" && $2 == ENVIRON["KBC_HELP_KIND"] {
+            name = $3; sub(/^# @[a-z]+ [^ ]+ */, ""); printf "  %-18s %s\n", name, $0 }' "${BASH_SOURCE[0]}"
+}
+
+# _kbc_help_section <name>|all — the header text under that marker, or under every marker.
+_kbc_help_section() {
+    KBC_HELP_NAME="$1" awk '
+        BEGIN               { want = ENVIRON["KBC_HELP_NAME"] }
+        /^$/                { exit }
+        /^# @(verb|topic) / { if (!marker) show = 0
+                              if ($3 == want || want == "all") show = 1
+                              marker = 1; next }
+                            { marker = 0 }
+        show                { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# _kbc_help [<verb>|<topic>|all] — the short list with no argument, else the full text asked for.
+_kbc_help() {
+    local text
+    case "${1-help}" in
+        help|-h|--help)
+            printf '%s\n' "Usage: kbcard [--board NAME] <verb> [flags]" "" \
+                "  --board NAME       use the board in ~/.kanban-NAME-board.env; goes before the verb" "" "Verbs:"
+            _kbc_help_list verb
+            printf '\n%s\n' "More help:"
+            _kbc_help_list topic
+            printf '%s\n' "" "kbcard help <name>   the full text for one line above (or: kbcard <verb> --help)" \
+                "kbcard help all      the full text for all of them; it is long"
+            return 0 ;;
+    esac
+    kb_require_positional "" "$1" "<verb>" || return 2
+    [[ $# -eq 1 ]] || { echo "kbcard: help takes one verb, got: $*" >&2; return 2; }
+    text="$(_kbc_help_section "$1")"
+    if [[ -z "$text" ]]; then
+        { echo "kbcard: no help for '$1' — \`kbcard help\` says what each of these does:"
+          _kbc_help_list verb | awk '{ printf "%s%s", (NR > 1 ? ", " : "  "), $1 } END { print "" }'; } >&2
+        return 2
+    fi
+    printf '%s\n' "$text"
+}
+
+# _kbc_wants_help <verb> <its args…> — rc 0 when -h or --help stands where a flag is expected and
+# all before it is well formed. Otherwise the verb gets the line and refuses it: help at rc 0 would
+# tell the caller of `comment --task 5 --content fix the -h flag` that the comment was written. So
+# the walk stops at a word that belongs to no flag, except field's sub-verb and search's one query,
+# and at a flag whose value is missing or looks like a flag. The arm below names every flag that
+# takes NO value. One missing from it fails loud: `--new --help` then reaches the verb, which
+# refuses --help. tests/kbcard-help-selftest.sh compares the arm with the flags the verbs parse.
+_kbc_wants_help() {
+    local verb="$1" query=""
+    shift
+    if [[ "$verb" == field && $# -gt 0 && "$1" != -* ]]; then shift; fi
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help) return 0 ;;
+            --accept-ref-impact|--apply|--brief|--card-start|--clear-description|--count|--dry-run|--force|--hard|--keep-refs|--orphan-values|--push|--restamp-dl|--stamp-owner|--steal|--triaged|--unassign|--unblock|--yes|-y) ;;
+            -*) [[ $# -gt 1 && "$2" != -* ]] || return 1
+                shift ;;
+            *)  [[ "$verb" == search && -z "$query" ]] || return 1
+                query="$1" ;;
+        esac
+        shift
+    done
+    return 1
+}
+
 main() {
     # Optional global `--board NAME` before the subcommand selects the board env.
     local board_name=""
@@ -7032,29 +7129,28 @@ main() {
         board_name="$2"
         shift 2
     fi
+    # NO ARGUMENTS is a help request; an EMPTY first argument is a failed expansion (`kbcard "$VERB"
+    # move …` with VERB unset) and is refused, because at rc 0 a caller would read it as a
+    # completed command. Help is answered before the config is read, so it needs no board env, no
+    # token and no network. `--board NAME` with nothing after it is the exception: setups run it to
+    # check that the board's env and token file are readable, so it reads both and refuses at rc 2.
+    # `_kbc_help` runs as a plain statement: errexit passes on its rc.
+    if [[ $# -eq 0 ]]; then
+        [[ -z "$board_name" ]] || kb_load_config "$board_name" || exit 2
+        _kbc_help
+        exit 0
+    fi
+    kb_require_positional "" "$1" "<command>" || exit 2
+    case "$1" in help|-h|--help) shift; _kbc_help "$@"; exit 0 ;; esac
+    if _kbc_wants_help "$@"; then _kbc_help "$1"; exit 0; fi
+
     # Resolves board env + host env + token; sets KB_API / KB_BOARD_ID / KB_TOKEN. The two dry-run
     # checks send no request, so they read the board env (for its opt-outs) and no token.
     local no_token=""
     case "${1:-}" in title-check|description-check) no_token=--no-token ;; esac
     kb_load_config "$board_name" ${no_token:+"$no_token"} || exit 2
 
-    # NO ARGUMENTS is a help request; an EMPTY first argument is a failed expansion. One
-    # `-z "$cmd"` answered both with the usage block at rc 0, so `kbcard "$VERB" move --task N
-    # --column in_progress` with VERB unset was a silent no-op a caller checking rc read as a
-    # completed move. Same discriminator as the three positional sites card#5200 fixed — an
-    # empty string is not an absent argument — reached here through the same owner, so kbcard's
-    # verb refusal cannot drift from theirs. The help path keeps stdout + rc 0 (it is the
-    # requested output); the refusal is diagnostic, so stderr + rc 2, matching this file's own
-    # unknown-command arm below.
-    if [[ $# -eq 0 ]]; then
-        # `# \{0,1\}` and not `# `: a paragraph SEPARATOR in this header is a bare `#` with no
-        # trailing space (trailing whitespace does not survive an editor or a linter), which a
-        # space-requiring strip leaves in the rendered output as a literal `#` between paragraphs.
-        sed -n '/^# Usage:/,/^$/p' "$0" | sed 's/^# \{0,1\}//'
-        exit 0
-    fi
     local cmd="$1"
-    kb_require_positional "" "$cmd" "<command>" || exit 2
     shift
     # The verbs below call lib functions an older lib lacks. Each is asked for by definedness
     # BEFORE the verb runs, so a kbcard beside a lib that predates it refuses having sent nothing,

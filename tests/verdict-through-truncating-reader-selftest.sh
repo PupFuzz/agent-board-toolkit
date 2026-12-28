@@ -110,14 +110,9 @@
 # ⛔ "THE SAME ANSWER WHATEVER STARTED IT" IS TRUE ON THE SIGNAL AXIS ONLY, AND SAYING IT
 # UNQUALIFIED WAS THIS FILE'S OWN DEFECT. The claim was verified by running the gate under a
 # parent that sets SIG_IGN and getting a byte-identical table — which measures the DISPOSITION
-# axis and nothing else. The second axis is HOST CONFIG, and it was live: `bin/kbcard`'s driver
-# read `$HOME`, so the gate answered LOSES on a developer box and UNREACHED (a hard red) on a
-# GitHub Actions runner, on the same commit — found by CI, not by this file. Closed for that
-# member with the planted config at `DRIVER_ENV` below, and a control drives BOTH sides of it.
-# ⚠ ONE KNOWN RESIDUAL ON THIS AXIS, named rather than swept: `board-session-close`'s direct rc
-# and byte count also differ between a configured box and a bare runner (rc 0 / ~20 KB vs
-# rc 1 / ~1.4 KB). Its CLASSIFICATION agrees in both, so no assertion here is host-dependent
-# today — but the measurement behind it is, and a future change to that bin could split them.
+# axis and nothing else. The second axis is HOST CONFIG: a driver that reads `$HOME` can answer
+# LOSES on a developer box and UNREACHED (a hard red) on a runner, on the same commit. The members
+# that read it are driven over the empty HOME of `DRIVER_ENV` below.
 #
 # THE bytes == 0 ROW IS A HARD RED, NEVER A PASS. A driver that produced no stdout measured nothing
 # — it is defect (1) above, exactly. It cannot be dispositioned as SURVIVES; the driver must be
@@ -175,13 +170,14 @@ ROOT="$(cd "$HERE/.." && pwd)"
 # write. A population member with no entry here must appear in UNDRIVEN below.
 DRIVERS=(
   "bin/adopt-to-dl|--help"
+  "bin/agent-board-toolkit-drift-check|--help"
   "bin/agent-board-toolkit-runtime-check|--help"
   "bin/board-card-start|--help"
   "bin/board-hooks-check|--help"
-  "bin/board-session-close|--help"
+  "bin/board-session-close|"
   "bin/card-completeness|--help"
   "bin/changelog-gate|--help"
-  "bin/board-snapshot|--help"
+  "bin/board-snapshot|"
   "bin/board-stats|--help"
   "bin/dependabot-deploy-reconcile|--help"
   "bin/dl-a0-backfill-triaged|--help"
@@ -189,7 +185,9 @@ DRIVERS=(
   "bin/dl-collision-gate|--help"
   "bin/gh-code-search|--help"
   "bin/gitignore-secret-family-check|--help"
-  "bin/kbcard|"
+  "bin/install-board-hooks|--help"
+  "bin/kbcard|help all"
+  "bin/next-dl|--help"
   "bin/pr-base-snapshot|--help"
   "bin/promote-released-cards|--help"
   "bin/release-artifacts-check|--help"
@@ -224,13 +222,16 @@ DISPOSITIONED=(
   # standalone bins must not source the lib at all. Instance fixes append to card#6911.
   "bin/adopt-to-dl|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven."
   "bin/board-card-start|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; this is a git-hook callee and fail-soft, so the rc it loses is mostly consumed by the hook."
-  "bin/board-session-close|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; its report is ~20 KB, well past the pipe buffer, so a pager or \`head\` on the real report is the LIKELIEST truncating reader in the toolkit."
-  "bin/board-snapshot|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; its terminal exit is 0, so what is lost is the success rc, not a refusal."
+  "bin/board-session-close|LOSES|card#6911 instance — driven with no argument, so the report itself is measured, over the empty HOME of DRIVER_ENV; its real report is ~20 KB, well past the pipe buffer, so a pager or \`head\` on the real report is the LIKELIEST truncating reader in the toolkit."
+  "bin/board-snapshot|LOSES|card#6911 instance — driven with no argument, so the snapshot itself is measured, over the empty HOME of DRIVER_ENV; its terminal exit is 0, so what is lost is the success rc, not a refusal."
+  "bin/agent-board-toolkit-drift-check|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; its findings go to stderr and only its OK line to stdout, so what a truncating reader costs is the success rc."
+  "bin/install-board-hooks|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven: its stdout paths all INSTALL into a repo, which a selftest must not do to an arbitrary tree."
+  "bin/next-dl|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven: its stdout paths CONSUME a DL number from a live board counter."
   "bin/dependabot-deploy-reconcile|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; a known residual at rc 120 on the python side is recorded in the v0.27.0 CHANGELOG entry."
   "bin/dl-a0-backfill-triaged|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; this is a board WRITER, so a lost rc is a write whose outcome the caller cannot read."
   "bin/dl-a1-register-field|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; also a board writer."
   "bin/card-completeness|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; it writes its per-card verdict lines to stdout and exits 0/5/6 afterwards, so a truncating reader destroys the verdict the caller acts on. It arrived with the gate (card#10176) carrying the shape it was adopted with, and is an instance to fix with its siblings rather than alone."
-  "bin/kbcard|LOSES|card#6911 instance — driven by the no-argument usage path (25 KB to stdout at rc 0). Verdict path NOT separately driven; this is the toolkit's most-piped tool and every board WRITE goes through it, so it is the highest-consequence member of the roll."
+  "bin/kbcard|LOSES|card#6911 instance — driven by \`help all\`. Verdict path NOT separately driven; this is the toolkit's most-piped tool and every board WRITE goes through it, so it is the highest-consequence member of the roll."
   "bin/promote-released-cards|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; it prints a summary and then \`die\`s, which is the filed shape exactly, and it MOVES CARDS."
   "bin/release-artifacts-check|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven; it writes \`::error::\` annotations to STDOUT and then \`exit 1\`, so a truncating reader costs both the annotations and the gate's verdict."
   "bin/release-pr-body|LOSES|card#6911 instance — help path measured. Verdict path NOT separately driven."
@@ -244,9 +245,6 @@ DISPOSITIONED=(
 UNDRIVEN=(
   "bin/_kb-board-lib.sh|A sourced library, not a tool: it has no argv surface (executing it is rc 126) and every byte it writes is written on behalf of a caller that is itself in this population."
   "bin/_shellcheck-pinned|It writes NOTHING to its own stdout on any path it controls — measured, not read: its five \`printf\`/\`echo\` sites are a \`die\` to stderr, a capture into a variable, a fetch notice to stderr, a pipe into \`sha256sum\`, and the banner to stderr. Every stdout byte a caller sees belongs to the analyser it \`exec\`s, so a measurement here would be of shellcheck, not of this file. And there is no network-free driver for even that: reaching the \`exec\` needs the PINNED analyser already present, otherwise it DOWNLOADS (\$SHELLCHECK_PIN_FILE=/nonexistent → rc 9, 0 B stdout; /dev/null → rc 9, 0 B) — which this gate scores UNREACHED and reds, correctly. A driver that only reaches its condition on a box with a warm cache is defect 1 in the header."
-  "bin/agent-board-toolkit-drift-check|Refuses at rc 2 with its usage on STDERR before writing any stdout; it carries no --help, so no argv reaches a stdout write without giving it two real checkouts to diff."
-  "bin/install-board-hooks|Same shape: rc 2 with usage on stderr, no --help. Its stdout paths all INSTALL into a repo, which a selftest must not do to an arbitrary tree."
-  "bin/next-dl|Same shape: rc 2 with usage on stderr, no --help. Its stdout paths CONSUME a DL number from a live board counter."
   "hooks/agent-dispatch-card-start|A Claude Code hook: input is JSON on stdin, not argv, and a well-formed input calls \`kbcard move\` against a LIVE BOARD. Deliberately not executed here."
   "hooks/post-checkout|A git hook: input is git's three positional args, and the only non-trivial path shells out to board-card-start against a live board. It writes nothing to stdout on any path."
   "hooks/pre-push|A git hook: input is ref lines on stdin, so an unfed run blocks. It writes its advisory to stderr, never stdout."
@@ -306,33 +304,19 @@ _mktmp_scratch
 
 # ── DRIVER_ENV: the host-independence fixture ───────────────────────────────────────────────
 #
-# ⛔ A DRIVER THAT READS THE INVOKING USER'S `$HOME` MEASURES THE BOX, NOT THE TOOL — and this
-# gate shipped one. `bin/kbcard` was driven with no arguments, which on a developer box prints
-# 25 394 B of usage at rc 0 and on a GitHub Actions runner exits **2 with 0 B of stdout**,
-# because `kb_load_config` resolves `$HOME/.kanban-dev-board.env` BEFORE the no-argument help
-# arm and refuses when it is absent. The gate therefore read LOSES locally and UNREACHED — a
-# hard red, correctly — in CI, on the same commit. That is defect 1 in this file's header
-# (a fixture that cannot reach the condition it tests) wearing a second skin: not the wrong
-# payload, the wrong BOX. `kbcard --help` is no escape; every argv goes through the same
-# resolver, measured.
-#
-# The fix is a PLANTED config, not a weaker assertion: three files no network is ever asked
-# about, and the ambient overrides cleared so a box that HAS a real config gets the planted one
-# too (an empty `KBCARD_BOARD_ENV`/`KANBAN_HOST_ENV` falls through to `$HOME`, which is the
-# point). The token is a literal non-secret string; nothing here can reach a board, and the
-# usage path this drives never consults any of it — it just has to get PAST the resolver.
-KBHOME="$TMP/fakehome"; mkdir -p "$KBHOME"
-printf 'KB_BOARD_ID=1\n'                                                  >"$KBHOME/.kanban-dev-board.env"
-# KANBAN_EXPECTED_HOST is part of the planted config since card#7245: the resolver now refuses
-# an api host nobody declared, so without it the driver would again fail BEFORE the usage write
-# and this gate would read UNREACHED — the same wrong-box failure in a new coat. It names the
-# loopback address this fixture already points at, and the `http://` there is the live witness
-# that the preflight's predicate is the HOST alone and carries no scheme rule.
-printf 'KBCARD_API=http://127.0.0.1:1/api\nKANBAN_EXPECTED_HOST=127.0.0.1\nKBCARD_TOKEN_FILE=%s\n' \
-       "$KBHOME/.kanban-dev-token"                                        >"$KBHOME/.kanban-host.env"
-printf 'not-a-real-token\n'                                               >"$KBHOME/.kanban-dev-token"
+# ⛔ A DRIVER THAT READS THE INVOKING USER'S `$HOME` MEASURES THE BOX, NOT THE TOOL. These two are
+# driven with no argument, which runs the real report: on a configured box that would read live
+# boards and GitHub, and its size would differ per box. So HOME is empty (no board env, no
+# checkout), the variables that name another board env, host env, api, token file or expected host
+# are blank, and KANBAN_RECONCILE_HOOK names no file: set but missing, it also stops
+# board-session-close from looking for the coord plugin's script on PATH. No other variable is
+# cleared. Each tool still writes its own headers and notices, which is the write this file
+# measures. `bin/kbcard` needs no entry: `help all` reads no config.
+KBHOME="$TMP/emptyhome"; mkdir -p "$KBHOME"
+_bare_host="HOME=$KBHOME KBCARD_BOARD_ENV= KANBAN_HOST_ENV= KBCARD_API= KBCARD_TOKEN_FILE= KANBAN_EXPECTED_HOST= KANBAN_RECONCILE_HOOK=/nonexistent"
 declare -A DRIVER_ENV=(
-  ["bin/kbcard"]="HOME=$KBHOME KBCARD_BOARD_ENV= KANBAN_HOST_ENV= KBCARD_API= KBCARD_TOKEN_FILE= KANBAN_EXPECTED_HOST="
+  ["bin/board-session-close"]="$_bare_host"
+  ["bin/board-snapshot"]="$_bare_host"
 )
 
 # ── the one hard prerequisite ───────────────────────────────────────────────────────────────
@@ -467,28 +451,9 @@ eq "…and WITHOUT it the same death delivers nothing at all"              ""   
 _btrc=0; "$FIX/bin/planted-buffered-exit-trap" >/dev/null 2>&1 || _btrc=$?
 eq "…and the EXIT trap does not disturb the rc it exits with"            "1"                "$_btrc"
 
-echo "== control: the kbcard driver measures the TOOL, not the box =="
-# The pair that would have caught the shipped defect. The plant above is only worth having if
-# its ABSENCE is visibly different, so both sides are driven here — with the ambient config
-# denied, and with the planted one.
-# ⚠ AND THIS CONTROL IS A CI-SIDE GUARD ONLY — measured, not assumed. Deleting `DRIVER_ENV`
-# reds the SECOND leg on a bare box (3 checks fail, the CI failure reproduced) and reds
-# NOTHING on a configured developer box, because the ambient config silently substitutes for
-# the plant. The first leg passes either way; it forces its own empty `HOME`. That asymmetry —
-# the box that runs the gate most often is the box that cannot see this regression — is
-# precisely how the original defect survived a full review cycle, and it is why the claim
-# above it is scoped to the signal axis rather than stated flat.
-mkdir -p "$TMP/emptyhome"
-# `:-` so that DELETING the plant reds this control as an ASSERTION rather than killing the run
-# on `set -u` — a crash reports "something broke", an assertion reports which claim stopped
-# holding, and this control's whole job is to name that claim.
-_kb_planted="${DRIVER_ENV["bin/kbcard"]:-}"
-DRIVER_ENV["bin/kbcard"]="HOME=$TMP/emptyhome KBCARD_BOARD_ENV= KANBAN_HOST_ENV= KBCARD_API= KBCARD_TOKEN_FILE="
-eq "with NO board config the driver reaches no stdout write (the CI failure, reproduced)" \
-   "UNREACHED" "$(_classify "$(_measure "$ROOT" bin/kbcard)")"
-DRIVER_ENV["bin/kbcard"]="$_kb_planted"
-eq "…and with the PLANTED one it reaches its usage write and is classifiable" \
-   "LOSES"     "$(_classify "$(_measure "$ROOT" bin/kbcard)")"
+echo "== control: the kbcard driver needs no board config =="
+eq "with an empty HOME \`kbcard help all\` still reaches its stdout write" "LOSES" \
+   "$(DRIVER_ENV["bin/kbcard"]="$_bare_host"; _classify "$(_measure "$ROOT" bin/kbcard help all)")"
 
 echo "== control: the fix shape preserves a NON-ZERO verdict, not merely 'some rc' =="
 # rc PRESERVATION is the assertion everywhere in this file; this pins that the preserved value

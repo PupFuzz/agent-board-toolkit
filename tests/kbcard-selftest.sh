@@ -2021,14 +2021,14 @@ nonjson_leg() {
     eq "$label → prints nothing on stdout"          ""         "$out"
 }
 
-echo "-- the usage block renders as prose, not as comment markup --"
+echo "-- the help text renders as prose, not as comment markup --"
 # A bare `#` is how this header separates paragraphs (a trailing space would not survive an
 # editor or a linter), and a strip that requires the space left every separator in the rendered
 # help as a literal `#` line. Asserted on the ABSENCE of such a line, with the control below:
 # the same run must actually produce the block, or an absence proves nothing.
-kbc
-eq "no arguments → the usage block at rc 0" "0" "$rc"
-eq "control: …and it IS the usage block"    "true" "$(has 'Usage:' "$out")"
+kbc help all
+eq "help all → rc 0" "0" "$rc"
+eq "control: …and it IS the help text"    "true" "$(has 'Usage:' "$out")"
 eq "no line of the rendered help is a bare comment marker" "0" \
    "$(/usr/bin/grep -c '^#' <<<"$out" || true)"
 
