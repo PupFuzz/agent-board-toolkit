@@ -31,6 +31,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **Missing helper:** when `board-snapshot` or the helper of an archive, stale-blocker or Dependabot check is missing, the report also has a short `did not run` line on stdout; the full warning stays on stderr.
   - **Time limit:** the board snapshot, `git status`, `gh pr list` and the drift check now stop after 60 seconds each, like the other checks, and the report says that there was no answer and keeps what the check had already printed. `BSC_ADVISORY_TIMEOUT` changes the limit for all of them. On a machine without `timeout`, the report says once, no longer per check, that there is no limit.
   - **Upgrade:** a symlink install needs nothing. **[vendor]** If you vendored `bin/board-session-close`, copy `bin/board-snapshot` and `bin/_kb-board-lib.sh` beside it as well. **[host]** If a script matches the report's text, the line `kanban-reconcile.py --detect exited <n>` is now `kanban-reconcile.py --detect failed (exit status <n>)`.
+- **card#15962** — **Reading a large board takes less time.** The step that removes duplicate cards compared each card with all cards before it, so its cost grew with the square of the number of cards. It now sorts the cards by id once. The cards, their order and all exit codes are the same as before. This applies to every tool that reads a whole board through `bin/_kb-board-lib.sh`, such as `kbcard list`. **Upgrade:** none. **[vendor]** re-vendor `bin/_kb-board-lib.sh` to get it. (card#15962)
 
 ## [0.59.0] - 2026-12-26
 

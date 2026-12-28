@@ -2248,6 +2248,14 @@ _kb_walk_unkeyable() {
     return 0
 }
 
+# _kb_dedup_pages: the card arrays on stdin as ONE array, each id's first row, in first-seen order.
+# unique_by, not an object keyed by `tojson`: it compares ids as `==` does, so 5 and 5.0 are one id
+# and 5 and "5" are two. Below two rows no id is read, so a lone row passes whatever its type.
+_kb_dedup_pages() {
+    jq -c -s '(add // []) | if length < 2 then . else
+        to_entries | unique_by(.value.id) | sort_by(.key) | map(.value) end' 2>/dev/null
+}
+
 # fetch_board_cards <api> <token> <board_id> [page_cap] [query]: read the WHOLE board via
 # search.json (limit=200), accumulate VIA STDIN (printf | jq -s, never argv, so a
 # page over MAX_ARG_STRLEN can't trip "Argument list too long" — the #3091 /
@@ -2393,8 +2401,6 @@ fetch_board_cards() {
         }
         qextra="%20$qextra"
     fi
-    # Order-preserving dedup-by-id over the slurped per-page arrays.
-    local dedup='def _kb_dedup: (add // []) | reduce .[] as $c ([]; if any(.[]; .id == $c.id) then . else . + [$c] end); _kb_dedup'
     # -sS WITHOUT -f (card #4337): -f discards the 4xx/5xx body and collapses every
     # HTTP failure to curl rc 22, making a 403 token-scope failure and a 422
     # validation failure indistinguishable in the failure log. Status is captured
@@ -2564,7 +2570,7 @@ fetch_board_cards() {
                 break
             fi
             echo "fetch_board_cards: ⚠ stopped paging at page cap=$page_cap — list may be INCOMPLETE" >&2
-            printf '%s\n' "$pages" | jq -c -s "$dedup" 2>/dev/null
+            printf '%s\n' "$pages" | _kb_dedup_pages
             return 3
         fi
         pages+="$data"$'\n'
@@ -2583,7 +2589,7 @@ fetch_board_cards() {
         fi
         page=$((page + 1))
     done
-    out="$(printf '%s\n' "$pages" | jq -c -s "$dedup" 2>/dev/null)"
+    out="$(printf '%s\n' "$pages" | _kb_dedup_pages)"
     read_n="$(printf '%s' "$out" | jq 'length' 2>/dev/null)"
     # The census compares DISTINCT rows against page 1's meta.total, and any shortfall is rc 4.
     # It used to excuse a shortfall whose pre-dedup row sum reached the total as "duplicates
