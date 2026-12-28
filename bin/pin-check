@@ -22,7 +22,7 @@ trap '' PIPE
 # A range such as [0-9] means ASCII only under this locale.
 export LC_ALL=C
 
-ABTK_TOOL_VERSION='0.60.0'
+ABTK_TOOL_VERSION='0.61.0'
 
 _put()     { printf '%s\n' "$1" 2>/dev/null || true; }
 _put_err() { printf '%s\n' "$1" >&2 2>/dev/null || true; }

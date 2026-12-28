@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-28
+
+**Minor — Security (card#15934): `gitignore-secret-family-check` no longer says that all copies of secret files are ignored while one can still be committed, so a repository that passed can now fail; `kbcard` has short built-in help, and `kbcard` without arguments prints a short list instead of its whole manual (card#15959, card#15960); the new command and action `pin-check` find copied files that no longer match their recorded checksum (card#15966); reading a large board and the session-start board summary take less time (card#15961, card#15962, card#15979); the toolkit's own test run lists how long each selftest took and its pull-request checks are refreshed to coord v0.90.0 (card#15980, card#12616).** The PRs in `v0.60.0..v0.61.0` that carry a change are #573, #574, #576, #577, #578, #579, #580, #581, #582 and #583, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **minor**: a new tool, a new action and new `kbcard` help, and **acceptance narrowings** in `gitignore-secret-family-check` only: a repository that it passed at `rc 0` in v0.60.0 can now end at `rc 1` (a copy that can be committed, or a `!` rule that it cannot judge) or at `rc 2` (a sparse checkout that leaves out a tracked `.gitignore`, or a `git` command that fails). `git log --oneline v0.60.0..v0.61.0` re-prints the range. Upgrade actions: `docs/UPGRADE.md` §6 v0.61.0.
+
 ### Added
 
 - **card#15966** (#583) — **New action `pin-check`: a CI check fails when a file that is copied between repositories no longer matches the checksum recorded for it.** The checksums are in the `PIN` file beside the copies. The check also fails when a listed file or the `PIN` itself is missing, and when the `PIN` has a line it does not understand. It names every failure in one run.
