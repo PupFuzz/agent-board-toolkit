@@ -7118,17 +7118,25 @@ _kbc_help() {
     printf '%s\n' "$text"
 }
 
-# _kbc_wants_help <verb's args…> — rc 0 when -h or --help stands where a flag is expected. The arm
-# below names every flag that takes NO value; any other flag is skipped with the word after it, so
-# `--name "--help"` stays a title. A flag missing from the arm fails loud: `--new --help` then
-# reaches the verb, which refuses --help. tests/kbcard-help-selftest.sh compares the arm with the
-# flags the verbs parse.
+# _kbc_wants_help <verb> <its args…> — rc 0 when -h or --help stands where a flag is expected and
+# all before it is well formed. Otherwise the verb gets the line and refuses it: help at rc 0 would
+# tell the caller of `comment --task 5 --content fix the -h flag` that the comment was written. So
+# the walk stops at a word that belongs to no flag, except field's sub-verb and search's one query,
+# and at a flag whose value is missing or looks like a flag. The arm below names every flag that
+# takes NO value. One missing from it fails loud: `--new --help` then reaches the verb, which
+# refuses --help. tests/kbcard-help-selftest.sh compares the arm with the flags the verbs parse.
 _kbc_wants_help() {
+    local verb="$1" query=""
+    shift
+    if [[ "$verb" == field && $# -gt 0 && "$1" != -* ]]; then shift; fi
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -h|--help) return 0 ;;
             --accept-ref-impact|--apply|--brief|--card-start|--clear-description|--count|--dry-run|--force|--hard|--keep-refs|--orphan-values|--push|--restamp-dl|--stamp-owner|--steal|--triaged|--unassign|--unblock|--yes|-y) ;;
-            -*) [[ $# -eq 1 ]] || shift ;;
+            -*) [[ $# -gt 1 && "$2" != -* ]] || return 1
+                shift ;;
+            *)  [[ "$verb" == search && -z "$query" ]] || return 1
+                query="$1" ;;
         esac
         shift
     done
@@ -7149,11 +7157,17 @@ main() {
     # NO ARGUMENTS is a help request; an EMPTY first argument is a failed expansion (`kbcard "$VERB"
     # move …` with VERB unset) and is refused, because at rc 0 a caller would read it as a
     # completed command. Help is answered before the config is read, so it needs no board env, no
-    # token and no network. `_kbc_help` runs as a plain statement: errexit passes on its rc.
-    if [[ $# -eq 0 ]]; then _kbc_help; exit 0; fi
+    # token and no network. `--board NAME` with nothing after it is the exception: setups run it to
+    # check that the board's env and token file are readable, so it reads both and refuses at rc 2.
+    # `_kbc_help` runs as a plain statement: errexit passes on its rc.
+    if [[ $# -eq 0 ]]; then
+        [[ -z "$board_name" ]] || kb_load_config "$board_name" || exit 2
+        _kbc_help
+        exit 0
+    fi
     kb_require_positional "" "$1" "<command>" || exit 2
     case "$1" in help|-h|--help) shift; _kbc_help "$@"; exit 0 ;; esac
-    if _kbc_wants_help "${@:2}"; then _kbc_help "$1"; exit 0; fi
+    if _kbc_wants_help "$@"; then _kbc_help "$1"; exit 0; fi
 
     # Resolves board env + host env + token; sets KB_API / KB_BOARD_ID / KB_TOKEN. The two dry-run
     # checks send no request, so they read the board env (for its opt-outs) and no token.
