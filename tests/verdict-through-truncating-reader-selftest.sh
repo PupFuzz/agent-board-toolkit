@@ -80,7 +80,8 @@
 #
 #     direct_rc     = rc of `<bin> <driver-argv>`
 #     direct_bytes  = bytes it wrote to STDOUT on that run          ← the presence witness
-#     dfl_rc        = rc of the same command on `| head -n 0`, with SIGPIPE at SIG_DFL
+#     dfl_rc        = rc of the same command writing to a pipe whose reader has already exited,
+#                     with SIGPIPE at SIG_DFL
 #     ign_rc        = …the same, with SIGPIPE at SIG_IGN
 #
 #   SURVIVES   bytes > 0  ∧  dfl_rc == direct_rc  ∧  ign_rc == direct_rc
@@ -255,23 +256,14 @@ UNDRIVEN=(
 #
 # _measure <dir> <relpath> <argv…> → "<direct_rc> <direct_bytes> <dfl_rc> <ign_rc>"
 #
-# `head -n 0` exits before its first read, so the reader is provably gone by the time the
-# writer's first byte is offered — which is what makes this deterministic rather than a race
-# against the 64 KB pipe buffer (verified 60/60 on the four smallest-output members).
-# `${PIPESTATUS[0]}` is the writer's own status; the pipeline's status is `head`'s and would
-# report 0 for every member. Nothing here names a signal number.
-#
-# ⛔ THE `set +e` IS LOAD-BEARING, AND THIS FILE IS ITS OWN SUBJECT. Under `pipefail` the
-# measurement pipeline's status IS the dying writer's — the very thing being measured — so
-# errexit would kill this harness on exactly the members it exists to find. It happens not to
-# fire while `_measure` is called from a command substitution, which is a context rule subtle
-# enough that a later caller moving the call to statement position would take the suite out
-# with no warning (measured: the identical pipeline at top level exits the shell at once).
-# Suppressed explicitly rather than left to that accident. `|| true` would NOT do — `true` is
-# itself a pipeline and resets `PIPESTATUS` before it can be read.
+# The truncated legs write to a pipe whose only reader has been waited for, so it is gone before
+# the tool starts. `<tool> | head -n 0` does not give that: both sides start together, and a tool
+# whose whole output fits the pipe buffer can finish writing before `head` exits, which reads as
+# SURVIVES. The pipe is anonymous because opening `/dev/stdout` again on a FIFO with no reader
+# blocks. Nothing here names a signal number.
 _measure() {
     local dir="$1" rel="$2"; shift 2
-    local drc=0 bytes trc_dfl trc_ign
+    local drc=0 bytes trc_dfl=0 trc_ign=0 dead
     # ⛔ THE ENV PREFIX IS A HOST-INDEPENDENCE FIX, NOT A CONVENIENCE (see DRIVER_ENV below).
     # `${DRIVER_ENV[$rel]}` is a deliberate word-split of a fixture's env assignments; empty for
     # every member that needs none, so `pre` stays empty and the invocation is unchanged.
@@ -280,6 +272,8 @@ _measure() {
     [[ -n "${DRIVER_ENV[$rel]:-}" ]] && pre=(env ${DRIVER_ENV[$rel]})
     "${pre[@]}" "$dir/$rel" "$@" >"$TMP/m.out" 2>/dev/null || drc=$?
     bytes="$(wc -c <"$TMP/m.out" | tr -d ' ')"
+    exec {dead}> >(exit 0)
+    wait "$!"
     # ⛔ `env`, NOT `trap`, AND THAT IS A MEASURED CORRECTION. The first cut of this pinned the
     # two legs with `trap - PIPE` / `trap '' PIPE` in a subshell. `trap '' PIPE` works; **`trap -
     # PIPE` DOES NOT** — POSIX and bash both specify that a signal IGNORED on entry to a
@@ -289,12 +283,11 @@ _measure() {
     # and it was caught by the disagreement control below rather than by reading, which is
     # exactly what that control is for. `env --default-signal` sets the disposition in the
     # CHILD, after fork and before exec, where the shell's inherited-ignore rule does not apply.
-    set +e
     # shellcheck disable=SC2086  # same deliberate word-split; one `env` carries both concerns
-    trc_dfl="$( env --default-signal=PIPE ${DRIVER_ENV[$rel]:-} "$dir/$rel" "$@" 2>/dev/null | head -n 0 >/dev/null 2>&1; printf '%s' "${PIPESTATUS[0]}" )"
+    env --default-signal=PIPE ${DRIVER_ENV[$rel]:-} "$dir/$rel" "$@" 2>/dev/null 1>&"$dead" || trc_dfl=$?
     # shellcheck disable=SC2086
-    trc_ign="$( env --ignore-signal=PIPE  ${DRIVER_ENV[$rel]:-} "$dir/$rel" "$@" 2>/dev/null | head -n 0 >/dev/null 2>&1; printf '%s' "${PIPESTATUS[0]}" )"
-    set -e
+    env --ignore-signal=PIPE  ${DRIVER_ENV[$rel]:-} "$dir/$rel" "$@" 2>/dev/null 1>&"$dead" || trc_ign=$?
+    exec {dead}>&-
     printf '%s %s %s %s' "$drc" "$bytes" "$trc_dfl" "$trc_ign"
 }
 
@@ -375,6 +368,13 @@ printf "%s\n" $(seq 1 200000)
 echo "VERDICT" >&2
 exit 7
 '
+# 1b — the same write, one line long: it fits the pipe buffer, so it loses the verdict only if the
+#      reader is gone before the write.
+_plant planted-builtin-one-line '#!/usr/bin/env bash
+echo "one line"
+echo "VERDICT" >&2
+exit 7
+'
 # 2 — a CHILD write under errexit: the child dies and errexit takes the shell with it.
 _plant planted-child-errexit '#!/usr/bin/env bash
 set -euo pipefail
@@ -448,6 +448,7 @@ exit 7
 
 echo "== controls: the planted mechanism table classifies as measured =="
 eq "a BUILTIN write with no errexit loses the verdict"        "LOSES"     "$(_classify "$(_measure "$FIX" bin/planted-builtin-noerrexit)")"
+eq "…and so does one that fits the pipe buffer"               "LOSES"     "$(_classify "$(_measure "$FIX" bin/planted-builtin-one-line)")"
 eq "a CHILD write under errexit loses the verdict"            "LOSES"     "$(_classify "$(_measure "$FIX" bin/planted-child-errexit)")"
 eq "a CHILD write with no errexit KEEPS it (board-stats)"     "SURVIVES"  "$(_classify "$(_measure "$FIX" bin/planted-child-noerrexit)")"
 eq "\`trap '' PIPE\` ALONE still loses it (wrong verdict)"     "LOSES"     "$(_classify "$(_measure "$FIX" bin/planted-trap-only)")"
