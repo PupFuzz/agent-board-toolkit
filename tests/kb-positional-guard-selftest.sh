@@ -158,7 +158,7 @@ pin "kbcard --board '' list"    2 "kbcard: --board requires a non-empty value" "
 # stdout, while an EMPTY first argument is a failed expansion and is refused. Asserting only the
 # refusal would pass just as well for a kbcard that refused its own help.
 pin "kbcard <no args> is still help, not a refusal" 0 "" "$KBC"
-eq "kbcard <no args> prints the usage block on STDOUT" "true" "$(has 'Usage:' "$("$KBC" 2>/dev/null)")"
+eq "kbcard <no args> prints its help on STDOUT" "true" "$(has 'Usage:' "$("$KBC" 2>/dev/null)")"
 pin "kbcard nope — witness that the fixture config resolved" 2 "kbcard: unknown command 'nope'" "$KBC" nope
 
 _summary "kb-positional-guard-selftest"
