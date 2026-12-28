@@ -8,7 +8,7 @@
 #   - `--help` / `-h` as the VALUE of a flag stays a value, and the arm that decides this names
 #     exactly the flags that take none;
 #   - the refusal of an unknown argument names the verb and exactly the options that verb parses.
-# It says nothing about whether the help text is accurate.
+# Beyond those options, it says nothing about whether the help text is accurate.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
