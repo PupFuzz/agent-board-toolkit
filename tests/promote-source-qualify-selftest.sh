@@ -498,6 +498,7 @@ _fold_census() {
 #   * bin/gitignore-secret-family-check x1 — the letters written out as the characters a `[...]` class
 #     is tried with, nothing folded. Declared rather than split, for the reason given below for
 #     `repo_from_origin_url`;
+#   * bin/gitignore-secret-family-check x1 — `tolower` on an ignore rule, to look for a keyword in it;
 #   * bin/kbcard x1 — the word `lowercased` in the `stages` provenance line's report string.
 #     That line tells a consumer the names it prints are a KB_STAGE_* variable's SUFFIX,
 #     LOWERCASED — describing a fold that happens in `_kbc_stage_columns`, on a different
@@ -539,7 +540,7 @@ eq "the bins naming canonicalizeSource are exactly the two that mirror it" \
 _FOLD_CENSUS_EXPECTED="$(printf '%s\n' '_kb-board-lib.sh=5' '_kbc-stale-blocker.py=1' \
                                        '_shellcheck-pinned=1' 'adopt-to-dl=1' \
                                        'agent-board-toolkit-runtime-check=5' 'card-completeness=1' \
-                                       'gitignore-secret-family-check=3' 'kbcard=8' \
+                                       'gitignore-secret-family-check=4' 'kbcard=8' \
                                        'promote-released-cards=2' 'release-artifacts-check=1' \
                                        'release-pr-body=3')"
 eq "every line under bin/ this predicate admits, attributed per file" \
@@ -548,7 +549,7 @@ eq "every line under bin/ this predicate admits, attributed per file" \
 # and compares them against one number, so a file added to leg 2 without that number moving reds
 # here. ⚠ WHAT IT DOES NOT DO is check the declaration's prose groups against that total — prose
 # does not red on its own — which is exactly why no group figures are written up there any more.
-eq "the per-file census sums to the declared total" "31" \
+eq "the per-file census sums to the declared total" "32" \
    "$(printf '%s\n' "$_FOLD_CENSUS_EXPECTED" | awk -F= '{ n += $2 } END { print n+0 }')"
 
 # LEG 3 — each mirror is WHERE its census says it is. Leg 2's counts alone are satisfied by two
