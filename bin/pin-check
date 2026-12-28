@@ -1,27 +1,20 @@
 #!/usr/bin/env bash
-# pin-check — fail when a file that is shared by copying no longer matches the checksum its PIN
-# file records. A PIN sits in the directory that holds the copies.
+# pin-check — fail when a file shared by copying no longer matches the checksum that the PIN file
+# in its directory records.
 #
-# PIN FORMAT, one entry per line:
+# Usage: pin-check <PIN>... | --help | --tool-version
+#
+# A PIN holds one entry per line:
 #   # a comment (empty lines are allowed too)
-#   version 1.2.3
-#   sha256  <64 lowercase hex digits>  <path>
-# There is exactly one `version` line and at least one `sha256` line. The path is relative to the
-# PIN's directory, stays inside it, and holds no whitespace. `sha256sum <path>` prints the digest.
+#   version 1.2.3                                exactly one
+#   sha256  <64 lowercase hex digits>  <path>    one or more; `sha256sum <path>` prints the digest
+# The path is relative to the PIN's directory, stays inside it, and holds no whitespace.
 #
-# WHAT IT DOES NOT CATCH:
-#   * a PIN that is itself out of date: it compares with the PIN, not with the original;
-#   * a change that edits a file and its `sha256` line together: a reviewer sees that in the diff;
-#   * a file that no `sha256` line names.
+# Not caught: a PIN that is itself out of date (it is not compared with the original), a change that
+# edits a file and its `sha256` line together (the diff shows it), a file that no line names.
 #
-# Usage:
-#   pin-check <PIN>...
-#   pin-check --help | --tool-version
-#
-# Every PIN is checked and every failure is reported. It prints paths, digests and versions, never
-# the contents of a file.
-#
-# Exit status: 0 every file matches; 1 a file or a PIN failed; 2 no PIN was given.
+# Every PIN is checked and every failure reported, with paths, digests and versions but never the
+# contents of a file. Exit status: 0 every file matches; 1 a file or a PIN failed; 2 no PIN given.
 set -euo pipefail
 # With tolerated writes, this keeps the exit status when the reader of the output goes away.
 trap '' PIPE
@@ -52,7 +45,6 @@ check_file() {
   fi
 }
 
-# check_pin <PIN>
 check_pin() {
   local pin="$1" dir line where n=0 versions=0 version="" files=0 failures_before="$failures"
   local -A listed=()
