@@ -1954,7 +1954,7 @@ _kbc_title_bar() {
     local -A summary=() hint=() toks=()
     local order="" id s h kind a b c rewrite="" all="" rlen limit=""
     while IFS=$'\x1f' read -r id s h; do summary[$id]="$s"; hint[$id]="$h"; done \
-        < <(jq -r '.title.rules[] | [.id, (.summary // ""), (.hint // "")] | join("\u001f")' <<<"$_KBC_RULES")
+        < <(jq -r '.title.rules[] | [.id, .summary, (.hint // "")] | join("\u001f")' <<<"$_KBC_RULES")
     local lines=()
     while IFS=$'\t' read -r kind a b c; do
         case "$kind" in

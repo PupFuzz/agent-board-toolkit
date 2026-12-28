@@ -159,8 +159,7 @@ The table is a summary. The file is the rule, and its patterns are what decide.
 - **Required:** every key named below, except those marked `?`, `requires_line` and `requires_text` (a kind without them needs no extra line), `description.derived_tags`, and `twin` (without it only `create-card` is refused). A list may be empty, except `leading_words`.
 - **Unusable:** a pattern that `bash` cannot compile, a `line_lead_ere` or `line_trail_ere` without its anchor, a `limit` that is not a whole number written in digits, a line break in a text, an empty text where one is needed to match, `requires_text` without `requires_line`, and a value outside a set named below.
 - **Not refused:** a key not named below, such as a comment.
-- **Not detected:** a valid pattern or word that is wrong for its purpose, for example one that never matches.
-
+- **Not detected:** a valid pattern or word that is wrong for its purpose, for example one that never matches; and a misspelled optional key, which reads as an absent one: `derived_tags` (no description earns a tag), `twin`, or a kind's `requires_line` and `requires_text` together (the kind then needs no extra line).
 
 - **`title.rules[]`** — `{id, summary, hint?, checks[]}`, applied in file order. `summary` and `hint` are only printed. Each check is one of:
   - `{kind: "max_length", limit}` — the title's length in Unicode code points, after trimming the six ASCII blanks (space, tab, CR, LF, VT, FF), must not exceed `limit`.
