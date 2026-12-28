@@ -172,8 +172,8 @@ jobs:
     if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # The whole `tests/*-selftest.sh` suite, in shards. `tests/_run-suite.sh` computes each shard from
     # the files on disk, so a new selftest needs no entry here. It gives every selftest a HOME of its
-    # own and fails one that writes to it. It prints the output of failures and the skip notices of the
-    # rest.
+    # own and fails one that writes to it. It prints the output of failures, the skip notices of the
+    # rest, and at the end the time of each selftest, slowest first.
     #
     # Four shards of two at a time: the longest selftest alone takes about a minute, so more shards
     # can hardly finish sooner, and every job waits for a runner of its own. To add one, add it to the

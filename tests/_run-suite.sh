@@ -10,6 +10,10 @@
 # reported as a LEAK even when it also failed. A line of a passing selftest that starts with "skip",
 # in any case, is printed under its name: that part of it did not run here.
 #
+# The run ends with the time of every selftest, slowest first: wall seconds, and the CPU seconds of
+# the programs it ran. Compare CPU seconds between runs: other work on the host changes them less.
+# The times never decide the result.
+#
 # The shards are computed from the files on disk, so a new selftest needs no registration.
 # --verify-ran compares what the shards say they ran with the files on disk.
 #
@@ -67,31 +71,41 @@ plan() {
                            load[b] += $1; print b, $2 }'
 }
 
-# probe <results-dir> <script> — run one selftest and record "<rc> <seconds> <left in HOME>".
+# spent <start, in microseconds> <name> — "<wall> <cpu> <name>", in seconds; cpu is that of this
+# process's finished children.
+# EPOCHREALTIME has the locale's decimal separator, so callers strip it to get microseconds.
+spent() {
+    awk -v us="$((${EPOCHREALTIME/[![:digit:]]/} - $1))" -v hz="$(getconf CLK_TCK)" -v name="$2" \
+        '{ printf "%.1f %.1f %s\n", us / 1e6, ($16 + $17) / hz, name }' "/proc/$$/stat"
+}
+
+# probe <results-dir> <script> — run one selftest and record "<rc> <left in HOME>", and its times.
 # The verdict file is written last, so a probe that dies leaves none and is reported as a failure.
 probe() {
-    local results="$1" script="$2" name home left rc=0 started="$SECONDS"
+    local results="$1" script="$2" name home left rc=0 started="${EPOCHREALTIME/[![:digit:]]/}"
     name="$(basename "$script" .sh)"
     home="$(mktemp -d "$results/home.XXXXXX")"
     mkdir "$home/.tmpdir"
     env HOME="$home" TMPDIR="$home/.tmpdir" bash "$script" >"$results/$name.log" 2>&1 || rc=$?
+    # In a subshell, so that no error in the timing can end the probe and fail the selftest.
+    (spent "$started" "$name") >"$results/$name.time" || true
     left="$(find "$home" -mindepth 1 -maxdepth 1 ! -name .tmpdir -printf '%f,')"
-    printf '%s\t%s\t%s\n' "$rc" "$((SECONDS - started))" "${left%,}" >"$results/$name.verdict"
+    printf '%s\t%s\n' "$rc" "${left%,}" >"$results/$name.verdict"
     rm -rf "$home"
 }
 
 # report <results-dir> <selftest>... — one line each, the skip notices of any that passed, and the
-# whole output of any that did not.
+# whole output of any that did not; then the times.
 report() {
-    local results="$1" name rc secs left verdict bad=0
+    local results="$1" name rc left verdict bad=0
     shift
     for name in "$@"; do
-        rc=none secs='?' left=''
-        [[ ! -s "$results/$name.verdict" ]] || IFS=$'\t' read -r rc secs left <"$results/$name.verdict"
+        rc=none left=''
+        [[ ! -s "$results/$name.verdict" ]] || IFS=$'\t' read -r rc left <"$results/$name.verdict"
         if [[ -n "$left" ]]; then verdict="LEAK (rc $rc) wrote to HOME: $left"
         elif [[ "$rc" != 0 ]]; then verdict="FAIL (rc $rc)"
         else
-            printf '  ok    %4ss  %s\n' "$secs" "$name"
+            printf '  ok  %s\n' "$name"
             grep -iE '^[[:space:]]*(--[[:space:]]+)?skip(ped)?([^[:alnum:]_]|$)' "$results/$name.log" || true
             continue
         fi
@@ -101,6 +115,8 @@ report() {
         cat "$results/$name.log" || true
         printf -- '---- end of %s ----\n' "$name"
     done
+    printf 'run-suite: wall and CPU seconds of each selftest, slowest first:\n'
+    cat "$results"/*.time | LC_ALL=C sort -k1,1nr | awk '{ printf "  time %7ss %7ss cpu  %s\n", $1, $2, $3 }'
     printf 'run-suite: %d of %d selftest(s) did not pass\n' "$bad" "$#"
     [[ "$bad" -eq 0 ]]
 }
