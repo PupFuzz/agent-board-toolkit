@@ -557,11 +557,13 @@ kb_stub_route() {
 }
 export -f kb_stub_route
 # par <env assignment…> — the bin's stdout over the six boards, its stderr in $TMP/par.err. In a
-# process group of its own, so the `kill` answer cannot reach this selftest.
+# process group of its own, so the `kill` answer cannot reach this selftest, and unable to write a
+# file over 1000 KiB, so a bin that copies without end cannot fill the disk.
 par() {
     : > "$PAR_LOG"; : > "$PAR_PIDS"; kb_stub_reset
     set -m
-    env KANBAN_SNAPSHOT_BOARDS="$TMP/par-roster" TMPDIR="$PAR_TMP" "$@" bash "$BIN" </dev/null >"$TMP/par.out" 2>"$TMP/par.err" &
+    ( ulimit -f 1000; exec env KANBAN_SNAPSHOT_BOARDS="$TMP/par-roster" TMPDIR="$PAR_TMP" "$@" bash "$BIN" ) \
+        </dev/null >"$TMP/par.out" 2>"$TMP/par.err" &
     set +m
     PAR_RC=0; wait $! 2>/dev/null || PAR_RC=$?
     cat "$TMP/par.out"
@@ -610,12 +612,13 @@ out="$(par KB_STUB_B2=kill)"
 eq "a board whose read is killed is reported as not read, beside the others' cards" \
    "$(par_expected 2 "• P2: ($_lost 137)" "$(_unread P2 "$_lost 137")")" "$out"
 
-# A full disk: every write of board 2's files fails, by pointing them at /dev/full. The stand-in
-# mktemp makes the folder the bin then uses.
+# A full disk: board 2's last write fails, by pointing its file at /dev/full. The stand-in mktemp
+# makes the folder the bin then uses. Only that file: it is never read back, and reading /dev/full
+# has no end.
 mkdir "$TMP/fullbin"
 # shellcheck disable=SC2016
 printf '%s\n' '#!/usr/bin/env bash' 'd="$TMPDIR/full"; mkdir "$d"' \
-    'for x in out untri stored; do ln -s /dev/full "$d/1.$x"; done; echo "$d"' > "$TMP/fullbin/mktemp"
+    'ln -s /dev/full "$d/1.stored"; echo "$d"' > "$TMP/fullbin/mktemp"
 chmod +x "$TMP/fullbin/mktemp"
 out="$(par PATH="$TMP/fullbin:$PATH")"
 eq "a board whose report could not be stored is reported, not left out" \
