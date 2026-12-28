@@ -15,6 +15,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
+- **card#12616** (#582) — **CI only: the pull-request checks and the release tag step copied from the agent framework are updated to v0.90.0.** No command of the toolkit changes, and an upgrade needs nothing.
 - **card#15959** (#578) — ⚠ **Exit status changed: `kbcard` answers `--help`, `-h` and `help`, and without arguments it prints a short list instead of its whole manual.** Those three used to fail with `unknown command`, `kbcard <verb> --help` failed with `unknown arg`, and `kbcard` alone printed 1,103 lines.
   - **New:** `kbcard help <verb>` and `kbcard <verb> --help` (or `-h`) print the text that the manual has for that verb. `kbcard help common`, `exit-codes` and `debug` print the text that belongs to no single verb. `kbcard help all` prints everything that `kbcard` alone used to print.
   - **Exit status, `kbcard`:** these help requests are now `rc 0` with the text on stdout; they were `rc 2`. `kbcard` without arguments is still `rc 0`, and now also on a machine without a board env, a token or a network, where it was `rc 2`. `kbcard help <unknown name>` is `rc 2`.
