@@ -615,7 +615,7 @@ eq "a board whose read is killed is reported as not read, beside the others' car
 mkdir "$TMP/fullbin"
 # shellcheck disable=SC2016
 printf '%s\n' '#!/usr/bin/env bash' 'd="$TMPDIR/full"; mkdir "$d"' \
-    'for x in out untri done; do ln -s /dev/full "$d/1.$x"; done; echo "$d"' > "$TMP/fullbin/mktemp"
+    'for x in out untri stored; do ln -s /dev/full "$d/1.$x"; done; echo "$d"' > "$TMP/fullbin/mktemp"
 chmod +x "$TMP/fullbin/mktemp"
 out="$(par PATH="$TMP/fullbin:$PATH")"
 eq "a board whose report could not be stored is reported, not left out" \

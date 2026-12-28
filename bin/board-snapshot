@@ -326,7 +326,7 @@ SNAPSHOT_MAX_PARALLEL=4
 board_start() {
     local entry="${roster[$1]}" f="$snap_dir/$1"
     set -m
-    { board_report "${entry%%$'\t'*}" "${entry#*$'\t'}" && echo done >"$f.done"; } \
+    { board_report "${entry%%$'\t'*}" "${entry#*$'\t'}" && echo ok >"$f.stored"; } \
         </dev/null >"$f.out" 2>"$f.err" 3>"$f.untri" &
     set +m
     board_pid[$1]=$!
@@ -350,8 +350,9 @@ board_replay() {
     fi
 }
 
-# boards_stop — the EXIT trap, which bash also runs when a signal such as the SessionStart
-# timeout's SIGTERM ends this script: end every board still being read, remove the files.
+# boards_stop — the EXIT trap, which bash also runs when SIGTERM, SIGINT or SIGHUP ends this
+# script: end every board still being read, remove the files. SIGKILL runs no trap: the boards
+# being read then end by themselves, and the folder, which only its owner can open, stays.
 boards_stop() {
     local pgid
     for pgid in $(jobs -p); do kill -TERM -- "-$pgid" 2>/dev/null; done
