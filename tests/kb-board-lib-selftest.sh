@@ -1508,6 +1508,14 @@ _pf_case "a total with a separator in it is no total → rc 0" 50 0 '[{"id":2}]'
 _pf_case "a body cut off inside the array → rc 1" 50 1 "" 'no readable card array' '{"data":[{"id":2},{"id"'
 _pf_case "page 2 cut off inside the array → rc 2" 50 2 "" 'no readable card array' "$_PF_P1" '{"data":[{"id":2},{"id"'
 
+_pf_case "a complete body with other bytes after it is read → rc 0" 50 0 '[{"id":2}]' "" \
+    '{"data":[{"id":2}],"meta":{"total":1}}<html>'
+_pf_case "…and its total still counts → rc 4" 50 4 '[{"id":2}]' \
+    'board has 3 cards but pages delivered only 1 (1 after dedup)' '{"data":[{"id":2}],"meta":{"total":3}}<html>'
+_pf_case "two card bodies in one answer → rc 1" 50 1 "" 'syntax error in expression' '{"data":[{"id":2}]}{"data":[{"id":1}]}'
+_pf_case "two card bodies on page 2, the last outside the window → rc 2" 50 2 "" "$_PF_WINDOW" \
+    "$_PF_P1" '{"data":[{"id":5}]}{"data":[{"id":300}]}'
+
 rc=0; out="$(jq() { printf '1|true||\n[{"id":2}]'; return 5; }
              curl() { _STUB_ARGS=("$@"); _stub_curl_respond '{"data":[{"id":2}]}' 200; }
              fetch_board_cards "https://api.example" tok 8)" || rc=$?
