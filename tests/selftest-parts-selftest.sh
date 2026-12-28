@@ -33,6 +33,7 @@ _part_end ) &>"$PART_LOG" &
 _part_new two; ( _part_begin
 eq "two: has what the file set before it" file "$shared"
 eq "two: has a scratch dir of its own" false "$([[ "$TMP" == "$dir" ]] && echo true || echo false)"
+trap - EXIT
 : > "$dir/two"
 _part_end ) &>"$PART_LOG" &
 wait

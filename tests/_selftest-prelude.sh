@@ -368,7 +368,8 @@ _part_new() {
 
 _part_begin() { checks=0; fails=0; _mktmp_scratch "$@"; }
 
-_part_end() { printf '%s %s\n' "$checks" "$fails" > "$PART_LOG.counts"; }
+# Removes the scratch dir itself, because the checks of a part may have replaced its EXIT trap.
+_part_end() { rm -rf "$TMP"; printf '%s %s\n' "$checks" "$fails" > "$PART_LOG.counts"; }
 
 _parts_collect() {
     local i log part_checks part_fails

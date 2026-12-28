@@ -698,7 +698,6 @@ echo "== cmd_list — a FILTERED read reports its denominator on stderr =="
 # exactly the array every existing consumer parses. Run through the REAL arg parse in a
 # fresh subprocess (mocked fetch, network-free) — the stream split is a property of the
 # whole verb, not of the projection.
-_mktmp_scratch
 _diag_board='[{"id":1,"workflow_stage_id":48,"payload":{}},
               {"id":2,"workflow_stage_id":49,"payload":{}},
               {"id":3,"workflow_stage_id":49,"payload":{}}]'
