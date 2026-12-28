@@ -313,11 +313,14 @@ _mktmp_scratch
 #
 # ⛔ A DRIVER THAT READS THE INVOKING USER'S `$HOME` MEASURES THE BOX, NOT THE TOOL. These two are
 # driven with no argument, which runs the real report: on a configured box that would read live
-# boards and GitHub, and its size would differ per box. An empty HOME and cleared overrides leave
-# them nothing to read, and each still writes its own headers and notices, which is the write this
-# file measures. `bin/kbcard` needs no entry: `help all` reads no config.
+# boards and GitHub, and its size would differ per box. So HOME is empty (no board env, no
+# checkout), the variables that name another board env, host env, api, token file or expected host
+# are blank, and KANBAN_RECONCILE_HOOK names no file: set but missing, it also stops
+# board-session-close from looking for the coord plugin's script on PATH. No other variable is
+# cleared. Each tool still writes its own headers and notices, which is the write this file
+# measures. `bin/kbcard` needs no entry: `help all` reads no config.
 KBHOME="$TMP/emptyhome"; mkdir -p "$KBHOME"
-_bare_host="HOME=$KBHOME KBCARD_BOARD_ENV= KANBAN_HOST_ENV= KBCARD_API= KBCARD_TOKEN_FILE= KANBAN_EXPECTED_HOST="
+_bare_host="HOME=$KBHOME KBCARD_BOARD_ENV= KANBAN_HOST_ENV= KBCARD_API= KBCARD_TOKEN_FILE= KANBAN_EXPECTED_HOST= KANBAN_RECONCILE_HOOK=/nonexistent"
 declare -A DRIVER_ENV=(
   ["bin/board-session-close"]="$_bare_host"
   ["bin/board-snapshot"]="$_bare_host"

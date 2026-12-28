@@ -4,6 +4,7 @@
 #   - every spelling of the request, run with no board env, no token and a curl that fails;
 #   - the dispatch, the help markers, the short list and the sections name the same verbs, with a
 #     broken copy of kbcard for each way they can disagree;
+#   - the topics are the expected ones, and no name stands for two things;
 #   - `--help` / `-h` as the VALUE of a flag stays a value, and the arm that decides this names
 #     exactly the flags that take none.
 # It says nothing about whether the help text is accurate.
@@ -108,6 +109,22 @@ _rmut nosection '/^#   kbcard show /d' mut
 eq "control: a marker with no text of its own verb is reported" "no section: show" "$(_help_gaps "$mut")"
 _rmut nosummary 's/^\(# @verb show\) .*/\1/' mut
 eq "control: a marker with no description is reported" "true" "$(has 'no description:' "$(_help_gaps "$mut")")"
+
+# ---------------------------------------------------------------------------
+echo "== the topics are listed, and no name is used twice =="
+# _topics <kbcard> — the topic names in the short list. _twice <kbcard> — every name listed twice.
+_topics() { "$1" help | awk '/^More help:/ { on = 1; next } /^$/ { on = 0 } on { print $1 }' | paste -sd' ' -; }
+_twice()  { "$1" help | awk '/^[^ ]/ { on = /^(Verbs|More help):/; next } on && NF && seen[$1]++ { print $1 }'; }
+eq "the topics are common, exit-codes and debug" "common exit-codes debug" "$(_topics "$BIN")"
+eq "no verb or topic name is used twice" "" "$(_twice "$BIN")"
+
+_rmut notopic '/^# @topic debug /d' mut
+eq "control: a topic without its marker is missing from the list" "common exit-codes" "$(_topics "$mut")"
+_rmut topicverb 's/^# @topic debug /# @topic show /' mut
+eq "control: a renamed topic changes the list" "common exit-codes show" "$(_topics "$mut")"
+eq "control: a topic with the name of a verb is reported" "show" "$(_twice "$mut")"
+_rmut twoverbs 's/^# @verb stages /# @verb list /' mut
+eq "control: two verb markers with one name are reported" "list" "$(_twice "$mut")"
 
 # ---------------------------------------------------------------------------
 echo "== the arm of flags without a value matches the flags the verbs parse =="

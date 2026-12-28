@@ -127,7 +127,7 @@
 #     under `patch` below owns the rule, for both verbs.
 #     THE BOARD IS THE BOARD ENV'S KB_BOARD_ID, and a success names it on stderr:
 #     `kbcard: create-card: card <id> created on board <n>` (stdout is unchanged, so do not
-#     merge stderr into a JSON pipe). The board-id rule itself is at the top of this block.
+#     merge stderr into a JSON pipe). The board-id rule itself is in `kbcard help common`.
 # @verb move  move a card to another column
 #   kbcard move --task ID-OR-EXT --column COLUMN [--keep-refs] [--stamp-owner] [--card-start] [--partial "reason"]
 #     Changes the card's COLUMN on THIS board only. To take a card to ANOTHER board, use
@@ -852,8 +852,8 @@
 #     task-detail GET carries (the only read surface a comment has — GET on the comments path
 #     is 405), which is complete rather than a first page. Absent there is rc 1 HARD FAILURE;
 #     a card that could not be re-read is rc 3.
-#     Text sourcing is the shared free-text contract at the top of this block, with the one
-#     difference that block states: this pair is REQUIRED — neither source given is rc 2, not a
+#     Text sourcing is the shared free-text contract in `kbcard help common`, with the one
+#     difference that text states: this pair is REQUIRED — neither source given is rc 2, not a
 #     silent no-op, because the text IS the request. Its INLINE half is NORMALIZED like its file
 #     half (CRLF folded, trailing newlines trimmed); THAT is what distinguishes this pair from
 #     --name/--description, and blank-checking is no longer a difference at all — every
