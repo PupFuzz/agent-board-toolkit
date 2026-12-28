@@ -6,6 +6,13 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **card#15966** — **New action `pin-check`: a CI check fails when a file that is copied between repositories no longer matches the checksum recorded for it.** The checksums are in the `PIN` file beside the copies. The check also fails when a listed file or the `PIN` itself is missing, and when the `PIN` has a line it does not understand. It names every failure in one run.
+  - **What it does not catch:** a `PIN` that is itself out of date, a change that edits a file and its checksum together, and a file that no `PIN` line names.
+  - **In this repository** it checks the two existing `PIN` files on every pull request. A red result does not stop a merge.
+  - **Upgrade:** none. To use it in your own repository, see `docs/INSTALL.md` §6g. **[host]** re-run the `PATH` symlink loop (`docs/INSTALL.md` §2) to get the command `pin-check`.
+
 ### Changed
 
 - **card#15959** (#578) — ⚠ **Exit status changed: `kbcard` answers `--help`, `-h` and `help`, and without arguments it prints a short list instead of its whole manual.** Those three used to fail with `unknown command`, `kbcard <verb> --help` failed with `unknown arg`, and `kbcard` alone printed 1,103 lines.

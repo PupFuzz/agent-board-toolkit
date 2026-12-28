@@ -1,0 +1,35 @@
+name: 'pin-check'
+description: >-
+  Fail when a file that is shared by copying no longer matches the checksum its
+  PIN file records. Thin composite wrapper around bin/pin-check — all logic
+  stays in the script, whose `--help` header owns the PIN format and what the
+  check does not catch. Consume this action SHA-pinned
+  (uses: <owner>/agent-board-toolkit/pin-check@<full-SHA>  # vX.Y.Z)
+  so dependabot's github-actions ecosystem tracks and bumps it.
+  RUN IT ON EVERY `pull_request`, with NO `paths:` filter: a filter that stops
+  matching makes the check absent, not red.
+  PRECONDITIONS in the calling job: check out the consumer repo first;
+  `contents: read` is sufficient. It uses no network.
+
+inputs:
+  pins:
+    description: >-
+      The PIN files to check, one path per line, relative to the workspace
+      root. The list is explicit and not searched for, so that deleting a PIN
+      fails the check.
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Shared files match their recorded checksums
+      shell: bash
+      # Passed through the environment, never interpolated into the run: body — a
+      # `${{ }}` expansion inside a run: script is textual substitution into the shell
+      # source, i.e. the Actions script-injection class.
+      env:
+        PINS: ${{ inputs.pins }}
+      run: |
+        # A blank input leaves no argument, which the script refuses at rc 2.
+        mapfile -t pins < <(grep . <<<"$PINS")
+        "$GITHUB_ACTION_PATH/../bin/pin-check" "${pins[@]}"

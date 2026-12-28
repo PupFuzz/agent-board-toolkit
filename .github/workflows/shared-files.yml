@@ -1,0 +1,24 @@
+name: Shared files
+
+# No `paths:` filter: a filter that stops matching makes the check absent, not red.
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pin-check:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: copied files match the checksums in their PIN
+        uses: ./pin-check
+        with:
+          pins: |
+            .github/dl-traceability/PIN
+            .github/pr-body-lint/PIN

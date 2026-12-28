@@ -75,7 +75,7 @@ CLIS=(promote-released-cards card-completeness release-pr-body release-artifacts
       changelog-gate
       agent-board-toolkit-runtime-check dependabot-deploy-reconcile board-stats gh-code-search
       gitignore-secret-family-check run-coverage-check board-hooks-check
-      dl-collision-gate pr-base-snapshot
+      dl-collision-gate pr-base-snapshot pin-check
       next-dl install-board-hooks agent-board-toolkit-drift-check board-snapshot board-session-close)
 
 # Bins that carry `--help` and are deliberately NOT asserted above. Each entry states WHY, and

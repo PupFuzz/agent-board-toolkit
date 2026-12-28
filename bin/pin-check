@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# pin-check — fail when a file that is shared by copying no longer matches the checksum its PIN
+# file records. A PIN sits in the directory that holds the copies.
+#
+# PIN FORMAT, one entry per line:
+#   # a comment (empty lines are allowed too)
+#   version 1.2.3
+#   sha256  <64 lowercase hex digits>  <path>
+# There is exactly one `version` line and at least one `sha256` line. The path is relative to the
+# PIN's directory, stays inside it, and holds no whitespace. `sha256sum <path>` prints the digest.
+#
+# WHAT IT DOES NOT CATCH:
+#   * a PIN that is itself out of date: it compares with the PIN, not with the original;
+#   * a change that edits a file and its `sha256` line together: a reviewer sees that in the diff;
+#   * a file that no `sha256` line names.
+#
+# Usage:
+#   pin-check <PIN>...
+#   pin-check --help | --tool-version
+#
+# Every PIN is checked and every failure is reported. It prints paths, digests and versions, never
+# the contents of a file.
+#
+# Exit status: 0 every file matches; 1 a file or a PIN failed; 2 no PIN was given.
+set -euo pipefail
+# With tolerated writes, this keeps the exit status when the reader of the output goes away.
+trap '' PIPE
+# A range such as [0-9] means ASCII only under this locale.
+export LC_ALL=C
+
+ABTK_TOOL_VERSION='0.60.0'
+
+_put()     { printf '%s\n' "$1" 2>/dev/null || true; }
+_put_err() { printf '%s\n' "$1" >&2 2>/dev/null || true; }
+
+failures=0
+fail() { _put_err "::error::pin-check: $1"; failures=$((failures + 1)); }
+
+# check_file <where> <directory> <path> <recorded digest>
+check_file() {
+  local where="$1" path="$3" file="$2/$3" recorded="$4" actual
+  if [[ "$path" == /* || "/$path/" == */../* ]]; then
+    fail "$where: '$path' is not inside the PIN's directory"
+  elif [ -L "$file" ]; then
+    fail "$where: '$file' is a symlink, not a copy"
+  elif [ ! -f "$file" ]; then
+    fail "$where: '$file' is missing or not a regular file"
+  else
+    actual="$(sha256sum < "$file")"
+    actual="${actual%% *}"
+    [ "$actual" = "$recorded" ] || fail "$where: '$file' does not match: recorded $recorded, found $actual"
+  fi
+}
+
+# check_pin <PIN>
+check_pin() {
+  local pin="$1" dir line where n=0 versions=0 version="" files=0 failures_before="$failures"
+  local -A listed=()
+  if [ ! -f "$pin" ] || [ ! -r "$pin" ]; then
+    fail "PIN '$pin' is missing or not a readable file"
+    return
+  fi
+  dir="$(dirname -- "$pin")"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    where="$pin line $n"
+    case "$line" in
+      ''|'#'*) ;;
+      version*)
+        versions=$((versions + 1))
+        if [[ "$line" =~ ^version[[:blank:]]+([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+          version="${BASH_REMATCH[1]}"
+        else
+          fail "$where: expected 'version X.Y.Z'"
+        fi;;
+      sha256*)
+        files=$((files + 1))
+        if [[ ! "$line" =~ ^sha256[[:blank:]]+([0-9a-f]{64})[[:blank:]]+([^[:space:]]+)$ ]]; then
+          fail "$where: expected 'sha256  <64 lowercase hex digits>  <path>'"
+        elif [ -n "${listed[${BASH_REMATCH[2]}]:-}" ]; then
+          fail "$where: '${BASH_REMATCH[2]}' is listed twice"
+        else
+          listed[${BASH_REMATCH[2]}]=1
+          check_file "$where" "$dir" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}"
+        fi;;
+      *) fail "$where: not a comment, a 'version' line or a 'sha256' line";;
+    esac
+  done < "$pin"
+  [ "$versions" -eq 1 ] || fail "$pin has $versions 'version' lines, expected exactly one"
+  [ "$files" -gt 0 ] || fail "$pin has no 'sha256' line"
+  [ "$failures" -gt "$failures_before" ] || _put "$pin: $files file(s) match version $version"
+}
+
+case "${1:-}" in
+  '') _put_err "pin-check: no PIN file given (see --help)"; exit 2;;
+  -h|--help) _put "$(awk 'NR>1 { if (substr($0,1,1) == "#") print; else exit }' "$0")"; exit 0;;
+  --tool-version) _put "$ABTK_TOOL_VERSION"; exit 0;;
+esac
+
+for pin in "$@"; do check_pin "$pin"; done
+[ "$failures" -eq 0 ] || exit 1

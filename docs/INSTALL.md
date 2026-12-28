@@ -717,6 +717,31 @@ python3 ~/agent-board-toolkit/bin/_decision-log.py check --head /tmp/target-log.
 
 **Reading the grammar from another tool.** A consumer that must agree with the gate on what an entry is (an allocator's local-log veto, say) path-loads `bin/_decision-log.py` and calls `header_scan` / `header_numbers` — the module docstring declares that contract, and `tests/decision-log-selftest.sh` checks it. A shell tool runs `_decision-log.py floor <log>` instead, which prints the highest number one log holds, deliberately counting headings inside a code fence that the gate skips (`cmd_floor`'s docstring says why); `next-dl`'s offline `max+1` scan does. The grammar reads top-level ATX `## DL-` headings only; a setext H2 or a heading inside a blockquote or list item is not read (the grammar comment names these).
 
+### 6g. GitHub Actions consumer — the shared-file check
+
+Consume `pin-check` via the [`pin-check/`](../pin-check/action.yml) composite action, SHA-pinned on the same terms as §6a. It fails when a file that you share between repositories by copying no longer matches the checksum in the `PIN` file beside it. [`bin/pin-check`](../bin/pin-check)'s `--help` header owns the `PIN` format, the exit statuses and what the check does not catch: an out-of-date `PIN`, a change that edits a file and its checksum together, and a file that no `PIN` line names.
+
+```yaml
+name: Shared files
+on:
+  pull_request:   # NO `paths:` filter: one that stops matching makes this check absent, not red.
+permissions:
+  contents: read
+jobs:
+  pin-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<full-40-char-SHA>  # vX.Y.Z
+      - uses: <owner>/agent-board-toolkit/pin-check@<full-40-char-SHA>  # vX.Y.Z
+        with:
+          pins: |
+            .github/some-shared-tool/PIN
+```
+
+List every `PIN` by name. They are not searched for, so that deleting one fails the check. **To update a copied file,** copy the new version over it, then replace the `version` line and the file's `sha256` line (`sha256sum <file>` prints the digest) in the same change.
+
+**Vendoring instead (§6b)?** Vendor `bin/pin-check` alone and run it as `pin-check <PIN>...` from the repository root.
+
 ## Worked example (host install, primary board named `dev`)
 
 ```bash
