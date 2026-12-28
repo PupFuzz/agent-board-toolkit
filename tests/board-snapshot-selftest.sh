@@ -527,5 +527,125 @@ eq "  …and STILL never blocks SessionStart"                  "0"     "$SNAP_RC
 _rtc '#!/usr/bin/env bash
 exit 0'
 
+# ===========================================================================
+echo "== board-snapshot(1) — the boards are read at the same time, and reported as if one by one =="
+# Six boards, more than SNAPSHOT_MAX_PARALLEL. The route's behaviour is chosen per board id by
+# an exported KB_STUB_B<id>: a number of seconds to answer after, or one of the words below.
+PAR_LOG="$TMP/par.log"; PAR_PIDS="$TMP/par.pids"; export PAR_LOG PAR_PIDS
+export PAR_TMP="$TMP/partmp"; mkdir "$PAR_TMP"   # the bin's TMPDIR, so what it leaves behind is visible
+: > "$TMP/par-roster"
+for n in 1 2 3 4 5 6; do
+    kb_stub_board_config "par$n" "70$n" 'export KB_STAGE_IN_PROGRESS=84'
+    printf 'par%s:P%s\n' "$n" "$n" >> "$TMP/par-roster"
+done
+kb_stub_route() {
+    local id v
+    case "$2" in
+        */preload.json*) printf '200\n%s\n' "$KB_STUB_PRELOAD"; return ;;
+    esac
+    id="${2#*board_id}"; id="${id#*70}"; id="${id%%[!0-9]*}"
+    v="KB_STUB_B$id"; v="${!v:-0}"
+    case "$v" in
+        dead)  printf '500\n%s\n' '{"error":"boom"}'; return ;;
+        short) printf '200\n%s\n' "$KB_STUB_SHORT"; return ;;
+        kill)  kill -9 0 ;;   # the process group, i.e. this board's whole job
+        hang)  bash -c 'echo $$ >> "$PAR_PIDS"; exec sleep 60' ;;
+    esac
+    echo + >> "$PAR_LOG"; ls -ld "$PAR_TMP"/* >> "$PAR_LOG.modes" 2>/dev/null
+    sleep "$v"; echo - >> "$PAR_LOG"
+    printf '200\n{"data":[{"id":%s,"workflow_stage_id":84,"name":"card of %s","tags":[]}],"meta":{"total":1,"last_page":1}}\n' "$id" "$id"
+}
+export -f kb_stub_route
+# par <env assignment…> — the bin's stdout over the six boards, its stderr in $TMP/par.err. In a
+# process group of its own, so the `kill` answer cannot reach this selftest, and unable to write a
+# file over 1000 KiB, so a bin that copies without end cannot fill the disk.
+par() {
+    : > "$PAR_LOG"; : > "$PAR_PIDS"; kb_stub_reset
+    set -m
+    ( ulimit -f 1000; exec env KANBAN_SNAPSHOT_BOARDS="$TMP/par-roster" TMPDIR="$PAR_TMP" "$@" bash "$BIN" ) \
+        </dev/null >"$TMP/par.out" 2>"$TMP/par.err" &
+    set +m
+    PAR_RC=0; wait $! 2>/dev/null || PAR_RC=$?
+    cat "$TMP/par.out"
+}
+# par_expected [<n> <in-flight lines> <untriaged lines>]… — the whole render, with the named
+# boards' lines replaced.
+par_expected() {
+    local n top="" bottom="" t b
+    for n in 1 2 3 4 5 6; do
+        t="• P$n: in-flight 1"$'\n'"    #$n [In Progress] card of $n"
+        b="⚠ P$n: 1 UNTRIAGED — run the /triage-cards skill (newest first):"$'\n'"    #$n [stage 84] card of $n"
+        [[ "${1:-}" != "$n" ]] || { t="$2"; b="$3"; shift 3; }
+        top+="$t"$'\n'; bottom+="$b"$'\n'
+    done
+    printf '%s\n%s%s\n%s' "── Dev board snapshot — boards are the source of truth (memory is a cache) ──" "$top" \
+        "── Untriaged cards — triage is my responsibility; none may be silently missed ──" "$bottom"
+}
+_unread() { printf '⚠ %s: (%s) — this board'\''s cards were NOT read, so NO untriaged card from it appears below' "$1" "$2"; }
+
+out="$(par KB_STUB_B1=2.4 KB_STUB_B2=2 KB_STUB_B3=1.6 KB_STUB_B4=1.2)"
+eq "the first board answers last: the render is in roster order, whole" "$(par_expected)" "$out"
+eq "…with nothing on stderr" "" "$(cat "$TMP/par.err")"
+eq "the reads overlap, and never more than SNAPSHOT_MAX_PARALLEL (4) at once" "4" \
+   "$(awk '$1 == "+" { if (++n > max) max = n } $1 == "-" { n-- } END { print max + 0 }' "$PAR_LOG")"
+eq "only the owner can open the folder the reports are collected in" "drwx------" \
+   "$(cut -c1-10 "$PAR_LOG.modes" | sort -u)"
+eq "that folder is gone afterwards" "" "$(ls -A "$PAR_TMP")"
+
+mv "$HOME/.kanban-par5-board.env" "$TMP/par5.env"
+par KB_STUB_B1=0.3 KB_STUB_B2=dead KB_STUB_B3=short >/dev/null; out="$(cat "$TMP/par.out")"
+eq "a failed, a short and an unconfigured board are each reported in place, beside the others' cards" "$(par_expected \
+    2 "• P2: (board read failed — fetch rc=1)" "$(_unread P2 "board read failed — fetch rc=1")" \
+    3 "• P3: card list INCOMPLETE (fetch rc=4) — the in-flight count below is a FLOOR, not a total
+• P3: in-flight ≥2
+    #101 [In Progress] card 101
+    #102 [In Progress] card 102" "⚠ P3: card list INCOMPLETE (fetch rc=4) — untriaged cards may be MISSING from the list below
+⚠ P3: ≥2 UNTRIAGED — run the /triage-cards skill (newest first):
+    #102 [stage 84] card 102
+    #101 [stage 84] card 101" \
+    5 "• P5: (env $HOME/.kanban-par5-board.env missing)" "$(_unread P5 "env $HOME/.kanban-par5-board.env missing")")" "$out"
+eq "…at exit status 0" "0" "$PAR_RC"
+mv "$TMP/par5.env" "$HOME/.kanban-par5-board.env"
+
+_lost="its report did not complete — exit status"
+out="$(par KB_STUB_B2=kill)"
+eq "a board whose read is killed is reported as not read, beside the others' cards" \
+   "$(par_expected 2 "• P2: ($_lost 137)" "$(_unread P2 "$_lost 137")")" "$out"
+
+# A full disk: board 2's last write fails, by pointing its file at /dev/full. The stand-in mktemp
+# makes the folder the bin then uses. Only that file: it is never read back, and reading /dev/full
+# has no end.
+mkdir "$TMP/fullbin"
+# shellcheck disable=SC2016
+printf '%s\n' '#!/usr/bin/env bash' 'd="$TMPDIR/full"; mkdir "$d"' \
+    'ln -s /dev/full "$d/1.stored"; echo "$d"' > "$TMP/fullbin/mktemp"
+chmod +x "$TMP/fullbin/mktemp"
+out="$(par PATH="$TMP/fullbin:$PATH")"
+eq "a board whose report could not be stored is reported, not left out" \
+   "$(par_expected 2 "• P2: ($_lost 1)" "$(_unread P2 "$_lost 1")")" "$out"
+
+out="$(par TMPDIR="$TMP/no-such-dir")"
+eq "without a temp folder every board is still in the snapshot, and every untriaged list" "6 6" \
+   "$(grep -c 'in-flight 1$' <<<"$out") $(grep -c '1 UNTRIAGED' <<<"$out")"
+
+echo "== board-snapshot(1) — ended by SIGTERM, it leaves no read running and no file behind =="
+: > "$PAR_PIDS"
+env KANBAN_SNAPSHOT_BOARDS="$TMP/par-roster" TMPDIR="$PAR_TMP" KB_STUB_B2=hang KB_STUB_B3=hang KB_STUB_B4=hang \
+    bash "$BIN" >"$TMP/par.out" 2>/dev/null & snap_pid=$!
+# Up to 20s for the three hanging reads to start and the first board to be printed.
+for _ in {1..200}; do
+    [[ "$(wc -l < "$PAR_PIDS")" -lt 3 || "$(has '#1 ' "$(cat "$TMP/par.out")")" == false ]] || break
+    sleep 0.1
+done
+kill -TERM "$snap_pid"
+term_rc=0; wait "$snap_pid" 2>/dev/null || term_rc=$?
+sleep 0.3
+left=0; while read -r p; do ! kill -0 "$p" 2>/dev/null || { left=$((left + 1)); kill "$p"; }; done < "$PAR_PIDS"
+eq "control: three reads were running" "3" "$(wc -l < "$PAR_PIDS" | tr -d ' ')"
+eq "it ends as a run stopped by SIGTERM" "143" "$term_rc"
+eq "none of those reads is still running" "0" "$left"
+eq "the temp folder is gone" "" "$(ls -A "$PAR_TMP")"
+eq "the board already read was printed before the signal" "true" "$(has '#1 [In Progress]' "$(cat "$TMP/par.out")")"
+
 # ---------------------------------------------------------------------------
 _summary "board-snapshot-selftest"
