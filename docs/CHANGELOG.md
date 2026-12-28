@@ -23,6 +23,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
   - **A board that could not be read** is still named, with the reason, in both parts of the summary. New: if the read of one board is killed, or its result cannot be stored because the disk is full, that board gets the line `its report did not complete — exit status <n>`, and the other boards are shown as usual.
   - **When the summary is stopped** by the time limit or by Ctrl-C, it ends the reads that are still running and removes its temporary folder, which only you can open. Boards are printed in order, so those before the first unfinished board are already printed. Only a forced kill (`SIGKILL`) can leave that folder behind; the reads then end by themselves.
   - **Upgrade:** none. **[vendor]** re-vendor `bin/board-snapshot` to get it.
+- **card#15960** (#580) — **When a `kbcard` command gets an option it does not know, the message now names the command and lists the options it takes.** It used to say only `unknown arg '--x'`. That text is still there, followed by the command's name; a second line on stderr lists its options and names `kbcard help <verb>`. The exit status is still 2, and the same options are accepted and refused as before.
 
 ## [0.60.0] - 2026-12-28
 
