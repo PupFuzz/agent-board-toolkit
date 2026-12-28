@@ -128,6 +128,8 @@ REQUIRE_BESIDE_CI_GATE=(
 NOT_A_PR_GATE=(
     auto-tag                 # auto-tag-version.yml    — push: main only, post-merge
     promote                  # release-promote-cards.yml — push: main only, post-merge
+    pin-check                # shared-files.yml — runs on every PR and only reports: a red one does
+                             #   not stop a merge
 )
 
 # _wf <projection> <workflow-path> [job] — one parser, one projection per line below. Each is a fact about the
