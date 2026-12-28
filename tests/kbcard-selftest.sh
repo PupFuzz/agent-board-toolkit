@@ -6094,6 +6094,80 @@ jq '.schema_version = 2' "$RULES" > "$(dirname "$RE_BIN")/_card-text-rules.json"
 kb_stub_reset; rc=0; err="$("$RE_BIN" "${PC[@]}" --name 'A plain title' 2>&1 >/dev/null </dev/null)" || rc=$?
 eq "a rule file of another schema_version → rc 2, NO request" "2|0|true" "$rc|$(kb_stub_total)|$(has 'is not a schema_version 1' "$err")"
 
+echo "-- a mistake anywhere in the rule file refuses; it never switches a rule off --"
+# rf <jq filter> <args…> — one call of a kbcard beside the shipped rule file edited by the filter.
+rf() {
+    jq "$1" "$RULES" > "$TMP/rules-edit/_card-text-rules.json"; shift
+    BIN="$RE_BIN" kbc "$@"
+}
+# rf_bad <label> <jq filter> <the message's part> <args…>
+rf_bad() {
+    local label="$1" edit="$2" want="$3"; shift 3
+    rf "$edit" "$@"
+    eq "$label → rc 2, NO request, naming the file and the entry" "2|0|true|true" \
+       "$rc|$(kb_stub_total)|$(has "$TMP/rules-edit/_card-text-rules.json has a mistake in it" "$err")|$(has "$want" "$err")"
+}
+RF_DESC=$'Summary.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator, 2026-10-29'
+RF_NOVALUES='del(.title.rules[5].checks[0].values)'
+rf_bad "a prefix rule without values, title-check" "$RF_NOVALUES" \
+    'title.rules[5].checks[0].values must be of type array, not null' title-check --name 'CLASS: a plain title'
+rf_bad "a prefix rule without values, create-card with a forbidden title" "$RF_NOVALUES" \
+    'title.rules[5].checks[0].values must be of type array, not null' "${PC[@]}" --name 'CLASS: a plain title'
+rf_bad "no refused_prefixes, create-card with an owner: tag" 'del(.tags.refused_prefixes)' \
+    'tags.refused_prefixes must be of type array, not null' "${PC[@]}" --name 'A plain title' --tags owner:a/b
+rf_bad "leading_words as text, patch with a description that earns the tag" \
+    '.description.derived_tags[0].leading_words = "OPERATOR"' \
+    'description.derived_tags[0].leading_words must be of type array, not string' patch --task 607 --description "$RF_DESC"
+rf_bad "two mistakes" 'del(.tags.refused_prefixes) | .title.rules = 5' \
+    'title.rules must be of type array, not number; tags.refused_prefixes must be' "${PC[@]}" --name 'A plain title'
+# The right type, and still a rule that would be skipped or applied wrongly.
+while IFS='~' read -r edit want; do
+    rf_bad "$edit" "$edit" "$want" "${PC[@]}" --name 'A plain title'
+done <<'CASES'
+.title.rules[1].checks[0].kind = "eer"~title.rules[1].checks[0].kind is "eer", not one of: max_length, prefix, ere
+.title.rules[1].checks[0].boundary = "wrod"~title.rules[1].checks[0].boundary is "wrod", not one of: word, start, none
+.title.rules[1].checks[0].ere = "(a"~title.rules[1].checks[0].ere is not a valid pattern
+.title.rules[0].checks[0].limit = 80.5~title.rules[0].checks[0].limit must be a whole number
+.title.rules[1].checks[0].ere = "a\nb"~title.rules[1].checks[0].ere must not contain a line break
+.description.line_lead_ere = "[[:space:]*_>#-]*"~description.line_lead_ere must start with ^
+.description.line_trail_ere = "[[:space:]*_:#]*"~description.line_trail_ere must end with $
+.description.filing_bar.value_ere = ""~description.filing_bar.value_ere must not be empty
+.description.filing_bar.kinds[0].kind = "Runtime"~description.filing_bar.kinds[0].kind must be written with only capital letters
+.description.filing_bar.kinds[2] |= (.require_line = .requires_line | del(.requires_line))~description.filing_bar.kinds[2] has requires_text without requires_line
+.description.derived_tags[0].kind = "REQUEST"~description.derived_tags[0].kind is "REQUEST", not one of: RUNTIME
+.description.derived_tags[0].leading_words = ["operator"]~description.derived_tags[0].leading_words[0] must be written with only capital letters
+.description.derived_tags[0].leading_words = []~description.derived_tags[0].leading_words must not be empty
+.description.rules[0].id = "D2"~description.rules must have exactly one entry with the id D1
+CASES
+# Every entry of the shipped file in turn, one per list, given a wrong type. What is accepted must be
+# exactly what no reader uses, so a key added to the file is checked or listed here.
+RF_SWEEP="$(jq -c '. as $r | [paths] | unique_by(map(if type == "number" then "[]" else . end))[] | . as $p
+                   | {at: (map(if type == "number" then "[]" else . end) | join(".")),
+                      file: ($r | setpath($p; if getpath($p) | type == "object" then [] else {} end))}' "$RULES")"
+RF_ACCEPTED="$(while IFS= read -r _rf; do
+        jq -c .file <<<"$_rf" > "$TMP/rf-sweep.json"
+        if ( KBC_TEXT_RULES="$TMP/rf-sweep.json"; _KBC_RULES=""; _kbc_rules 2>/dev/null ); then jq -r .at <<<"$_rf"; fi
+    done <<<"$RF_SWEEP" | LC_ALL=C sort | tr '\n' ' ')"
+eq "every entry a reader uses is refused with a wrong type; only these are not looked at" \
+   "about description.rules.[].summary tags.summary title.rules.[].checks.[].what twin.stop_words.[] " "$RF_ACCEPTED"
+eq "  control: the sweep reached the nested entries" "true" "$(has 'derived_tags.[].leading_words.[]' "$RF_SWEEP")"
+
+rf . "${PC[@]}" --name 'A plain title'
+eq "  control: the shipped file → rc 0, one POST" "0|1" "$rc|$(kb_stub_count POST /tasks.json)"
+rf '.comment = 1 | .title.comment = [] | .title.rules[0].comment = "why" | .tags.refused_prefixes[0].comment = {}' \
+    "${PC[@]}" --name 'A plain title'
+eq "keys no reader knows → accepted" "0|1" "$rc|$(kb_stub_count POST /tasks.json)"
+rf 'del(.twin, .description.derived_tags)' patch --task 606 --name 'A plain title'
+eq "an older file without the twin and derived_tags sections → patch still works" "0|1" "$rc|$(kb_stub_count PATCH /tasks/606.json)"
+rf "$RF_NOVALUES" patch --task 606 --column backlog
+eq "a mistake in the file, and a patch that writes no text or tag → rc 0, one PATCH" "0|1" "$rc|$(kb_stub_count PATCH /tasks/606.json)"
+rf "$RF_NOVALUES" list
+eq "a mistake in the file, and list → rc 0, nothing said about the file" "0|false" "$rc|$(has 'has a mistake in it' "$err")"
+rf "$RF_NOVALUES" --board toff title-check --name 'CLASS: a plain title'
+eq "a mistake in the file, and title-check on a board with KB_TITLE_BAR=off → rc 0" "0" "$rc"
+unset -f rf rf_bad
+unset RF_DESC RF_NOVALUES RF_SWEEP RF_ACCEPTED _rf
+
 # THE CONTROL for "NO request": with the title bar's `return 2` removed, the same refused title
 # reaches the wire — so the zero-request refusals above are the bar's.
 _rmut title-bar 's/^    _kbc_title_bar create-card "\$name" || return 2$/    _kbc_title_bar create-card "$name" || :/' TB_MUT
