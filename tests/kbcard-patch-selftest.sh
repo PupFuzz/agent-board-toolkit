@@ -8,9 +8,7 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 source "$HERE/_selftest-prelude.sh"
 # shellcheck source=/dev/null
 source "$HERE/_kbcard-lib.sh"
-_mktmp_scratch
 
-_part_new "--assign and --unassign"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== patch --assign / --unassign — the collision detector, and the finished-column rules (card#9169, card#10868) =="
 # THE GAP (roundtable #443): a card whose STAGE never moved is indistinguishable from an
@@ -25,7 +23,8 @@ echo "== patch --assign / --unassign — the collision detector, and the finishe
 # request log, not off a body file a stub happened not to write), and that a 401/403 on an
 # assignment write is named as an install fault — which reads KB_HTTP, a global the real kb_api
 # sets and a stub never does. So the seam sits below the lib, as the comment/delete blocks' do.
-_fresh_home
+_mktmp_scratch --home
+kb_stub_scrub_env
 # The seat→id map is THIS BOARD'S OWN ENV, the KB_STAGE_*/KB_TYPE_* shape — which is what lets
 # a seat with no other product installed resolve a name at all. Declared here as a board env
 # line for that reason: if it were read from anywhere else, this call would not need it.
@@ -205,7 +204,6 @@ eq "…and --steal still takes it, loudly"                 "0|[true,7]|true" "$r
 
 unset -f pbody kb_stub_route
 unset KB_STUB_HOLDER KB_STUB_READ KB_STUB_PATCH_HTTP KB_STUB_STAGE _fc _fs
-_part_end ) &>"$PART_LOG" &
 
 # ---------------------------------------------------------------------------
 echo "== payload free-text flags — a visually blank value is refused, not sent (card#9338) =="
@@ -255,13 +253,10 @@ for _verb in create-card patch; do
        "$_pf_expect" "$_pf_derived"
 done
 
-# _pf_home — the scratch HOME of a payload part, with its boards.
-_pf_home() {
-    _fresh_home
-    kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_CF_VERSION_TARGET=77'
-    kb_stub_board_config nover 43 'export KB_STAGE_BACKLOG=48'
-    kb_stub_install
-}
+_fresh_home
+kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_CF_VERSION_TARGET=77'
+kb_stub_board_config nover 43 'export KB_STAGE_BACKLOG=48'
+kb_stub_install
 PF_CARD='{"data":{"id":505,"name":"probe","workflow_stage_id":48,"board_id":42,"tags":[]}}'
 export PF_CARD
 kb_stub_route() {
@@ -290,8 +285,6 @@ pf_values() { kb_stub_bodies "$PF_METHOD" "$PF_PATH" | jq -c '[(.payload // {})[
 PF_NBSP=$'\xc2\xa0'
 PF_BLANKS=('   ' $'\t' $'\r\n' $' \t\r\n ' $'\v' $'\f' $' \v\f ')
 for _verb in create-card patch; do
-  _part_new "blank payload text, $_verb"; ( _part_begin --home
-  _pf_home
   for _flag in "${PAYLOAD_TEXT_FLAGS[@]}"; do
     _L="$_verb $_flag"
     for _b in "${PF_BLANKS[@]}"; do
@@ -331,11 +324,8 @@ for _verb in create-card patch; do
     eq "$_verb $_flag whitespace-only → rc 2"            "2" "$rc"
     eq "$_verb $_flag whitespace-only → issues NO request" "0" "$(kb_stub_total)"
   done
-  _part_end ) &>"$PART_LOG" &
 done
 
-_part_new "--version on a board with no version field"; ( _part_begin --home
-_pf_home
 # A blank --version is a MALFORMED INVOCATION whether or not this board would have used it: the
 # refusal sits ahead of the KB_CF_VERSION_TARGET branch. The control proves that branch is live
 # on this board (a real value is ignored with its warning), so the rc 2 is the blank check's.
@@ -346,7 +336,6 @@ eq "…and issues NO request"                          "0" "$(kb_stub_total)"
 kbc --board nover patch --task 505 --version v1.2.3 --dl DL-7
 eq "control: a real --version there is ignored, not refused" "true" "$(has '--version ignored' "$err")"
 eq "…and the call still lands"                       "0" "$rc"
-_part_end ) &>"$PART_LOG" &
 
 echo "== payload keys are serialized per key, typed by contract (card#9423) =="
 # The four text flags go out as JSON strings, exactly as passed; only pr_number and issue_number
@@ -368,8 +357,6 @@ PK_VALUES=('1.10' ' 123 ' '00123' '1e3' 'nan' 'inf' 'null' 'true' $'\nfoo' $'foo
            $'foo\npr_url=https://github.com/evil/r/pull/1' $'a\r\nb' $'x\r\n' $'  padded\ttext  '
            'https://github.com/o/r/pull/7')
 for _verb in create-card patch; do
-  _part_new "payload serialization, $_verb"; ( _part_begin --home
-  _pf_home
   for _flag in "${PAYLOAD_TEXT_FLAGS[@]}"; do
     for _v in "${PK_VALUES[@]}"; do
         _vn="$(jq -cn --arg s "$_v" '$s')"
@@ -434,17 +421,15 @@ for _verb in create-card patch; do
   eq "$_verb every payload flag → dev's exact object and key order" \
      '{"dl_number":"DL-0093","pr_number":178,"pr_url":"https://github.com/o/r/pull/178","issue_number":300,"issue_url":"https://github.com/o/r/issues/300","version_target":"v0.9.2","origin":"preemptive"}' \
      "$(pf_payload)"
-  _part_end ) &>"$PART_LOG" &
 done
 
-unset -f _pk_key pf_payload
-unset PK_VALUES
+unset -f _pk_key pf_payload _pfread pr_ref
+unset PK_VALUES _v _vn _ref _k PF_PRURL
 
-unset -f pf pf_values _pf_home kb_stub_route _payload_flags
-unset PF_CARD PF_NBSP PF_BLANKS PAYLOAD_TEXT_FLAGS PAYLOAD_REF_FLAGS PAYLOAD_CLEAR_FLAGS
-unset _verb _pf_classified _pf_derived _pf_expect
+unset -f pf pf_values kb_stub_route _payload_flags
+unset PF_CARD PF_METHOD PF_PATH PF_NBSP PF_BLANKS PAYLOAD_TEXT_FLAGS PAYLOAD_REF_FLAGS PAYLOAD_CLEAR_FLAGS
+unset _verb _flag _L _b _bn _pf_classified _pf_derived _pf_expect
 
-_part_new "--clear"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== patch --clear <field> — the payload fields' clearer the blank refusal made necessary (card#9420) =="
 # A blank value is refused, so this flag is the deliberate way to empty one of these fields: it sends
@@ -603,9 +588,7 @@ eq "wont_do --keep-refs + --clear origin → the notice still names every correl
 
 unset -f _clr_fields cl_body kb_stub_route
 unset CL_HELD _f _k _all _accepted _bad _bn
-_part_end ) &>"$PART_LOG" &
 
-_part_new "--tags, --add-tags and --remove-tags"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== --tags — a visually blank value is refused, not sent (card#9421) =="
 # `patch --tags` REPLACES the card's whole tag list, so a $TAGS that expanded to padding would wipe
@@ -758,6 +741,5 @@ eq "…and the board's refusal names the key"                 "true" "$(has "Unk
 unset -f tg tg_tags tg_expect tg_delta kb_stub_route _tags_verbs
 unset TG_CARD TG_METHOD TG_PATH TG_BLANKS TAGS_VERBS _df
 unset _verb _b _bn _tv_derived
-_part_end ) &>"$PART_LOG" &
 
 _summary "kbcard-patch-selftest"

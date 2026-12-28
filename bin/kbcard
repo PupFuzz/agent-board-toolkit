@@ -1804,7 +1804,7 @@ _kbc_mint_bar() {
     _kbc_desc_rules
     # C locale for the case fold as well as the match: `${line^^}` is locale-aware, and under a
     # Turkish locale `impact` folds to `İMPACT`, which no ASCII label matches.
-    # README.md § The rule file's schema owns how the patterns compose; kbcard-selftest holds a
+    # README.md § The rule file's schema owns how the patterns compose; kbcard-text-selftest holds a
     # second reader of that section equal to this one.
     local LC_ALL=C label="$_KBC_D_LABEL" div="$_KBC_D_DIV" lead="$_KBC_D_LEAD" trail="$_KBC_D_TRAIL"
     local line up div_at=-1 text_above="" n=0 have_req="" rest kind kind_at

@@ -60,7 +60,7 @@ jobs:
         # run confirms the existing scripts are warning-clean. Non-shell helpers
         # (e.g. bin/*.py shims) are filtered out — shellcheck cannot parse them
         # (SC1071); they are syntax-checked in the python-shims step below. So are
-        # the JSON data files (bin/_card-text-rules.json), which kbcard-selftest parses.
+        # the JSON data files (bin/_card-text-rules.json), which kbcard-text-selftest parses.
         #
         # One file per process, largest first, one process per processor: the largest file alone is
         # a good part of the work. `-x` because shellcheck otherwise follows a sourced file only when
@@ -175,10 +175,11 @@ jobs:
     # own and fails one that writes to it. It prints the output of failures, the skip notices of the
     # rest, and at the end the time of each selftest, slowest first.
     #
-    # Four shards of two at a time: the longest selftest alone takes about a minute, so more shards
-    # can hardly finish sooner, and every job waits for a runner of its own. To add one, add it to the
-    # matrix (with the new total) and to `outputs:`; `tests/ci-matrix-parity-selftest.sh` fails
-    # when the matrix leaves a selftest out, and `ci-gate` when a shard did not report it.
+    # Four shards of four at a time, one for each processor of the runner: the longest selftest alone
+    # takes about 40 seconds, a shard about a minute, and every job waits for a runner of its own, so
+    # more shards would gain little. To add one, add it to the matrix (with the new total) and to
+    # `outputs:`; `tests/ci-matrix-parity-selftest.sh` fails when the matrix leaves a selftest out,
+    # and `ci-gate` when a shard did not report it.
     #
     # fail-fast is off so that one failure does not hide another.
     runs-on: ubuntu-26.04
@@ -199,7 +200,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          bash tests/_run-suite.sh --shard "$SHARD" --jobs 2 --ran-file "$RUNNER_TEMP/ran"
+          bash tests/_run-suite.sh --shard "$SHARD" --jobs 4 --ran-file "$RUNNER_TEMP/ran"
           echo "ran_${SHARD%%/*}=$(paste -sd' ' "$RUNNER_TEMP/ran")" >> "$GITHUB_OUTPUT"
 
   promote-action-selftest:
