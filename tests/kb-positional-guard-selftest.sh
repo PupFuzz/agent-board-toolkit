@@ -128,12 +128,10 @@ echo "== board-card-start — fail-soft by contract: refuses LOUD at rc 0, never
 pin "board-card-start ''"  0 "board-card-start: <branch-name> is empty (an unexpanded variable?) — no card moved" "$BCS" ""
 pin "board-card-start a b" 0 "board-card-start: unexpected extra argument: b — no card moved"                     "$BCS" a b
 
-# kbcard is the fourth call site (card#5276) and the one exception to "refuses before any config
-# read": its verb dispatch sits after kb_load_config, so a scratch HOME alone would make every
-# arm below report the board-env error instead of the thing under test. The fixture is therefore
-# a MINIMAL WORKING config — nothing is faked about the guard itself, and the unknown-command arm
-# is the witness that config really resolved (a broken fixture says "board env file not readable"
-# there and reds). Still network-free: every arm exits inside main's dispatch, before any request.
+# kbcard refuses an empty verb before it reads its config, but an unknown one only at its dispatch,
+# after kb_load_config. The fixture is therefore a MINIMAL WORKING config, and the unknown-command
+# arm is the witness that it resolved (a broken fixture says "board env file not readable" there and
+# reds). Still network-free: every arm exits before any request.
 unset KBCARD_BOARD_ENV KBCARD_API KBCARD_TOKEN_FILE KANBAN_EXPECTED_HOST
 KBC="$HERE/../bin/kbcard"
 _need -x "$KBC"
@@ -160,7 +158,7 @@ pin "kbcard --board '' list"    2 "kbcard: --board requires a non-empty value" "
 # stdout, while an EMPTY first argument is a failed expansion and is refused. Asserting only the
 # refusal would pass just as well for a kbcard that refused its own help.
 pin "kbcard <no args> is still help, not a refusal" 0 "" "$KBC"
-eq "kbcard <no args> prints the usage block on STDOUT" "true" "$(has 'Usage:' "$("$KBC" 2>/dev/null)")"
+eq "kbcard <no args> prints its help on STDOUT" "true" "$(has 'Usage:' "$("$KBC" 2>/dev/null)")"
 pin "kbcard nope — witness that the fixture config resolved" 2 "kbcard: unknown command 'nope'" "$KBC" nope
 
 _summary "kb-positional-guard-selftest"
