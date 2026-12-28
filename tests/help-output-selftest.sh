@@ -75,17 +75,19 @@ CLIS=(promote-released-cards card-completeness release-pr-body release-artifacts
       changelog-gate
       agent-board-toolkit-runtime-check dependabot-deploy-reconcile board-stats gh-code-search
       gitignore-secret-family-check run-coverage-check board-hooks-check
-      dl-collision-gate pr-base-snapshot)
+      dl-collision-gate pr-base-snapshot
+      next-dl install-board-hooks agent-board-toolkit-drift-check board-snapshot board-session-close)
 
 # Bins that carry `--help` and are deliberately NOT asserted above. Each entry states WHY, and
 # the reason is machine-checked below — an exclusion here is a claim, not a licence. A one-line
-# usage string can never satisfy a line-count equality against a multi-line header, so the
-# assertion simply does not apply to the entries below.
+# usage string, or a list of verbs, can never satisfy a line-count equality against a multi-line
+# header, so the assertion simply does not apply to the entries below.
 EXCLUDED=(
     adopt-to-dl             # usage() one-liner
     board-card-start        # $_bcs_usage one-liner
     dl-a0-backfill-triaged  # $USAGE one-liner
     dl-a1-register-field    # $USAGE one-liner
+    kbcard                  # a short list of verbs; tests/kbcard-help-selftest.sh owns its content
 )
 
 # _registry — the two hand-written lists as one C-collated set: what this file answers for.

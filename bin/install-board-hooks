@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # install-board-hooks — install agent-board-toolkit git hooks into a target repo.
 #
+# Usage:
 #     install-board-hooks <repo-dir>
 #
 #     install-board-hooks --check <repo-dir>   # dry run: print the target dir, install nothing
 #
 #     install-board-hooks --allow-copies <repo-dir>   # a seat that cannot symlink: install
 #                                                     # COPIES, reported AS copies (rc 3)
+#
+#     install-board-hooks -h|--help   # print this text
 #
 # EXIT STATUS: 0 installed as symlinks (or the dry run's target dir) · 1 refused · 2 usage ·
 # 3 installed as COPIES (deliberate, degraded — NOT plain success) · 4 refused because symlink
@@ -552,6 +555,7 @@ _ibh_main() {
         case "$arg" in
             --check)        check=1 ;;
             --allow-copies) copies=1 ;;
+            -h|--help)      awk 'NR>1 { if (substr($0,1,1) == "#") print; else exit }' "$0"; exit 0 ;;
             -*)      echo "install-board-hooks: unknown option: $arg" >&2
                      echo "$_IBH_USAGE" >&2; exit 2 ;;
             *)       _ibh_require_positional "$repo" "$arg" "<repo-dir>" || {
