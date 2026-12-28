@@ -343,6 +343,48 @@ _mktmp_scratch() {
     fi
 }
 
+# PARTS — groups of checks that run at the same time as each other, each in a subshell of its own:
+#
+#     _part_new "the comment verbs"; ( _part_begin --home
+#     …checks…
+#     _part_end ) &>"$PART_LOG" &
+#
+# A part starts from what the file has set up before it, and nothing it does reaches another part or
+# the file. `_part_begin` gives it a scratch dir of its own, with the arguments of `_mktmp_scratch`,
+# which the file itself has called before its first part. `_summary` prints what the parts printed,
+# in the order of the file, and fails for a part that stopped before its `_part_end`.
+PARTS=()
+
+# _part_new <name> — register the next part, set PART_LOG, and wait until fewer than the most parts
+# run: half the processors, because the suite runs two selftests at a time, and at most four.
+_part_new() {
+    local most=$(( $(getconf _NPROCESSORS_ONLN) / 2 ))
+    (( most >= 1 )) || most=1
+    (( most <= 4 )) || most=4
+    while (( $(jobs -rp | wc -l) >= most )); do wait -n || true; done
+    PART_LOG="$TMP/.part-${#PARTS[@]}"
+    PARTS+=("$1")
+}
+
+_part_begin() { checks=0; fails=0; _mktmp_scratch "$@"; }
+
+_part_end() { printf '%s %s\n' "$checks" "$fails" > "$PART_LOG.counts"; }
+
+_parts_collect() {
+    local i log part_checks part_fails
+    wait
+    for i in "${!PARTS[@]}"; do
+        log="$TMP/.part-$i"
+        cat "$log" || true
+        if [[ -s "$log.counts" ]]; then
+            read -r part_checks part_fails < "$log.counts"
+            checks=$((checks + part_checks)); fails=$((fails + part_fails))
+        else
+            bad "the part '${PARTS[$i]}' stopped before its end"
+        fi
+    done
+}
+
 # _bin_beside_stale_lib <dir> <bin> <function>... — copy <bin> and the `_kb-board-lib.sh` beside it
 # into <dir>, with each named lib function undefined once the lib has been sourced, and print the
 # copied bin's path. That is what a bin newer than the lib vendored beside it runs against: the
@@ -396,6 +438,7 @@ _stamp_taken() { [[ -s "$1" ]] && echo true || echo false; }
 
 # _summary <name> — the trailing PASS/FAIL block: fail loud on stderr + exit 1, else pass.
 _summary() {
+    [[ "${#PARTS[@]}" -eq 0 ]] || _parts_collect
     if [[ "$fails" -gt 0 ]]; then
         echo "$1: $fails check(s) FAILED" >&2
         exit 1

@@ -20,6 +20,10 @@ source "$HERE/_kbcard-lib.sh"
 # annot <task-json> <jq-expr>: run the annotator and project one value out.
 annot() { _kbc_annotate_card "$1" | jq -c "$2"; }
 
+_mktmp_scratch
+RULES="$HERE/../bin/_card-text-rules.json"
+
+_part_new "the pure functions, and the flags of create-card and patch"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== stage_name — KB_STAGE_* reverse lookup =="
 export KB_STAGE_BACKLOG=48
@@ -1410,7 +1414,9 @@ rc=0; cmd_patch --task "" --dl DL-7 >/dev/null 2>&1 || rc=$?
 eq "patch --task \"\" → rc 2"                      "2"    "$rc"
 
 unset KB_BOARD_ID KB_STAGE_BACKLOG KB_TYPE_TASK KB_CF_VERSION_TARGET
+_part_end ) &>"$PART_LOG" &
 
+_part_new "comment and comments"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== comment / comments — the card audit-trail verbs (card#6051) =="
 # THE GAP: posting a card comment — the routine audit trail — had no verb, so every caller
@@ -1938,7 +1944,9 @@ unset NONJSON_BODY
 
 unset -f kb_stub_route
 unset NOT_FOUND_BODY KB_STUB_CREATED
+_part_end ) &>"$PART_LOG" &
 
+_part_new "answers that cannot be read"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== every projection refuses a 2xx it cannot read, in kbcard's words =="
 # THE CLASS (card#6426). kb_api decides success on the HTTP STATUS CLASS alone, so a 2xx
@@ -2381,7 +2389,9 @@ eq "control: …and renders verbatim"              "$(printf 'comment 1 · user 
 
 unset -f kb_stub_route nonjson_leg
 unset NONJSON SEARCH_BODY CARD_BODY LINK_BODY FIELDS_BODY FIELD_ROW_BODY
+_part_end ) &>"$PART_LOG" &
 
+_part_new "--name-file and --description-file"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== --name-file / --description-file — text that never meets a shell (card#6648) =="
 # THE DEFECT THESE CLOSE. `--description "$TEXT"` forces externally-authored text through the
@@ -2630,7 +2640,9 @@ eq "…and issues no request"                          "0" "$(kb_stub_total)"
 
 unset -f kb_stub_route ta ta_wire
 unset TA_CARD TA_INJ TA_INJ_JSON TA_METHOD TA_PATH
+_part_end ) &>"$PART_LOG" &
 
+_part_new "search, stages and --column"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== search — the free-text verb, and the DESCRIPTION it exists to print (card#6771) =="
 # THE GAP: the board's search endpoint has always matched name + description and returned the
@@ -3348,7 +3360,9 @@ eq "  …writing nothing"                               "" "$(kb_stub_bodies PAT
 unset KB_STAGE_HELD KB_TYPE_BUG KB_TYPING_MODE KB_USER_GHOST
 unset -f kb_stub_route
 unset DC_CARD DC_LIST
+_part_end ) &>"$PART_LOG" &
 
+_part_new "unlink"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== unlink — the removal is the READ-BACK, never the status (card#8545) =="
 # THE GAP: `link` shipped without its inverse, so a mislinked relation was PERMANENT with the
@@ -3710,7 +3724,9 @@ eq "--board other unlink: …and the default board's id does not"  "false" \
 
 unset -f kb_stub_route u_card
 unset U_OUT9 U_IN9 U_OUT12 U_FROM_PRE U_FROM_POST U_TO bad f
+_part_end ) &>"$PART_LOG" &
 
+_part_new "delete, archive, --block-reason and --clear-description"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== delete / archive: the mutation is REPORTED from a read-back, never from the status =="
 # THE CLASS (card#8556): a mutating verb reports success it never read back. The verb issues
@@ -4193,8 +4209,9 @@ eq "…refused BY NAME as an unknown arg"            "true" \
 eq "…and cost no traffic"                          "0" "$(kb_stub_total)"
 
 unset -f dbody kb_stub_route
+_part_end ) &>"$PART_LOG" &
 
-
+_part_new "reorder"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== reorder — rank cards WITHIN a column, reported from what the board RETURNED (card#10346) =="
 # THE GAP: `PUT /api/v3/tasks/reorder.json` shipped in kanban v0.47.0 and NO board tool could
@@ -5003,7 +5020,9 @@ unset WC _n _argv _a
 
 unset -f kb_stub_route r_resp rrun
 unset R_BODY R_HTTP R_OK_TOP _rm _ids _f
+_part_end ) &>"$PART_LOG" &
 
+_part_new "create-card's board, move-board and refused stage writes"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== create-card: the board is the board env's, and a success SAYS which (card#10385) =="
 # rt#556: three cards minted with KB_BOARD_ID=13 exported landed on another board at rc 0, and
@@ -5439,7 +5458,9 @@ kb_stub_reset; rc=0; out="$("$BIN" move --task 505 --column backlog 2>"$TMP/e" <
 eq "control: the same move answered 2xx → rc 0, and no refusal line" "0|false" "$rc|$(has 'answered HTTP' "$err")"
 unset -f kb_stub_route sw_leg
 unset SW_TOKEN SW_CARD SW_REFUSAL SW_SHOWN_BODY SW_SHOWN SW_LOG
+_part_end ) &>"$PART_LOG" &
 
+_part_new "the filing bar and the rule file"; ( _part_begin --home
 # ---------------------------------------------------------------------------
 echo "== create-card: the filing bar — the description states its IMPACT (README.md § kbcard create-card — the filing bar) =="
 # DEFAULT ON: the `dev` board env below declares NO KB_MINT_BAR (KB_STUB_MINT_BAR empty), which
@@ -5546,7 +5567,6 @@ unset MB_CARD MB MB_MUT MB_LEAK
 echo "== plain-language card text: the rule file, T1-T6, D1, tags, --component / --risk (README.md § Plain-language card text) =="
 # Every refusal below is asserted on its MESSAGE and on the request count it implies (none), and each
 # has a known-good twin that IS written — so a refusal is the rule's, not a call that never sends.
-RULES="$HERE/../bin/_card-text-rules.json"
 
 echo "-- the rule file: parses, is schema 1, and every pattern is usable --"
 eq "the rule file is one JSON object of schema 1" "agent-board-toolkit/card-text-rules|1" \
@@ -5881,18 +5901,22 @@ eq "  control: …and with a planted [\\.] in word_end_ere the two readers DISAG
 unset -f _ere_all _kbc_titles _kbc_descs _cd _cdt _kbc_dtags
 unset _bdt
 unset _bs_hit _pt _bt _pd _bd
+_part_end ) &>"$PART_LOG" &
 
-_fresh_home
-# dev (the default board): the title rules ON (no KB_TITLE_BAR declared — the product default), filing bar OFF so the
-# title legs are about titles. dbar: the filing bar + D1 ON. The rest are the opt-out spellings, a
-# board with native card types (for `type:`), and a tag-typed board.
-KB_STUB_TITLE_BAR='' kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_IN_PROGRESS=49'
-kb_stub_board_config toff 43 'export KB_STAGE_BACKLOG=48'                                    # KB_TITLE_BAR=off
-KB_STUB_TITLE_BAR=Off kb_stub_board_config todd 44 'export KB_STAGE_BACKLOG=48'              # not exactly `off`
-KB_STUB_TITLE_BAR='' KB_STUB_MINT_BAR='' kb_stub_board_config dbar 45 'export KB_STAGE_BACKLOG=48'
-KB_STUB_TITLE_BAR='' kb_stub_board_config native 46 'export KB_STAGE_BACKLOG=48' 'export KB_TYPE_FR=21'
-KB_STUB_TITLE_BAR='' kb_stub_board_config tagmode 47 'export KB_STAGE_BACKLOG=48' 'export KB_TYPE_FR=21' 'export KB_TYPING_MODE=tags'
-kb_stub_install
+# _pt_home — the scratch HOME of a part below, with its boards.
+_pt_home() {
+    _fresh_home
+    # dev (the default board): the title rules ON (no KB_TITLE_BAR declared — the product default), filing bar OFF so the
+    # title legs are about titles. dbar: the filing bar + D1 ON. The rest are the opt-out spellings, a
+    # board with native card types (for `type:`), and a tag-typed board.
+    KB_STUB_TITLE_BAR='' kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_IN_PROGRESS=49'
+    kb_stub_board_config toff 43 'export KB_STAGE_BACKLOG=48'                                    # KB_TITLE_BAR=off
+    KB_STUB_TITLE_BAR=Off kb_stub_board_config todd 44 'export KB_STAGE_BACKLOG=48'              # not exactly `off`
+    KB_STUB_TITLE_BAR='' KB_STUB_MINT_BAR='' kb_stub_board_config dbar 45 'export KB_STAGE_BACKLOG=48'
+    KB_STUB_TITLE_BAR='' kb_stub_board_config native 46 'export KB_STAGE_BACKLOG=48' 'export KB_TYPE_FR=21'
+    KB_STUB_TITLE_BAR='' kb_stub_board_config tagmode 47 'export KB_STAGE_BACKLOG=48' 'export KB_TYPE_FR=21' 'export KB_TYPING_MODE=tags'
+    kb_stub_install
+}
 PT_CARD='{"data":{"id":606,"name":"probe","workflow_stage_id":48,"board_id":42,"tags":[],"payload":{}}}'
 PT_FIELDS='{"data":[{"id":122,"key":"component","label":"Component","type":"multi_select","options":[{"value":"plugin"},{"value":"bridge"},{"value":"toolkit"},{"value":"docs"},{"value":"ci"},{"value":"process"}]},{"id":123,"key":"risk","label":"Risk","type":"enum","options":[{"value":"routine"},{"value":"reserved"}]},{"id":124,"key":"origin","label":"Origin","type":"string","options":null}]}'
 export PT_CARD PT_FIELDS
@@ -5923,6 +5947,8 @@ pt() {
 PC=(create-card --type fr)
 T80="$(printf 'a%.0s' {1..80})"
 
+_part_new "the title rules and D1"; ( _part_begin --home
+_pt_home
 echo "-- T1: at most 80 characters --"
 pt "an 81-character title is refused" 2 "${PC[@]}" --name "${T80}b"
 eq "  …naming T1, the length and the fix" "true|true" \
@@ -6010,7 +6036,10 @@ pt "  control: a divider with a closing ## counts" 0 "${DB[@]}" --description $'
 pt "patch --description is held to D1 too" 2 --board dbar patch --task 606 --description $'what broke\nIMPACT: RUNTIME'
 eq "  …in the patch verb's own words" "true" "$(has 'kbcard: patch: the description has no' "$err")"
 pt "  control: patch --description with the layout is written" 0 --board dbar patch --task 606 --description $'what broke\n\nTechnical notes (for agents)\nIMPACT: RUNTIME'
+_part_end ) &>"$PART_LOG" &
 
+_part_new "card tags, --component, --risk, and the rule file as their source"; ( _part_begin --home
+_pt_home
 echo "-- tags are for filtering --"
 pt "--tags owner:a/b is refused" 2 "${PC[@]}" --name 'A plain title' --tags owner:a/b
 eq "  …naming the tag and where the data belongs" "true|true" "$(has "'owner:a/b' is a data tag" "$err")|$(has 'assignee' "$err")"
@@ -6176,6 +6205,10 @@ eq "  control: WITHOUT the title bar's return, the same call is POSTed" "0|1" "$
 _rmut tag-guard 's/^    _kbc_tag_guard --tags "\$tags" || return 2$/    _kbc_tag_guard --tags "$tags" || :/' TG_MUT
 kb_stub_reset; rc=0; "$TG_MUT" "${PC[@]}" --name 'A plain title' --tags owner:a/b </dev/null >/dev/null 2>&1 || rc=$?
 eq "  control: WITHOUT the tag guard's return, --tags owner:a/b is POSTed" "0|1" "$rc|$(kb_stub_count POST /tasks.json)"
+_part_end ) &>"$PART_LOG" &
+
+_part_new "the operator-directed tag"; ( _part_begin --home
+_pt_home
 echo "-- a description that says the operator asked for the card earns the operator-directed tag --"
 # README.md § Plain-language card text owns the rule; description.derived_tags of the rule file is
 # its data. dbar has the filing bar ON, dev has it OFF, and the tag follows the text on both.
@@ -6265,8 +6298,6 @@ kb_stub_reset; rc=0; err="$("$OD_BIN" --board dbar create-card --type fr --name 
 eq "with the rule file's tag and words edited, the edited rule tags the card" '0|["type:fr","planted-tag"]' "$rc|$(_od_tags POST /tasks.json)"
 unset -f _od_tags _od_pad
 unset OD_TN OD_OP OD_BIN OD_MUT _odp _odw
-
-unset -f kb_stub_route pt
-unset PT_CARD PT_FIELDS PC DB T80 RULES RE_BIN TB_MUT TG_MUT _rf_bad _re _rc _rd_sec _rd_miss _v
+_part_end ) &>"$PART_LOG" &
 
 _summary "kbcard-selftest"
