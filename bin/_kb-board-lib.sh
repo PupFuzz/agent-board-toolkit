@@ -2249,39 +2249,49 @@ _kb_walk_unkeyable() {
 }
 
 # _kb_page_facts [cursor]: everything the walk needs from one response body on stdin, in one parse.
-# With a card array: four lines, then the array itself (compact), so a shell can cut the short
-# lines off the front of a large string:
-#   1  the array's length
-#   2  "true" when every row's id is a number below [cursor], or there is no cursor
-#   3  the last row's id when the ids are numbers in strictly descending order, else empty
-#   4  meta.total when there is no cursor, else empty; never spans lines
-# With no card array in it, or with jq failing, there is NO output: the one value a caller cannot
-# mistake for data.
-#   * `(inputs)?` keeps the JSON texts read before a parse error, so a complete object with other
-#     bytes after it still counts. Several card arrays give several numbers on line 1, which the
-#     caller's arithmetic refuses.
-#   * An id is judged in its printed form (`tojson | fromjson`), the form the caller keeps: jq reads
-#     `nan` as a number that is below everything, and prints it as null.
+# With a card array: one line of four facts with `|` between them, then the array itself (compact).
+# The facts, in order:
+#   * the array's length;
+#   * "true" when every row's id is a number below [cursor], or there is no cursor;
+#   * the last row's id when the ids are numbers in strictly descending order, else empty;
+#   * meta.total when there is no cursor, else empty; may hold a `|`, never spans lines.
+# With no card array in it there is NO output, the one value a caller cannot mistake for data. When
+# jq fails the status is not 0 and the output may be cut short: the caller must drop it.
+#
+# `(inputs)?` keeps the JSON texts read before a parse error, so a complete object with other bytes
+# after it still counts. Several card arrays give several numbers as the length, which the
+# caller's arithmetic refuses.
+# An id is judged in its printed form (`tojson | fromjson`), the form the caller keeps: jq reads
+# `nan` as a number that is below everything, and prints it as null.
 _kb_page_facts() {
-    local out
-    out="$(jq -n -r -c --argjson c "${1:-null}" '
+    jq -n -r -c --argjson c "${1:-null}" '
         def chomp: if endswith("\n") then .[:-1] | chomp else . end;
         [(inputs)?] as $texts
         | [$texts[] | .data? | arrays] as $arrays
         | if ($arrays | length) == 0 then empty else
             (try [$arrays[-1][].id | tojson | fromjson] catch null) as $ids
             | ($ids != null and all($ids[]; type == "number")) as $numeric
-            | ([$arrays[] | length | tostring] | join(" ")),
-              ($c == null or ($numeric and all($ids[]; . < $c))),
-              (if $numeric and all(range(1; $ids | length); $ids[. - 1] > $ids[.])
-               then $ids[-1] else "" end),
-              (if $c == null
-               then [$texts[] | (.meta.total // empty)? | tostring]
-                    | join("\n") | chomp | split("\n") | join(" ")
-               else "" end),
+            | ([ ([$arrays[] | length | tostring] | join(" ")),
+                 ($c == null or ($numeric and all($ids[]; . < $c)) | tostring),
+                 (if $numeric and all(range(1; $ids | length); $ids[. - 1] > $ids[.])
+                  then $ids[-1] | tostring else "" end),
+                 (if $c == null
+                  then [$texts[] | (.meta.total // empty)? | tostring]
+                       | join("\n") | chomp | split("\n") | join(" ")
+                  else "" end)
+               ] | join("|")),
               $arrays[]
-          end' 2>/dev/null)" || return 0
-    printf '%s' "$out"
+          end' 2>/dev/null
+}
+
+# _kb_cut_line <line-var> <text-var>: move the first line of <text-var> into <line-var>.
+# In the C locale, because bash is several times slower at this on a large string in a UTF-8 one; a
+# newline byte is never part of another character there, so the cut is the same.
+_kb_cut_line() {
+    local LC_ALL=C
+    local -n _kb_cut_to="$1" _kb_cut_from="$2"
+    _kb_cut_to="${_kb_cut_from%%$'\n'*}"
+    _kb_cut_from="${_kb_cut_from#*$'\n'}"
 }
 
 # _kb_dedup_pages [filter]: the card arrays on stdin as ONE array, each id's first row, in first-seen
@@ -2525,7 +2535,7 @@ fetch_board_cards() {
         # empty result is `{"data":[],"links":{…},"meta":{…,"total":0}}` at HTTP 200 —
         # `.data` is present and an array. So "`.data` exists AND is an array" separates
         # a read that returned nothing from a read that returned no answer, and keeps the
-        # empty board a rc-0 success. On any jq fault _kb_page_facts prints nothing, not `[]`
+        # empty board a rc-0 success. On any jq fault the answer is nothing, not `[]`
         # (the kb_parse_resp rule above, applied to the whole-board read).
         #
         # The predicate applies to EVERY page; only the rc differs, because only the rc
@@ -2558,10 +2568,11 @@ fetch_board_cards() {
         # residual is not — the mirror's zero-CARDS die catches it, and this function must
         # not adopt that predicate, for the reason just given. Closing it needs a membership
         # signal the envelope does not carry, not a stricter row count.
-        data="$(printf '%s' "$resp" | _kb_page_facts "$cursor")"
-        for fact in n in_window next_cursor page_total; do
-            printf -v "$fact" '%s' "${data%%$'\n'*}"
-            data="${data#*$'\n'}"
+        data="$(printf '%s' "$resp" | _kb_page_facts "$cursor")" || data=""
+        _kb_cut_line page_total data
+        for fact in n in_window next_cursor; do
+            printf -v "$fact" '%s' "${page_total%%|*}"
+            page_total="${page_total#*|}"
         done
         if [[ -z "$data" ]]; then
             kb_xtrace_off _kbx; kb_mask_token resp_shown "$token" "$resp"; kb_xtrace_restore _kbx
@@ -2629,7 +2640,7 @@ fetch_board_cards() {
         page=$((page + 1))
     done
     out="$(printf '%s\n' "$pages" | _kb_dedup_pages 'length, .')"
-    read_n="${out%%$'\n'*}" out="${out#*$'\n'}"
+    _kb_cut_line read_n out
     # The census compares DISTINCT rows against page 1's meta.total, and any shortfall is rc 4.
     # It used to excuse a shortfall whose pre-dedup row sum reached the total as "duplicates
     # collapsed (page-boundary shift); read complete" — but the shift that delivers a row twice

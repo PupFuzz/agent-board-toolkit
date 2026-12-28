@@ -1437,6 +1437,99 @@ unset -f _fbc_case _fbc_p2
 unset UNREAD_LOG _P2_OUT
 
 # ---------------------------------------------------------------------------
+echo "== fetch_board_cards: each page is parsed once, and that one parse carries every refusal =="
+# The answers are served in request order, so a page can hold rows the walk's own key would never
+# be answered with. `!<n>` is a curl exit status and `<status>|<body>` any status but 200.
+_PF_CALLS="$TMP/pf-calls" _PF_JQ="$TMP/pf-jq"
+_pf_case() { # <label> <page_cap> <expect-rc> <expect-stdout> <expect-on-stderr> <page>...
+    local label="$1" cap="$2" exprc="$3" expout="$4" experr="$5" rc=0 out
+    shift 5
+    _PF_ANSWERS=("$@")
+    : > "$_PF_CALLS"; : > "$_PF_JQ"
+    out="$(
+        jq() { echo x >> "$_PF_JQ"; command jq "$@"; }
+        curl() {
+            _STUB_ARGS=("$@")
+            echo x >> "$_PF_CALLS"
+            local calls answer; calls="$(wc -l < "$_PF_CALLS")"; answer="${_PF_ANSWERS[calls - 1]}"
+            case "$answer" in
+                '!'*)       cat >/dev/null; return "${answer#!}" ;;
+                [0-9]*'|'*) _stub_curl_respond "${answer#*|}" "${answer%%|*}" ;;
+                *)          _stub_curl_respond "$answer" 200 ;;
+            esac
+        }
+        KB_FETCH_LOUD=1 fetch_board_cards "https://api.example" tok 8 "$cap" 2>"$TMP/pf.err"
+    )" || rc=$?
+    eq "$label (rc)"     "$exprc"  "$rc"
+    eq "$label (stdout)" "$expout" "$out"
+    if [[ -n "$experr" ]]; then
+        eq "$label (stderr)" "true" "$(has "$experr" "$(cat "$TMP/pf.err")")"
+    else
+        eq "$label (stderr)" "" "$(cat "$TMP/pf.err")"
+    fi
+}
+_pf_full() { # <jq filter over the 200 rows, ids 400..201> → a full page 1, no meta
+    jq -nc "{data: ([range(400;200;-1)|{id:.}] | $1)}"
+}
+_PF_P1="$(_pf_full .)"
+_PF_WINDOW='page 2 for board 8 returned rows outside the requested id window (id<201)'
+_PF_ORDER='page 1 for board 8 is not in strictly descending id order'
+
+_pf_case "CONTROL: two pages → rc 0, every row in order" 50 0 \
+    "$(jq -nc '[range(400;200;-1), 7, 5 | {id:.}]')" "" "$_PF_P1" '{"data":[{"id":7},{"id":5}]}'
+eq "…with one jq per page and one for the join" "3" "$(wc -l < "$_PF_JQ")"
+
+_pf_case "page 2 does not arrive → rc 2" 50 2 "" 'page 2 read failed for board 8 (curl rc=7)' "$_PF_P1" '!7'
+_pf_case "page 2 is HTTP 500 → rc 2"     50 2 "" 'page 2 read failed for board 8 (HTTP 500)'   "$_PF_P1" '500|{"data":[]}'
+
+_pf_case "page 2 repeats the cursor's own row → rc 2"  50 2 "" "$_PF_WINDOW" "$_PF_P1" '{"data":[{"id":201},{"id":5}]}'
+_pf_case "only page 2's last row is outside → rc 2"    50 2 "" "$_PF_WINDOW" "$_PF_P1" '{"data":[{"id":5},{"id":300}]}'
+_pf_case "page 2 holds a string id → rc 2"             50 2 "" "$_PF_WINDOW" "$_PF_P1" '{"data":[{"id":"5"}]}'
+_pf_case "page 2 holds a row without an id → rc 2"     50 2 "" "$_PF_WINDOW" "$_PF_P1" '{"data":[{"n":1}]}'
+_pf_case "page 2 holds a row that is no object → rc 2" 50 2 "" "$_PF_WINDOW" "$_PF_P1" '{"data":[5]}'
+# jq reads `nan` as a number below every cursor, or refuses the body: either way the page is refused.
+_pf_case "page 2 holds the id nan → rc 2" 50 2 "" 'fetch_board_cards: page 2 for board 8 returned' "$_PF_P1" '{"data":[{"id":nan}]}'
+_pf_case "the window is checked past the page cap too → rc 2" 1 2 "" "$_PF_WINDOW" "$_PF_P1" '{"data":[{"id":300}]}'
+
+_pf_case "a full page with one id twice → rc 2"        50 2 "" "$_PF_ORDER" "$(_pf_full '.[9] = .[8]')"
+_pf_case "a full page with two rows swapped → rc 2"    50 2 "" "$_PF_ORDER" "$(_pf_full '[.[1], .[0]] + .[2:]')"
+_pf_case "a full page with one string id → rc 2"       50 2 "" "$_PF_ORDER" "$(_pf_full '.[9].id |= tostring')"
+_pf_case "a full page with string ids only → rc 2"      50 2 "" "$_PF_ORDER" "$(_pf_full 'map(.id |= tostring)')"
+_pf_case "a full page whose last id is no whole number → rc 2" 50 2 "" "$_PF_ORDER" "$(_pf_full '.[199].id = 200.5')"
+
+_pf_case "page 1's total, sent as a string, still counts → rc 4" 50 4 '[{"id":2}]' \
+    'board has 3 cards but pages delivered only 1 (1 after dedup)' '{"data":[{"id":2}],"meta":{"total":"3"}}'
+_pf_case "a later page's total is not the board's → rc 0" 50 0 "$(jq -nc '[range(400;200;-1), 5 | {id:.}]')" "" \
+    "$_PF_P1" '{"data":[{"id":5}],"meta":{"total":999}}'
+_pf_case "a total that is no number is no total → rc 0"   50 0 '[{"id":2}]' "" '{"data":[{"id":2}],"meta":{"total":[3]}}'
+
+_pf_case "a total with a separator in it is no total → rc 0" 50 0 '[{"id":2}]' "" '{"data":[{"id":2}],"meta":{"total":"3|"}}'
+
+_pf_case "a body cut off inside the array → rc 1" 50 1 "" 'no readable card array' '{"data":[{"id":2},{"id"'
+_pf_case "page 2 cut off inside the array → rc 2" 50 2 "" 'no readable card array' "$_PF_P1" '{"data":[{"id":2},{"id"'
+
+rc=0; out="$(jq() { printf '1|true||\n[{"id":2}]'; return 5; }
+             curl() { _STUB_ARGS=("$@"); _stub_curl_respond '{"data":[{"id":2}]}' 200; }
+             fetch_board_cards "https://api.example" tok 8)" || rc=$?
+eq "a jq that dies while it prints a page → rc 1, not that page" "1|" "$rc|$out"
+
+# Called directly, not in `$(…)`, the walk runs under the caller's errexit: jq's own status must not
+# end the caller before the refusal does. In the background, because `( … ) || rc=$?` switches
+# errexit off inside.
+rc=0; ( curl() { _STUB_ARGS=("$@"); _stub_curl_respond '<html>502</html>' 200; }
+        set -euo pipefail
+        fetch_board_cards "https://api.example" tok 8 ) > "$TMP/pf.out" 2>&1 & wait $! || rc=$?
+eq "a direct call under errexit refuses an unreadable page itself → rc 1" "1|" "$rc|$(cat "$TMP/pf.out")"
+
+_pf_text=$'5|\n[{"name":"é"}]\n[]' _pf_line=""
+_kb_cut_line _pf_line _pf_text
+eq "_kb_cut_line moves the first line and keeps the rest" $'5|/[{"name":"é"}]\n[]' "$_pf_line/$_pf_text"
+eq "…and does not change the caller's locale" "$(printf 'é' | wc -m)" "$(_kb_cut_line _pf_line _pf_text; e='é'; echo "${#e}")"
+
+unset -f _pf_case _pf_full
+unset _pf_text _pf_line _PF_CALLS _PF_JQ _PF_ANSWERS _PF_P1 _PF_WINDOW _PF_ORDER
+
+# ---------------------------------------------------------------------------
 echo "== fetch_board_cards: a userinfo-bearing api_base never reaches the DURABLE log (card#7500) =="
 # `https://user:password@host/api/v3` is a SUPPORTED api_base — kb_require_known_api_host and
 # kb_require_https_host both ACCEPT it (kb-host-guard-selftest pins the row), because they judge
