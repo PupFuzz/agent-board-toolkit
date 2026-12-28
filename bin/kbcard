@@ -7053,7 +7053,7 @@ _kbc_help_list() {
     KBC_HELP_KIND="@$1" awk '
         /^$/ { exit }
         $1 == "#" && $2 == ENVIRON["KBC_HELP_KIND"] {
-            name = $3; sub(/^# @[a-z]+ [^ ]+ +/, ""); printf "  %-18s %s\n", name, $0 }' "${BASH_SOURCE[0]}"
+            name = $3; sub(/^# @[a-z]+ [^ ]+ */, ""); printf "  %-18s %s\n", name, $0 }' "${BASH_SOURCE[0]}"
 }
 
 # _kbc_help_section <name>|all — the header text under that marker, or under every marker.

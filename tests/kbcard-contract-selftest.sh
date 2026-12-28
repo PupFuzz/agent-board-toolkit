@@ -14,8 +14,8 @@
 # repo files as canon #5.
 #
 # THE TWO SURFACES, AND WHY NEITHER CAN BE DELETED. Each contract is stated in `bin/kbcard`'s
-# `Usage:` header — which IS the rendered help, printed by a bare `kbcard` — and again in its own
-# `README.md` span. Canon #16 allows a restatement to be DELETED in favour of a
+# `Usage:` header — which IS the rendered help, printed by `kbcard help <verb>` — and again in its
+# own `README.md` span. Canon #16 allows a restatement to be DELETED in favour of a
 # pointer only where the consumer can FOLLOW the pointer, and here neither consumer can:
 #   * the help block is read at a TERMINAL, by someone who may have no browser and no network,
 #     so it cannot be replaced by "see README";
@@ -27,15 +27,11 @@
 #
 # THE DRIFT IS NOT HYPOTHETICAL. card#9171 added a stderr provenance line emitted on every
 # successful call, updated the in-bin help and left README describing the pre-change output
-# contract — caught in review on that PR, by a person. Nothing mechanical noticed, and the reason
-# is worse than "no check compared them": `bin/kbcard` mentions `--help` ZERO times (it prints
-# the block on a bare invocation), so `help-output-selftest.sh`'s derived scan cannot see it and
-# it is in neither that file's CLIS nor its EXCLUDED — the exact escape its own header names, a
-# bin dispatching help under some other spelling. `readme-bin-coverage-selftest.sh` asserts each
-# bin owns a README ROW, not that any prose agrees with anything. Until this file, the ONLY
-# assertion anywhere on kbcard's rendered help was a `has 'Usage:'` presence check in
-# `kb-positional-guard-selftest.sh` — a contains-check, which passes while truncating everything
-# after the match.
+# contract — caught in review on that PR, by a person. Nothing mechanical noticed, because no
+# other file compares the two. `help-output-selftest.sh` asserts only the channel of kbcard's
+# `--help`; `kbcard-help-selftest.sh` asserts that every verb has a section and that sections are
+# printed unaltered; `readme-bin-coverage-selftest.sh` asserts each bin owns a README ROW. None of
+# them asks whether the prose agrees with anything.
 #
 # ⭐ WHAT THIS FILE COMPARES, AND WHAT IT DELIBERATELY DOES NOT. It does NOT compare the two
 # prose copies to each other. They are not verbatim twins — measured, not assumed: one is
@@ -122,9 +118,7 @@ kb_stub_scrub_env
 # shellcheck disable=SC2086
 unset ${!KB_STAGE_@}
 
-# ONE fixture serves the whole file, and it has to exist before the help is even captured:
-# `main` resolves the board env BEFORE its no-arguments help path, so a bare `kbcard` on a box
-# with no board env exits 2 with no help at all. The curl stand-in goes on PATH here rather than
+# ONE fixture serves the whole file. The curl stand-in goes on PATH here rather than
 # in the no-request section below so that EVERY process this file starts is answered by the stub
 # — a call that escaped to the wire would otherwise depend on which section it came from.
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_SHIPPED_TO_DEV=51'
@@ -206,7 +200,7 @@ _require_span() {
 }
 
 echo "== the two surfaces are extractable, bounded, and refuse an empty span =="
-HELP_TEXT="$("$BIN")"
+HELP_TEXT="$("$BIN" help all)"
 HELP_SPAN="$(_help_span "$HELP_TEXT" stages)"
 README_SPAN="$(_readme_span "$README")"
 _require_span "rendered --help" "$HELP_SPAN"
