@@ -122,7 +122,7 @@ The `kbcard` flags that carry **prose** — text long enough that someone other 
 
 A new card states, **on the card**, why it clears the filing bar: a card is for a defect that affects operation or security, or for a capability someone asked for; anything else is filed only with a stated reason. `create-card` and `patch --description` check that the claim is **present** — never that it is true — so it can be audited later from the card itself.
 
-The card's description (`--description`, or the file `--description-file` names, after the same CRLF and trailing-newline normalisation every file flag gets) must carry a line `IMPACT: <kind>`. The kinds, and the extra line a kind requires, are declared once, in `description.filing_bar.kinds` of [`bin/_card-text-rules.json`](bin/_card-text-rules.json); the table below explains each, and `tests/kbcard-selftest.sh` reds when its kinds or required lines differ from the file's.
+The card's description (`--description`, or the file `--description-file` names, after the same CRLF and trailing-newline normalisation every file flag gets) must carry a line `IMPACT: <kind>`. The kinds, and the extra line a kind requires, are declared once, in `description.filing_bar.kinds` of [`bin/_card-text-rules.json`](bin/_card-text-rules.json); the table below explains each, and `tests/kbcard-text-selftest.sh` reds when its kinds or required lines differ from the file's.
 
 | Kind | Use it for | Also required |
 |---|---|---|
@@ -193,7 +193,7 @@ The table is a summary. The file is the rule, and its patterns are what decide.
 - **`twin`** — the twin check's rule; § [The twin check](#the-twin-check) owns its keys and its matching.
 - **`tags`** — `refused_prefixes[]` applies on every board; `refused_on_native_type_boards[]` applies only where the board env maps a native card type. Each entry is `{prefix, use_instead}`.
 
-`tests/kbcard-selftest.sh` checks that the file parses, that every pattern compiles and does not match the empty string, that `kbcard`'s refusals change when the file changes, and that each entry `kbcard` reads is refused when it has the wrong JSON type. It also checks the portability rules above over every pattern in the file (every string under a key `ere` or ending `_ere`): no backslash inside a bracket expression, no `@`, and literal labels and kinds. A Perl reader, written from this section, runs the title, description and derived-tag algorithms over a fixed set of titles and descriptions and must agree with `kbcard` on every finding, rewrite, verdict and tag.
+`tests/kbcard-text-selftest.sh` checks that the file parses, that every pattern compiles and does not match the empty string, that `kbcard`'s refusals change when the file changes, and that each entry `kbcard` reads is refused when it has the wrong JSON type. It also checks the portability rules above over every pattern in the file (every string under a key `ere` or ending `_ere`): no backslash inside a bracket expression, no `@`, and literal labels and kinds. A Perl reader, written from this section, runs the title, description and derived-tag algorithms over a fixed set of titles and descriptions and must agree with `kbcard` on every finding, rewrite, verdict and tag.
 
 ### The twin check
 

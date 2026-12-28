@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Changed
+
+- **card#15980** (#584) — **The toolkit's own test run is spread more evenly in CI, so that it ends sooner.** The two longest selftests are split into seven shorter files, each of the four parts of the run tests four files at a time instead of two, and the table that spreads the files over the parts has newer times. Every check is still there. `bash tests/_run-suite.sh` still runs all of them, on your machine too. No tool changes.
+
 ### Fixed
 
 - **card#15980** (#587) — **`kbcard` no longer prints stray `Broken pipe` lines when it runs under a service or in CI.** Next to its normal output, `kbcard` sometimes wrote `kbcard: line …: printf: write error: Broken pipe` on stderr, once or several times. The result and the exit code were right, but a script that reads stderr saw lines that mean nothing. It happened when `kbcard` looked up a column by name or by id, for example in `kbcard stages` and `kbcard show`, and only where the program that starts it ignores the signal for a closed pipe, as systemd services and CI runners do. **Upgrade:** none. **[vendor]** re-vendor `bin/kbcard` to get it.

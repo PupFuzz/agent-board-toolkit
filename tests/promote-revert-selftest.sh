@@ -12,7 +12,7 @@
 # THE FIX IS ONE IMPLEMENTATION, NOT A SECOND PARSER. The mover asks its sibling
 # `release-pr-body --classify-commits` which commits ship (that file's commit_rows header is the
 # contract), so these cells assert the MOVER's observable — the PATCH set and its stderr — over a
-# real git range, and `tests/release-pr-body-selftest.sh` asserts the generator's over the same
+# real git range, and `tests/release-pr-body-revert-selftest.sh` asserts the generator's over the same
 # shapes. The `fix: a (#12) and b` cell is the cross-tool one: neither tool reads #12.
 #
 # SCOPE, at its weakest: one range per case, a canned board through the shared curl stub, the
