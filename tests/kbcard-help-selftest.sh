@@ -40,11 +40,26 @@ eq "no arguments → rc 0, stderr silent" "0|" "$rc|$err"
 eq "…the list names the global --board flag" "true" "$(has '--board NAME' "$list")"
 eq "…and says how to get more" "true" "$(has 'kbcard help <name>' "$list")"
 eq "…and is at most 60 lines" "true" "$([[ "$(wc -l <<<"$list")" -le 60 ]] && echo true || echo false)"
-for args in "--help" "-h" "help" "help help" "help --help" "--board nosuch" "--board nosuch --help"; do
+for args in "--help" "-h" "help" "help help" "help --help" "--board nosuch --help"; do
     # shellcheck disable=SC2086  # a deliberate word-split of the spelling under test
     bare $args
     eq "kbcard $args → the short list, rc 0, stderr silent" "0||true" "$rc|$err|$([[ "$out" == "$list" ]] && echo true || echo false)"
 done
+
+# `kbcard --board NAME` alone is how a setup checks that a board's config is readable.
+bare --board nosuch
+eq "--board with an unknown name and no verb → rc 2, stdout empty" "2|" "$rc|$out"
+eq "…names the missing board env" "true" "$(has 'board env file not readable' "$err")"
+echo 'KB_BOARD_ID=42' > "$TMP/nohome/.kanban-known-board.env"
+printf '%s\n' 'KBCARD_API=http://127.0.0.1:1/api' 'KANBAN_EXPECTED_HOST=127.0.0.1' \
+    "KBCARD_TOKEN_FILE='$TMP/nohome/token'" > "$TMP/nohome/.kanban-host.env"
+bare --board known
+eq "--board with a missing token file and no verb → rc 2, stdout empty" "2|" "$rc|$out"
+eq "…names the token file" "true" "$(has 'token file not readable' "$err")"
+echo not-a-token > "$TMP/nohome/token"
+bare --board known
+eq "--board with a readable config and no verb → the short list, rc 0" "0||true" \
+   "$rc|$err|$([[ "$out" == "$list" ]] && echo true || echo false)"
 
 bare help show
 show="$out"
@@ -174,5 +189,25 @@ eq "a trailing --help on a write → the help text and no request" "0|0|  kbcard
 kbc search --brief --help
 eq "--help after a flag without a value → the help text" "0|0|  kbcard search <query>" \
    "$rc|$(kb_stub_total)|$(head -n1 <<<"$out" | cut -c1-23)"
+
+# ---------------------------------------------------------------------------
+echo "== a malformed command with a loose -h is refused, not answered with help =="
+kbc comment --task 5 --content fix the -h flag
+eq "an unquoted text holding -h → rc 2, stdout empty, no request" "2||0" "$rc|$out|$(kb_stub_total)"
+eq "…names the first loose word" "true" "$(has "unknown arg 'the'" "$err")"
+kbc comment --task --content -h
+eq "a flag taken as another flag's value, then -h → rc 2, stdout empty, no request" "2||0" "$rc|$out|$(kb_stub_total)"
+kbc search -h
+search="$out"
+kbc search word -h
+eq "search's query is not a loose word → the search text" "0|0|true" \
+   "$rc|$(kb_stub_total)|$([[ -n "$out" && "$out" == "$search" ]] && echo true || echo false)"
+kbc search fix the -h flag
+eq "…but a second word is → rc 2, stdout empty, no request" "2||0" "$rc|$out|$(kb_stub_total)"
+kbc field create -h
+eq "field's sub-verb is not a loose word → the field text" "0|0|  kbcard field list" \
+   "$rc|$(kb_stub_total)|$(head -n1 <<<"$out")"
+kbc field create x -h
+eq "…but a word after it is → rc 2, stdout empty, no request" "2||0" "$rc|$out|$(kb_stub_total)"
 
 _summary "kbcard-help-selftest"

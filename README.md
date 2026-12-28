@@ -89,8 +89,8 @@ The value-emitting tools never silently truncate a board read or emit a garbage 
 
 `kbcard`, `kbcard help`, `kbcard --help` and `kbcard -h` print a short list: one line per verb. `kbcard help <verb>` and `kbcard <verb> --help` (or `-h`) print the full text for that verb. Three more names hold what the verbs share: `common` (choosing a board, the file flags, the text and tag rules), `exit-codes` and `debug`. `kbcard help all` prints everything, more than 1,000 lines.
 
-- **Help needs no board env, no token and no network.** It goes to stdout with `rc 0`. An unknown name is `rc 2`, and the message on stderr lists the verbs.
-- **`--help` or `-h` right after a flag that takes a value is that value**: `kbcard create-card --name "--help"` names the card `--help`. Anywhere else it asks for help, and the command does nothing else.
+- **Help needs no board env, no token and no network**, with one exception: `kbcard --board NAME` with nothing after it first checks that the board's env and token file are readable, and is `rc 2` when they are not. It goes to stdout with `rc 0`. An unknown name is `rc 2`, and the message on stderr lists the verbs.
+- **`--help` or `-h` right after a flag that takes a value is that value**: `kbcard create-card --name "--help"` names the card `--help`. Where a flag is expected it asks for help, and the command does nothing else. After a mistake in the command, such as a text without quotes (`--content fix the -h flag`), it is not a help request: the command is refused at `rc 2` and sends nothing.
 
 All text lives in the header of `bin/kbcard`; `tests/kbcard-help-selftest.sh` reds when a verb has no line in the list, no text, or no longer exists.
 
