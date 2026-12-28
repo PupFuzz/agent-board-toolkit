@@ -11,7 +11,8 @@
 # read-modify-written to preserve its id:/repo:/type: tags.
 #
 # Dry-run by DEFAULT — never writes without --apply. --remove strips `triaged`
-# (rollback). On --apply each target is PATCHed; exits non-zero if any PATCH fails.
+# (rollback). On --apply each target is PATCHed; exits non-zero if any PATCH fails. Either mode
+# exits 1, with nothing written, if the board cannot be read whole or its targets cannot be selected.
 #
 # Usage: dl-a0-backfill-triaged [--board NAME] [--apply] [--remove]
 #
@@ -96,7 +97,11 @@ targets_jq='
   | "#COUNTS\t\($targets | length)\t\($pr | length)\t\($tasks | length)",
     ($targets[] | "#TARGET\t\(@json)")'
 
-mapfile -t lines < <(printf '%s' "$cards_json" | jq -r --argjson remove "$([[ $REMOVE == 1 ]] && echo true || echo false)" "$targets_jq")
+selection="$(printf '%s' "$cards_json" | jq -r --argjson remove "$([[ $REMOVE == 1 ]] && echo true || echo false)" "$targets_jq")" || {
+    echo "$KB_PROG: could not select the target cards of board $KB_BOARD_ID — aborting (nothing was written)" >&2
+    exit 1
+}
+mapfile -t lines < <(printf '%s\n' "$selection")
 
 n_targets=0; n_pr=0; n_total=0
 targets_json=()

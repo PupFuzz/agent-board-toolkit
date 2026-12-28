@@ -1205,6 +1205,59 @@ _cg_run "$AN" dev --base dev --head "$(g -C "$AN" rev-parse chore-x)" --title 'c
 eq "with an [Unreleased] change the same PR is GREEN" "0 true" \
    "$CG_RC $(has 'no card token, and this PR changes the [Unreleased] section' "$CG_OUT")"
 
+echo "== announce_paths: --head may be a branch name with a slash =="
+# Off a PR merge the leg reads the --head value itself, not a commit id.
+ANB="$TMP/announce-branch-name"
+_cg_repo "$ANB" '{"announce_paths": ["app/"]}'
+g -C "$ANB" checkout -q -b feat/x
+_cg_commit "$ANB" app/x.txt 'chore: an app change with no card'
+_cg_run "$ANB" dev --base dev --head feat/x --title 'chore: an app change with no card'
+eq "CONTROL: with [Unreleased] unchanged the PR is RED on the announce leg" "1 true" \
+   "$CG_RC $(has 'touches a changelog.announce_paths member and leaves the [Unreleased] section' "$CG_OUT")"
+_cg_entry "$ANB" '- an app change with no card.' 'docs(changelog): announce it'
+_cg_run "$ANB" dev --base dev --head feat/x --title 'chore: an app change with no card'
+eq "with an [Unreleased] change it is GREEN" "0 true" \
+   "$CG_RC $(has 'no card token, and this PR changes the [Unreleased] section' "$CG_OUT")"
+
+echo "== announce_paths: a CHANGELOG or a delta git cannot read is a refusal, an absent one is not =="
+# A git that fails when its arguments contain GIT_FAIL_ON.
+REAL_GIT="$(command -v git)"; export REAL_GIT
+mkdir -p "$TMP/failgit"
+cat > "$TMP/failgit/git" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == *"$GIT_FAIL_ON"* ]] && { echo "fatal: planted failure" >&2; exit 128; }
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$TMP/failgit/git"
+# _an_run <failing git arguments> [args…] — the PR above, whose [Unreleased] section changed.
+_an_run() {
+    local fail="$1"; shift
+    PATH="$TMP/failgit:$PATH" GIT_FAIL_ON="$fail" _cg_run "$AN" dev --base dev \
+        --head "$(g -C "$AN" rev-parse chore-x)" --title 'chore: an app change with no card' "$@"
+}
+AN_BASE="$(g -C "$AN" rev-parse dev)"; AN_HEAD="$(g -C "$AN" rev-parse HEAD)"
+for rev in "$AN_BASE" "$AN_HEAD"; do
+    for cmd in "show $rev:docs/CHANGELOG.md" "ls-tree $rev -- docs/CHANGELOG.md"; do
+        _an_run "$cmd"
+        eq "a failed \`git ${cmd%% *}\` at the $([[ "$rev" == "$AN_BASE" ]] && echo base || echo head) is rc 2, naming the file and the revision" \
+           "2 true" "$CG_RC $(has "cannot read docs/CHANGELOG.md at $rev in this clone" "$CG_OUT")"
+    done
+done
+_an_run "diff-tree --no-renames --name-only -r $AN_BASE $AN_HEAD"
+eq "a merge delta git cannot read is rc 2, not \"touches no member\"" "2 true" \
+   "$CG_RC $(has "cannot read the merge delta $AN_BASE..$AN_HEAD in this clone" "$CG_OUT")"
+_an_run "show $AN_BASE:docs/CHANGELOG.md" --head-ref dependabot/npm/x
+eq "a run the leg skips needs no such read, and stays GREEN" "0" "$CG_RC"
+ANA="$TMP/announce-absent"
+_cg_repo "$ANA" '{"path": "docs/NEW.md", "announce_paths": ["app/"]}'
+g -C "$ANA" checkout -q -b chore-x
+_cg_commit "$ANA" app/x.txt 'chore: an app change with no card'
+g -C "$ANA" mv docs/CHANGELOG.md docs/NEW.md && g -C "$ANA" commit -qm 'docs: move the changelog'
+eq "the PR merge is clean" "0" "$(_cg_prmerge "$ANA" dev chore-x)"
+_cg_run "$ANA" dev --base dev --head "$(g -C "$ANA" rev-parse chore-x)" --title 'chore: an app change with no card'
+eq "a CHANGELOG the base does not hold is an empty one: adding it changes [Unreleased]" "0 true" \
+   "$CG_RC $(has 'no card token, and this PR changes the [Unreleased] section' "$CG_OUT")"
+
 echo "== announce_paths: a RELEASE PR and a SYNC PR are skipped by classification (F2) =="
 g -C "$AN" checkout -q dev
 g -C "$AN" merge -q --squash chore-x >/dev/null 2>&1

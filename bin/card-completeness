@@ -271,7 +271,7 @@
 #      an answer, 6 is the absence of one. (--owed-lines: § REPORT MODE.)
 set -euo pipefail
 
-ABTK_TOOL_VERSION='0.59.0'
+ABTK_TOOL_VERSION='0.60.0'
 
 die() { echo "card-completeness: $*" >&2; exit 2; }
 
@@ -642,6 +642,8 @@ fetch_pages() {
 
 # pr_rows <state-label> — PR objects (one per line, stdin) → rows on $PRS, fields separated by
 # US (0x1F):   number  head-ref  title  state-label
+# On failure sets UNMEASURED and returns 1, so it must not run in a pipeline, whose subshell
+# would lose the reason.
 # US, NOT TAB: TAB is an IFS-WHITESPACE character, so `read` collapses a run of them and an
 # EMPTY field (a blank title) would shift every field after it one slot left — a parse error
 # that looks like a clean answer. A non-whitespace separator keeps empty fields empty. The
@@ -649,7 +651,8 @@ fetch_pages() {
 # produced, for the same reason.
 pr_rows() {
   jq -r --arg st "$1" '[ (.number|tostring), (.head.ref // ""), (.title // ""), $st ]
-                       | map(gsub("[\u001f\r\n]"; " ")) | join("\u001f")' >> "$PRS"
+                       | map(gsub("[\u001f\r\n]"; " ")) | join("\u001f")' >> "$PRS" \
+    || { UNMEASURED="the fields of the PRs in state '$1' could not be extracted"; return 1; }
 }
 
 # Clause (a): the OPEN PRs.
@@ -669,8 +672,9 @@ load_open_prs() {
 # (measured on the framework repo: one commit's lookup returned its merging PR among a list of
 # open PRs based on top of it), and reading those as "merged by this commit" would block a card
 # on any open PR that happens to be based on its work.
+# Every step here checks its own status: both loads run as a condition, where `set -e` is off.
 load_unreleased_prs() {
-  local LC_ALL=C cmp="$TMPD/window.jsonl" ahead got sha raw="$TMPD/commit-prs.jsonl" hits
+  local LC_ALL=C cmp="$TMPD/window.jsonl" ahead got sha raw="$TMPD/commit-prs.jsonl" merged="$TMPD/commit-merged.jsonl"
   local lab="the compare of release head $RELEASE_HEAD against integration branch $INTEGRATION on $REPO"
   : > "$cmp"
   fetch_pages "$lab" "$API/repos/$REPO/compare/$RELEASE_HEAD...$INTEGRATION" '.commits' "$cmp" \
@@ -690,14 +694,16 @@ load_unreleased_prs() {
     UNMEASURED="$lab has $ahead unreleased commit(s), over the ${WINDOW_CAP}-commit cap — is --integration the branch this release was cut from, and was the release MERGED (not squashed) into its release branch?"
     return 1
   fi
-  jq -r '.sha // empty' < "$cmp" > "$TMPD/window.shas"
+  jq -r '.sha // empty' < "$cmp" > "$TMPD/window.shas" \
+    || { UNMEASURED="$lab was read, but its commit list could not be extracted"; return 1; }
   while IFS= read -r sha; do
     [ -n "$sha" ] || continue
     : > "$raw"
     fetch_pages "the PR lookup of unreleased commit $sha on $REPO" "$API/repos/$REPO/commits/$sha/pulls" '.' "$raw" \
       'pull-requests: read' "the commit is unknown to GitHub" || return 1
-    hits="$(jq -c --arg sha "$sha" 'select(.merged_at != null and .merge_commit_sha == $sha)' < "$raw")"
-    [ -n "$hits" ] && printf '%s\n' "$hits" | pr_rows "merged to $INTEGRATION, not in the release head"
+    jq -c --arg sha "$sha" 'select(.merged_at != null and .merge_commit_sha == $sha)' < "$raw" > "$merged" \
+      || { UNMEASURED="the PRs of unreleased commit $sha could not be filtered"; return 1; }
+    pr_rows "merged to $INTEGRATION, not in the release head" < "$merged" || return 1
   done < "$TMPD/window.shas"
   return 0
 }

@@ -324,14 +324,12 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 # every board on this box would send its bearer to the same unrecognised host.
 #
 # ⛔ THE REMEDIATION IS ON THIS LINE, not deferred to the guard's own stderr. The guard does
-# print which value and which file — but board-session-close runs `board-snapshot 2>/dev/null`
-# and the SessionStart hook surfaces stdout alone (README.md), so through both real consumers
-# a trailing "(see stderr)" pointed at a discarded stream: an operator told the snapshot was
-# skipped and given nothing to act on. Same channel rule card#6365 settled for the partial-read
+# print which value and which file — but the SessionStart hook surfaces stdout alone
+# (README.md), so there a trailing "(see stderr)" points at a discarded stream: an operator told
+# the snapshot was skipped and given nothing to act on. Same channel rule card#6365 settled for the partial-read
 # notes above, and the same shape as the token arm in board_report, which names the variable
-# and the file inline. The rc STAYS 0 and is not the signal: board-session-close renders
-# `|| echo "(board-snapshot unavailable)"`, so a nonzero here would replace a specific
-# diagnosis with a wrong one.
+# and the file inline. The rc STAYS 0 and is not the signal: the line already gives the
+# diagnosis, and on a nonzero board-session-close would add a vaguer warning.
 if [[ -z "$API" ]]; then
     echo "── Dev board snapshot — SKIPPED: no KBCARD_API is set — create ~/.kanban-host.env from examples/kanban-host.env.example (docs/INSTALL.md §3) ──"
     exit 0
