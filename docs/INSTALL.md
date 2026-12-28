@@ -199,7 +199,7 @@ echo 'export KBCARD_TOKEN_FILE="$HOME/.kanban-<name>-token"' >> ~/.kanban-<name>
 > - **set `KBCARD_BOARD_ENV`** to your primary board's env file — e.g. `echo 'export KBCARD_BOARD_ENV="$HOME/.kanban-<name>-board.env"' >> ~/.profile` (recommended on a single-board box), **or**
 > - always pass `--board <name>`.
 >
-> Without one of these, a bare `kbcard` on a non-`dev` box exits `2` with `board env file not readable: …/.kanban-dev-board.env` — the error names these fixes and lists the `~/.kanban-*-board.env` files it did find, so a fresh box on a non-`dev` board isn't left reverse-engineering the default.
+> Without one of these, a command such as `kbcard list` on a non-`dev` box exits `2` with `board env file not readable: …/.kanban-dev-board.env` — the error names these fixes and lists the `~/.kanban-*-board.env` files it did find, so a fresh box on a non-`dev` board isn't left reverse-engineering the default.
 >
 > **`next-dl` always needs a project, and that project's own board file comes before `KBCARD_BOARD_ENV`.** It reads the board file of the project you name: `~/.kanban-dev-board.env` for `kanban` and `--board kanban`, `~/.kanban-bridge-board.env` for `bridge`, `~/.kanban-<name>-board.env` for `--board` with any other name. `--board board`, `--board kanban-board` and `--board agent-bridge` use the dev, dev and bridge file when they have no file of their own. If the file is there but you cannot read it, `next-dl` reports it and does not use another board's file. It can then still give a number, from the decision logs on your machine only; `--require-counter` refuses that. Only when there is no such file does it use the file in `KBCARD_BOARD_ENV`, and it then says so on stderr.
 
@@ -716,6 +716,34 @@ python3 ~/agent-board-toolkit/bin/_decision-log.py check --head /tmp/target-log.
 **Vendoring instead (§6b)?** Vendor `bin/dl-collision-gate`, `bin/pr-base-snapshot` and `bin/_decision-log.py` together: the gate runs both from its own directory and refuses at rc 2 by name when either is missing. Run it as `dl-collision-gate --head-sha <sha> --base-ref <branch> [--log PATH]` inside the PR merge checkout.
 
 **Reading the grammar from another tool.** A consumer that must agree with the gate on what an entry is (an allocator's local-log veto, say) path-loads `bin/_decision-log.py` and calls `header_scan` / `header_numbers` — the module docstring declares that contract, and `tests/decision-log-selftest.sh` checks it. A shell tool runs `_decision-log.py floor <log>` instead, which prints the highest number one log holds, deliberately counting headings inside a code fence that the gate skips (`cmd_floor`'s docstring says why); `next-dl`'s offline `max+1` scan does. The grammar reads top-level ATX `## DL-` headings only; a setext H2 or a heading inside a blockquote or list item is not read (the grammar comment names these).
+
+### 6g. GitHub Actions consumer — the shared-file check
+
+Consume `pin-check` via the [`pin-check/`](../pin-check/action.yml) composite action, SHA-pinned on the same terms as §6a. It fails when a file that you share between repositories by copying no longer matches the checksum in the `PIN` file beside it. [`bin/pin-check`](../bin/pin-check)'s `--help` header owns the `PIN` format, the exit statuses and what the check does not catch: an out-of-date `PIN`, a change that edits a file and its checksum together, and a file that no `PIN` line names.
+
+```yaml
+name: Shared files
+on:
+  pull_request:
+    # NO `paths:` filter: one that stops matching makes this check absent, not red.
+    # `edited` is the only event that a change of the base branch fires.
+    types: [opened, edited, reopened, synchronize]
+permissions:
+  contents: read
+jobs:
+  pin-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<full-40-char-SHA>  # vX.Y.Z
+      - uses: <owner>/agent-board-toolkit/pin-check@<full-40-char-SHA>  # vX.Y.Z
+        with:
+          pins: |
+            .github/some-shared-tool/PIN
+```
+
+List every `PIN` by name. They are not searched for, so that deleting one fails the check. **To update a copied file,** copy the new version over it, then replace the `version` line and the file's `sha256` line (`sha256sum <file>` prints the digest) in the same change.
+
+**Vendoring instead (§6b)?** Vendor `bin/pin-check` alone and run it as `bin/pin-check <PIN>...` from the repository root.
 
 ## Worked example (host install, primary board named `dev`)
 

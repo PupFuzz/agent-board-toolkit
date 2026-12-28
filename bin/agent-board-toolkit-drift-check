@@ -7,6 +7,7 @@
 #         Exactly two positionals, neither empty. A third is refused, not ignored — this is a
 #         gate, and a caller who believes they passed a scoping flag must not get a green
 #         report about something else.
+#         agent-board-toolkit-drift-check -h|--help prints this text.
 # Exit:   0 = in sync ("drift-check: OK");  1 = drift/skew;  2 = bad invocation, or a file or
 #         folder could not be read, so there is no verdict. Drift found beside an unreadable file
 #         is 1, with both reported.
@@ -17,6 +18,8 @@
 set -euo pipefail
 
 die() { echo "drift-check: $*" >&2; exit 2; }
+
+case "${1:-}" in -h|--help) awk 'NR>1 { if (substr($0,1,1) == "#") print; else exit }' "$0"; exit 0 ;; esac
 
 # The two-positional twin of kb_require_positional (_kb-board-lib.sh) — same rule, same wording,
 # hand-rolled rather than adopted, for the same reason agent-board-toolkit-runtime-check is

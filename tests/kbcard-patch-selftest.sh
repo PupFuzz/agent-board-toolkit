@@ -449,10 +449,10 @@ kb_stub_board_config nover 43 'export KB_STAGE_BACKLOG=48'
 kb_stub_install
 
 # The usage block restates the set as operator help text (a program prints it, so it cannot point
-# at `_kbc_clearable`). The pin above does not read it; this does, over the rendered usage, so a
+# at `_kbc_clearable`). The pin above does not read it; this does, over the rendered help, so a
 # member added to or dropped from the declaration without the help text reds here.
-kbc
-eq "no-arg usage → rc 0" "0" "$rc"
+kbc help patch
+eq "help patch → rc 0" "0" "$rc"
 eq "the usage block's --clear list names exactly the _kbc_clearable fields" \
    "$(_clr_fields | sort | paste -sd' ' -)" \
    "$(printf '%s\n' "$out" | tr '\n' ' ' \
