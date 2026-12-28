@@ -5,7 +5,8 @@
 #   - the dispatch, the help markers, the short list and the sections name the same verbs, with a
 #     broken copy of kbcard for each way they can disagree;
 #   - `--help` / `-h` as the VALUE of a flag stays a value, and the arm that decides this names
-#     exactly the flags that take none.
+#     exactly the flags that take none;
+#   - the refusal of an unknown argument names the verb and exactly the options that verb parses.
 # It says nothing about whether the help text is accurate.
 set -euo pipefail
 
@@ -157,5 +158,44 @@ eq "a trailing --help on a write → the help text and no request" "0|0|  kbcard
 kbc search --brief --help
 eq "--help after a flag without a value → the help text" "0|0|  kbcard search <query>" \
    "$rc|$(kb_stub_total)|$(head -n1 <<<"$out" | cut -c1-23)"
+
+# ---------------------------------------------------------------------------
+echo "== an unknown argument: the refusal names the verb and its options =="
+# _parsers <kbcard> — `<verb>|<function>` for every verb and field sub-verb whose parser refuses one.
+_parsers() {
+    local verb fn
+    while read -r verb fn; do
+        case "$fn" in _kbc_field_*) verb="field $verb" ;; esac
+        [[ "$(_fn_src "$1" "$fn")" != *'_kbc_unknown_arg '* ]] || echo "$verb|$fn"
+    done < <(sed -nE 's/^ +([a-z-]+)\) +((cmd|_kbc_field)_[a-z_]+) "\$@" ;;$/\1 \2/p' "$1")
+}
+# _option_gaps <kbcard> — every verb whose refusal names other options than its parser has arms for.
+# move has arms for --board and --to-board that only refuse, so they are not options it takes.
+_option_gaps() {
+    local verb fn parsed named msg
+    while IFS='|' read -r verb fn; do
+        # shellcheck disable=SC2086  # `field create` is two words
+        msg="$("$1" $verb --no-such-option 2>&1 >/dev/null)" || true
+        named="$(sed -nE "s/^kbcard: $verb takes: (.*) \(more: kbcard help ${verb%% *}\)\$/\1/p" <<<"$msg" | tr ' ' '\n' | LC_ALL=C sort)"
+        parsed="$(_flag_arms <(_fn_src "$1" "$fn"))"
+        [[ "$verb" != move ]] || parsed="$(grep -vxE -- '--board|--to-board' <<<"$parsed")"
+        [[ "$(head -n1 <<<"$msg")" == "kbcard: unknown arg '--no-such-option' for $verb" ]] || echo "$verb: not named"
+        LC_ALL=C comm -3 <(echo "$parsed") <(echo "$named") | tr -d '\t' | sed "s/^/$verb: /"
+    done < <(_parsers "$1")
+}
+eq "one place words the refusal" "1" "$(grep -c "echo \"kbcard: unknown arg '" "$BIN")"
+eq "control: the parsers read include a verb and a field sub-verb" "true true" \
+   "$(has_line 'move|cmd_move' "$(_parsers "$BIN")") $(has_line 'field create|_kbc_field_create' "$(_parsers "$BIN")")"
+eq "every refusal names its verb and exactly that verb's options" "" "$(_option_gaps "$BIN")"
+_rmut undocumented '/^#   kbcard archive /s/ \[--force\]//' mut
+eq "control: an option missing from the usage line is reported" "archive: --force" "$(_option_gaps "$mut")"
+_rmut wrongverb 's/_kbc_unknown_arg show /_kbc_unknown_arg comments /' mut
+eq "control: a parser that names another verb is reported" "true" "$(has 'show: not named' "$(_option_gaps "$mut")")"
+
+kbc show --task 505 --tsak 5
+eq "the whole message: rc 2, stdout empty, no request" "2||0|kbcard: unknown arg '--tsak' for show
+kbcard: show takes: --task (more: kbcard help show)" "$rc|$out|$(kb_stub_total)|$err"
+kbc show 505
+eq "a word that is not an option gets the same answer" "2|true" "$rc|$(has "unknown arg '505' for show" "$err")"
 
 _summary "kbcard-help-selftest"

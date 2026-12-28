@@ -91,8 +91,9 @@ The value-emitting tools never silently truncate a board read or emit a garbage 
 
 - **Help needs no board env, no token and no network.** It goes to stdout with `rc 0`. An unknown name is `rc 2`, and the message on stderr lists the verbs.
 - **`--help` or `-h` right after a flag that takes a value is that value**: `kbcard create-card --name "--help"` names the card `--help`. Anywhere else it asks for help, and the command does nothing else.
+- **An option a verb does not know is `rc 2`**, and the message on stderr names the verb and lists the options it takes, read from the same help text.
 
-All text lives in the header of `bin/kbcard`; `tests/kbcard-help-selftest.sh` reds when a verb has no line in the list, no text, or no longer exists.
+All text lives in the header of `bin/kbcard`; `tests/kbcard-help-selftest.sh` reds when a verb has no line in the list, no text, or no longer exists, and when its usage lines name other options than it parses.
 
 The other tools in the table above answer `--help` and `-h` too, with their header or a one-line usage. `next-dl --help` claims no number, and `board-snapshot --help` and `board-session-close --help` read no board.
 
