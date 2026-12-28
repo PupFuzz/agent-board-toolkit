@@ -1298,11 +1298,13 @@ eq "exact page_cap boundary → all 200 cards"     "200" "$(printf '%s' "$out" |
 
 # THE CONTROL: one card past the boundary must still be a genuine cap violation. The
 # confirmation is not a second, wider cap — it only forgives an EMPTY next page.
-_PAGES=( [1]="$full_cap" [2]='{"data":[{"id":0}]}' )     # one more card below the cursor
-rc=0; out="$(fetch_board_cards "https://api.example" tok 8 1 2>"$TMP/capplus1.err")" || rc=$?
+# Two pages before the cap, because one page alone reads the same joined or not.
+_PAGES=( [1]="$(jq -nc '{"data":[range(400;200;-1)|{id:.}]}')" [2]="$full_cap"
+         [3]='{"data":[{"id":0}]}' )                     # one more card below the cursor
+rc=0; out="$(fetch_board_cards "https://api.example" tok 8 2 2>"$TMP/capplus1.err")" || rc=$?
 eq "CONTROL: page_cap*200+1 → still rc 3"                "3"   "$rc"
-eq "CONTROL: …only the pre-cap 200 cards, not the extra one" "200" "$(printf '%s' "$out" | jq 'length')"
-grep -q "stopped paging at page cap=1" "$TMP/capplus1.err" && ok "CONTROL: …names the cap hit" || bad "missing cap-hit message"
+eq "CONTROL: …one array of the 400 pre-cap cards, not the extra one" "$(jq -nc '[range(400;0;-1)|{id:.}]')" "$out"
+grep -q "stopped paging at page cap=2" "$TMP/capplus1.err" && ok "CONTROL: …names the cap hit" || bad "missing cap-hit message"
 
 # ---------------------------------------------------------------------------
 echo "== fetch_board_cards: an unreadable 2xx is not an empty board (card#6594) =="

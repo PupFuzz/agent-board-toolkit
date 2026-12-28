@@ -2251,6 +2251,8 @@ _kb_walk_unkeyable() {
 # _kb_dedup_pages: the card arrays on stdin as ONE array, each id's first row, in first-seen order.
 # unique_by, not an object keyed by `tojson`: it compares ids as `==` does, so 5 and 5.0 are one id
 # and 5 and "5" are two. Below two rows no id is read, so a lone row passes whatever its type.
+# Every page on stdin must be an array. That is not checked here: a lone `{}` or `0` is not
+# deduplicated, it comes back as it is at rc 0.
 _kb_dedup_pages() {
     jq -c -s '(add // []) | if length < 2 then . else
         to_entries | unique_by(.value.id) | sort_by(.key) | map(.value) end' 2>/dev/null
