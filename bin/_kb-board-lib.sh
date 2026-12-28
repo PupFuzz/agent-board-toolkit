@@ -2253,14 +2253,61 @@ _kb_walk_unkeyable() {
     return 0
 }
 
-# _kb_dedup_pages: the card arrays on stdin as ONE array, each id's first row, in first-seen order.
+# _kb_page_facts [cursor]: everything the walk needs from one response body on stdin, in one parse.
+# With a card array: one line of four facts with `|` between them, then the array itself (compact).
+# The facts, in order:
+#   * the array's length;
+#   * "true" when every row's id is a number below [cursor], or there is no cursor;
+#   * the last row's id when the ids are numbers in strictly descending order, else empty;
+#   * meta.total when there is no cursor, else empty; may hold a `|`, never spans lines.
+# With no card array in it there is NO output, the one value a caller cannot mistake for data. When
+# jq fails the status is not 0 and the output may be cut short: the caller must drop it.
+#
+# `(inputs)?` keeps the JSON texts read before a parse error, so a complete object with other bytes
+# after it still counts. Several card arrays give several numbers as the length, which the
+# caller's arithmetic refuses.
+# An id is judged in its printed form (`tojson | fromjson`), the form the caller keeps: jq reads
+# `nan` as a number that is below everything, and prints it as null.
+_kb_page_facts() {
+    jq -n -r -c --argjson c "${1:-null}" '
+        def chomp: if endswith("\n") then .[:-1] | chomp else . end;
+        [(inputs)?] as $texts
+        | [$texts[] | .data? | arrays] as $arrays
+        | if ($arrays | length) == 0 then empty else
+            (try [$arrays[-1][].id | tojson | fromjson] catch null) as $ids
+            | ($ids != null and all($ids[]; type == "number")) as $numeric
+            | ([ ([$arrays[] | length | tostring] | join(" ")),
+                 ($c == null or ($numeric and all($ids[]; . < $c)) | tostring),
+                 (if $numeric and all(range(1; $ids | length); $ids[. - 1] > $ids[.])
+                  then $ids[-1] | tostring else "" end),
+                 (if $c == null
+                  then [$texts[] | (.meta.total // empty)? | tostring]
+                       | join("\n") | chomp | split("\n") | join(" ")
+                  else "" end)
+               ] | join("|")),
+              $arrays[]
+          end' 2>/dev/null
+}
+
+# _kb_cut_line <line-var> <text-var>: move the first line of <text-var> into <line-var>.
+# In the C locale, because bash is several times slower at this on a large string in a UTF-8 one; a
+# newline byte is never part of another character there, so the cut is the same.
+_kb_cut_line() {
+    local LC_ALL=C
+    local -n _kb_cut_to="$1" _kb_cut_from="$2"
+    _kb_cut_to="${_kb_cut_from%%$'\n'*}"
+    _kb_cut_from="${_kb_cut_from#*$'\n'}"
+}
+
+# _kb_dedup_pages [filter]: the card arrays on stdin as ONE array, each id's first row, in first-seen
+# order, passed through [filter] when one is given.
 # unique_by, not an object keyed by `tojson`: it compares ids as `==` does, so 5 and 5.0 are one id
 # and 5 and "5" are two. Below two rows no id is read, so a lone row passes whatever its type.
 # Every page on stdin must be an array. That is not checked here: a lone `{}` or `0` is not
 # deduplicated, it comes back as it is at rc 0.
 _kb_dedup_pages() {
     jq -c -s '(add // []) | if length < 2 then . else
-        to_entries | unique_by(.value.id) | sort_by(.key) | map(.value) end' 2>/dev/null
+        to_entries | unique_by(.value.id) | sort_by(.key) | map(.value) end | '"${1:-.}" 2>/dev/null
 }
 
 # fetch_board_cards <api> <token> <board_id> [page_cap] [query]: read the WHOLE board via
@@ -2396,6 +2443,7 @@ _kb_dedup_pages() {
 fetch_board_cards() {
     local api="$1" token="$2" board="$3" page_cap="${4:-50}" query="${5:-}"
     local pages="" page=1 resp data n total="" read_n out sum_n=0 qextra="" cursor="" idq=""
+    local fact in_window next_cursor page_total
     # The optional search term, encoded ONCE (it is the same on every page). Refused rather
     # than dropped when the encode yields nothing: an empty qextra is not a narrower read,
     # it is the whole board answered as the match set — the widest wrong answer available
@@ -2473,10 +2521,6 @@ fetch_board_cards() {
             [[ "$page" -eq 1 ]] && return 1
             return 2
         fi
-        # meta.total from PAGE 1 only: it is the census's denominator, the whole board (or
-        # match set) as the walk began. A keyed page's total counts only what is below its
-        # cursor.
-        [[ "$page" -eq 1 ]] && total="$(printf '%s' "$resp" | jq -r '.meta.total // empty' 2>/dev/null)"
         # A 2xx whose body carries no card ARRAY is a page that FAILED to read, not a
         # page that was empty — and `.data // []` could not tell the two apart. An HTML
         # 502 interstitial from a proxy, a truncated body, or a JSON error object all
@@ -2496,9 +2540,8 @@ fetch_board_cards() {
         # empty result is `{"data":[],"links":{…},"meta":{…,"total":0}}` at HTTP 200 —
         # `.data` is present and an array. So "`.data` exists AND is an array" separates
         # a read that returned nothing from a read that returned no answer, and keeps the
-        # empty board a rc-0 success. `empty`, not `// []`: on any jq fault the ONE thing
-        # this can print is nothing, which is the one value that cannot be mistaken for
-        # data (the kb_parse_resp rule above, applied to the whole-board read).
+        # empty board a rc-0 success. On any jq fault the answer is nothing, not `[]`
+        # (the kb_parse_resp rule above, applied to the whole-board read).
         #
         # The predicate applies to EVERY page; only the rc differs, because only the rc
         # the contract above already assigns differs. Page 1 unreadable = nothing of the
@@ -2530,7 +2573,12 @@ fetch_board_cards() {
         # residual is not — the mirror's zero-CARDS die catches it, and this function must
         # not adopt that predicate, for the reason just given. Closing it needs a membership
         # signal the envelope does not carry, not a stricter row count.
-        data="$(printf '%s' "$resp" | jq -c 'if (.data|type) == "array" then .data else empty end' 2>/dev/null)"
+        data="$(printf '%s' "$resp" | _kb_page_facts "$cursor")" || data=""
+        _kb_cut_line page_total data
+        for fact in n in_window next_cursor; do
+            printf -v "$fact" '%s' "${page_total%%|*}"
+            page_total="${page_total#*|}"
+        done
         if [[ -z "$data" ]]; then
             kb_xtrace_off _kbx; kb_mask_token resp_shown "$token" "$resp"; kb_xtrace_restore _kbx
             if [[ -n "${KB_FETCH_LOUD:-}" ]]; then
@@ -2554,13 +2602,15 @@ fetch_board_cards() {
         fi
         # The window check: a keyed page answered with a row at or above its cursor was not
         # narrowed by the `id<C` token, so it cannot be joined to the pages before it.
-        if [[ -n "$cursor" ]] && ! printf '%s' "$data" | jq -e --argjson c "$cursor" \
-                'all(.[]; (.id | type) == "number" and .id < $c)' >/dev/null 2>&1; then
+        if [[ "$in_window" != true ]]; then
             _kb_walk_unkeyable "$page" "$board" "$http" "$url_shown" \
                 "returned rows outside the requested id window (id<$cursor) — the server did not apply the walk's key"
             return 2
         fi
-        n="$(printf '%s' "$data" | jq 'length' 2>/dev/null)"
+        # meta.total from PAGE 1 only: it is the census's denominator, the whole board (or
+        # match set) as the walk began. A keyed page's total counts only what is below its
+        # cursor.
+        [[ "$page" -eq 1 ]] && total="$page_total"
         if [[ "$page" -gt "$page_cap" ]]; then
             # CAP CONFIRMATION (card#10626 review round 2): this page was fetched ONE PAST
             # the cap on purpose. A board of EXACTLY page_cap*200 cards ends on a FULL page
@@ -2586,9 +2636,7 @@ fetch_board_cards() {
         # The next cursor: this page's last id, usable only if the page is in strictly
         # descending id order — otherwise its last row is not its lowest and `id<` it would
         # skip rows.
-        cursor="$(printf '%s' "$data" | jq -r '[.[].id] as $a
-            | if all($a[]; type == "number") and all(range(1; $a | length); $a[. - 1] > $a[.])
-              then $a[-1] else empty end' 2>/dev/null)"
+        cursor="$next_cursor"
         if ! kb_is_uint "$cursor"; then
             _kb_walk_unkeyable "$page" "$board" "$http" "$url_shown" \
                 "is not in strictly descending id order, so its last row cannot key the next request"
@@ -2596,8 +2644,8 @@ fetch_board_cards() {
         fi
         page=$((page + 1))
     done
-    out="$(printf '%s\n' "$pages" | _kb_dedup_pages)"
-    read_n="$(printf '%s' "$out" | jq 'length' 2>/dev/null)"
+    out="$(printf '%s\n' "$pages" | _kb_dedup_pages 'length, .')"
+    _kb_cut_line read_n out
     # The census compares DISTINCT rows against page 1's meta.total, and any shortfall is rc 4.
     # It used to excuse a shortfall whose pre-dedup row sum reached the total as "duplicates
     # collapsed (page-boundary shift); read complete" — but the shift that delivers a row twice

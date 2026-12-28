@@ -925,21 +925,17 @@ finding with no owner is abandoned, not filed.
   changes nothing a caller can see **only if** each default is preserved exactly, and that is a
   per-site judgement rather than a sweep.
 - **`fetch_board_cards`'s internal body parses — and its co-vendored MIRROR's** (card#6426) — the
-  lib's own paginator reads `meta.total`, `.data`, and the page/dedup lengths straight off each
-  response with `jq … 2>/dev/null`, i.e. the primitive's shape written inline in the file that now
-  defines the primitive. Derived rather than recalled, and stated as a PROPERTY rather than a
-  count, because a count here is a restatement that the next edit to the function outdates without
-  saying so (card#10626 review round 2 corrected one that already had — the function gained two
-  `jq` calls and lost one between when this entry's "seven" was written and when it was checked
-  again): every `jq` invocation inside `fetch_board_cards` discards jq's own stderr. Re-derive
-  rather than trust that claim — a `jq` call's own redirect can sit on a continuation line (a
-  trailing `\`, or a `'…'` string left open across lines), so the recipe below prints each whole
-  statement, not just the line the `jq` keyword happens to be on, and is anchored on the function
-  name so it survives every edit around it:
+  lib's own paginator reads `meta.total`, `.data`, and the page/dedup lengths off each response
+  with `jq … 2>/dev/null` in its two helpers, `_kb_page_facts` and `_kb_dedup_pages`, i.e. the
+  primitive's shape written a second time in the file that now defines the primitive. The PROPERTY,
+  not a count: every `jq` invocation inside `fetch_board_cards` and those two helpers discards
+  jq's own stderr. Re-derive rather than trust that claim. A `jq` call's own redirect can sit many
+  lines below the `jq` keyword, so the recipe below prints both kinds of line, and it is anchored
+  on the function names so it survives every edit around them:
 
-      awk '/^fetch_board_cards\(\)/{f=1} f{print} f&&/^}/{exit}' bin/_kb-board-lib.sh | grep -v '^ *#' | grep -A2 'jq '
+      awk '/^(fetch_board_cards|_kb_page_facts|_kb_dedup_pages)\(\)/{f=1} f{print} /^}/{f=0}' bin/_kb-board-lib.sh | grep -v '^ *#' | grep 'jq \|2>/dev/null'
 
-  Read the discard on each printed block, not how many blocks there are.
+  Each printed `jq` must have its `2>/dev/null` on the same line or on the next one printed.
 
   This entry said "five" when it was first written, and that number had never been derived from the
   file. Left alone for a reason worth recording: `2>/dev/null` there suppresses the message but not
@@ -983,8 +979,10 @@ finding with no owner is abandoned, not filed.
   a file that sets `inherit_errexit`) — and the test to write is **NOT** one that "pins the caller
   shape": that would assert a property which is neither true today nor protective. Pin the
   BOUNDARY instead — a direct `fetch_board_cards` call under `set -euo pipefail`, against a 2xx
-  body that is not JSON, must not exit 5. That test is **red today** (it exits 5), which is exactly
-  what makes it a test of the migration rather than of the callers' habits.
+  body that is not JSON, must not exit 5. The table was measured before the page parse moved into
+  `_kb_page_facts`: that call is now refused at rc 1, and `tests/kb-board-lib-selftest.sh` pins it.
+  A direct call still exits 5 where `_kb_dedup_pages` faults, on a page of two rows or more with
+  one that is not an object.
 
   **The population predicate that found this one — "bins that source the lib" — structurally
   excludes the mirror, and the mirror is the bigger half.** `bin/promote-released-cards` is the
