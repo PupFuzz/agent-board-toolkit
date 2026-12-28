@@ -142,6 +142,7 @@
 # Usage: next-dl kanban|bridge|--board <name> [--peek] [--require-counter]
 #   --board: an arbitrary PM-project board.  --require-counter: exit 4 rather than
 #   degrade to the non-atomic offline scan (see card#7214 above).
+#   -h, --help: print this text; no number is claimed.
 #
 # Which board: the named project's own file — ~/.kanban-dev-board.env for kanban,
 # ~/.kanban-bridge-board.env for bridge, ~/.kanban-<name>-board.env for --board <name>.
@@ -175,6 +176,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --peek|--no-claim) peek=1 ;;
         --require-counter) require_counter=1 ;;
+        -h|--help) kb_print_header "$0"; exit ;;
         --board)   # FR-2: an arbitrary PM-project board, not just kanban|bridge
             # TWO refusals, deliberately not one condition. This was a single
             # `[[ -n "${1:-}" && -z "$project" ]]` doing two unrelated jobs: the left

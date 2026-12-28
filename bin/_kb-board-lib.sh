@@ -1093,6 +1093,11 @@ kb_mask_token() {
     printf -v "$1" '%s' "${_kbmt_out[@]}"
 }
 
+# kb_print_header <file>: print the comment block that opens a script, without its shebang: the
+# help text of a tool whose header is its manual. A tool that does not source this lib
+# carries the awk line itself.
+kb_print_header() { awk 'NR>1 { if (substr($0,1,1) == "#") print; else exit }' "$1"; }
+
 # kb_require_value <flag> <value>: returns 1 (with a diagnostic) unless a value-taking
 # option was given a non-empty value. Callers pass `"$1" "${2:-}"` from the arg loop.
 #
