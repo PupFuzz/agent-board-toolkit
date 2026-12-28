@@ -41,12 +41,10 @@ API="${KB_API:-}"
 # This bounds a REQUEST, not this script, and the gap is much wider than one cap:
 # the per-board fetch_board_cards PAGINATES, each page a separate capped curl, up
 # to SNAPSHOT_PAGE_CAP (25). So per board the ceiling is 25*5 (cards) + 5 (preload)
-# = 130s, not 5s — and the roster multiplies that. The harness's SessionStart
-# timeout, NOT this cap, is what actually bounds the hook, and a kill there
-# truncates the snapshot rather than degrading it — the one outcome worse than a
-# slow one. Typical run is ~4.9s of a 10s budget (a healthy board is one page):
-# card-4447 folded the snapshot + untriaged renders onto ONE fetch per board (was
-# two), returning ~2.4s of the old ~7.2s.
+# = 130s, not 5s — and boards past the first SNAPSHOT_MAX_PARALLEL wait for a
+# free place on top of that. The harness's SessionStart timeout, NOT this cap, is
+# what actually bounds the hook, and a kill there truncates the snapshot rather
+# than degrading it — the one outcome worse than a slow one.
 KB_CURL_MAX_TIME=5
 
 # The whole-board paginated read is the shared fetch_board_cards (lib): reading
@@ -131,9 +129,8 @@ board_unread() {  # $1 = label   $2 = reason ; reports on stdout AND fd 3
 # snap() and untriaged() were independent subshells that each sourced the env and
 # called fetch_board_cards for the SAME board — two full ~215KB pulls per board per
 # SessionStart (card-4447). Each curl spawn is a fresh TLS handshake, so the cost is
-# per-REQUEST; one fetch halves the API time. The parent streams stdout under the
-# snapshot header and buffers fd 3 for the untriaged header, so the two-section
-# output order is unchanged.
+# per-REQUEST; one fetch halves the API time. The caller prints stdout under the
+# snapshot header and holds fd 3 back for the untriaged header.
 #
 # EVERY arm that ends a board's pass without a card list reports on BOTH channels,
 # through board_unread ABOVE. It used to report ONCE, on stdout, and write nothing to
@@ -292,7 +289,7 @@ board_report() {  # $1 = board env file   $2 = label ;  snapshot → stdout, unt
     # surface so triage is never silently missed ("triaged is a separate signal
     # from the DL number"). A Won't-Do card is processed-to-completion (terminal),
     # so it is terminal here too. Reuses the SAME $data as the snapshot above —
-    # that reuse IS the card-4447 dedup. The parent buffers fd 3 and prints it under
+    # that reuse IS the card-4447 dedup. The parent holds fd 3 back and prints it under
     # the untriaged header, after every board's snapshot. /triage-cards clears them.
     printf '%s' "$data" | jq -r --arg label "$label" --arg floor "$floor" \
         --arg shipped "${KB_STAGE_SHIPPED_TO_DEV:-}" \
@@ -311,6 +308,55 @@ board_report() {  # $1 = board env file   $2 = label ;  snapshot → stdout, unt
       ' 2>/dev/null >&3 \
         || echo "⚠ ${label}: (untriaged list could not be rendered — parse error)" >&3
   )
+}
+
+# How many boards are read at the same time.
+SNAPSHOT_MAX_PARALLEL=4
+
+# board_start <i> — start board_report for roster entry <i> in the background, each of its
+# streams going to its own file: $snap_dir/<i>.out, .untri (fd 3) and .err.
+#
+# `set -m` puts the job in a process group of its own, so boards_stop can end the board's
+# curl and jq along with its shell. It is on only for the launch: a foreground command
+# started under it would leave this script's group too.
+#
+# The job's exit status says whether the files can be trusted. board_report answers 0 for
+# every outcome it reported itself; a job that was killed is non-zero, and the last write
+# makes it non-zero when the disk is full, where the report's own lines would be missing.
+board_start() {
+    local entry="${roster[$1]}" f="$snap_dir/$1"
+    set -m
+    { board_report "${entry%%$'\t'*}" "${entry#*$'\t'}" && echo ok >"$f.stored"; } \
+        </dev/null >"$f.out" 2>"$f.err" 3>"$f.untri" &
+    set +m
+    board_pid[$1]=$!
+}
+
+# board_finish <i> — wait for that board, then print its stderr and its in-flight section.
+board_finish() {
+    wait "${board_pid[$1]}"; board_rc[$1]=$?
+    cat "$snap_dir/$1.err" >&2
+    board_replay "$1" 3>/dev/null
+}
+
+# board_replay <i> — a finished board's two sections, on the streams board_report wrote them to
+# (stdout and fd 3), or the board_unread notice in place of a report that did not complete.
+board_replay() {
+    if [[ "${board_rc[$1]}" -eq 0 ]]; then
+        cat "$snap_dir/$1.out"
+        cat "$snap_dir/$1.untri" >&3
+    else
+        board_unread "${roster[$1]#*$'\t'}" "its report did not complete — exit status ${board_rc[$1]}"
+    fi
+}
+
+# boards_stop — the EXIT trap, which bash also runs when SIGTERM, SIGINT or SIGHUP ends this
+# script: end every board still being read, remove the files. SIGKILL runs no trap: the boards
+# being read then end by themselves, and the folder, which only its owner can open, stays.
+boards_stop() {
+    local pgid
+    for pgid in $(jobs -p); do kill -TERM -- "-$pgid" 2>/dev/null; done
+    rm -rf "$snap_dir"
 }
 
 # Run the snapshot only when executed directly, so tests/board-snapshot-selftest.sh
@@ -366,24 +412,30 @@ if [[ ${#roster[@]} -eq 0 ]]; then
     )
 fi
 
-# One fetch per board (card-4447): board_report renders the in-flight snapshot to
-# stdout and the untriaged list to fd 3. Buffer fd 3 to a temp file so the two
-# sections keep their order (all snapshots, then all untriaged) off a SINGLE fetch.
-untri_buf="$(mktemp 2>/dev/null || true)"
-[[ -n "$untri_buf" ]] && trap 'rm -f "$untri_buf" 2>/dev/null' EXIT
 echo "── Dev board snapshot — boards are the source of truth (memory is a cache) ──"
-for entry in "${roster[@]}"; do
-    if [[ -n "$untri_buf" ]]; then
-        board_report "${entry%%$'\t'*}" "${entry#*$'\t'}" 3>>"$untri_buf"
-    else
-        # mktemp failed (should never happen on a writable TMPDIR): interleave the
-        # untriaged lines into the snapshot section rather than lose them — still
-        # ONE fetch per board; only the two-section split degrades.
+untriaged_header="── Untriaged cards — triage is my responsibility; none may be silently missed ──"
+if snap_dir="$(mktemp -d 2>/dev/null)"; then
+    trap boards_stop EXIT
+    board_pid=() board_rc=()
+    # Boards are finished in roster order, each as soon as the ones before it are, so a kill
+    # at the SessionStart timeout keeps the boards already printed.
+    for i in "${!roster[@]}"; do
+        (( i < SNAPSHOT_MAX_PARALLEL )) || board_finish $((i - SNAPSHOT_MAX_PARALLEL))
+        board_start "$i"
+    done
+    for i in "${!roster[@]}"; do
+        [[ -n "${board_rc[$i]:-}" ]] || board_finish "$i"
+    done
+    echo "$untriaged_header"
+    for i in "${!roster[@]}"; do board_replay "$i" 3>&1 >/dev/null; done
+else
+    # No temp dir (TMPDIR missing or not writable): read the boards one at a time, with the
+    # untriaged lines among the snapshot's rather than lost.
+    for entry in "${roster[@]}"; do
         board_report "${entry%%$'\t'*}" "${entry#*$'\t'}" 3>&1
-    fi
-done
-echo "── Untriaged cards — triage is my responsibility; none may be silently missed ──"
-[[ -n "$untri_buf" ]] && cat "$untri_buf"
+    done
+    echo "$untriaged_header"
+fi
 
 # Runtime staleness (cards #4351/#4361/#4393): the pin/copies topology fails silently in
 # the worse direction — tools keep working, just older. --quiet prints nothing when
