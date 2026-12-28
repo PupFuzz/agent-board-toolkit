@@ -2557,7 +2557,7 @@ cmd_create_card() {
             --risk) kb_require_value "$1" "${2:-}" || return 2; risk="$2"; shift 2 ;;
             --not-duplicate-of) kb_require_value "$1" "${2:-}" || return 2; not_dup="$2"; shift 2 ;;
             --triaged) triaged=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg create-card "$1"; return 2 ;;
         esac
     done
     if [[ -n "$not_dup" ]] && ! kb_ere_match "$not_dup" '^[1-9][0-9]*(,[1-9][0-9]*)*$'; then
@@ -3171,7 +3171,7 @@ cmd_move() {
             --board)
                 echo "kbcard: --board is the GLOBAL flag and goes BEFORE the verb: kbcard --board <name> move --task <id> --column <column>" >&2
                 return 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg move "$1"; return 2 ;;
         esac
     done
     [[ -z "$task_ref" || -z "$column" ]] && { echo "kbcard: --task and --column required" >&2; return 2; }
@@ -3365,7 +3365,7 @@ cmd_reorder() {
             --down)        kb_require_value "$1" "${2:-}" || return 2; down="$2"; shift 2 ;;
             --within-tag)  kb_require_value "$1" "${2:-}" || return 2; within_tag="$2"; shift 2 ;;
             --push)        push=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg reorder "$1"; return 2 ;;
         esac
     done
     [[ -n "$ids_raw" || -n "$task_ref" ]] || {
@@ -3795,7 +3795,7 @@ cmd_move_board() {
             --swimlane) kb_require_value "$1" "${2:-}" || return 2; lane="$2"; shift 2 ;;
             --yes|-y) yes=1; shift ;;
             --dry-run) dry=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg move-board "$1"; return 2 ;;
         esac
     done
     [[ -z "$task_ref" || -z "$to_board" || -z "$column" ]] && { echo "kbcard: move-board requires --task, --to-board and --column" >&2; return 2; }
@@ -3971,7 +3971,7 @@ cmd_patch() {
             --steal) steal=1; shift ;;
             --triaged) triaged=1; shift ;;
             --keep-refs) keep_refs=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg patch "$1"; return 2 ;;
         esac
     done
     [[ -z "$task_ref" ]] && { echo "kbcard: --task required" >&2; return 2; }
@@ -4415,7 +4415,7 @@ cmd_list() {
             --column) kb_require_value "$1" "${2:-}" || return 2; column="$2"; shift 2 ;;
             --type) kb_require_value "$1" "${2:-}" || return 2; type="$2"; shift 2 ;;
             --swimlane) kb_require_value "$1" "${2:-}" || return 2; swimlane="$2"; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg list "$1"; return 2 ;;
         esac
     done
     # TaskSearch DSL doesn't expose workflow_stage_id / card_type_id / swimlane_id
@@ -4490,7 +4490,7 @@ cmd_owner_migrate() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --apply) apply=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg owner-migrate "$1"; return 2 ;;
         esac
     done
     # Only --apply sends anything through it, so a dry run is not refused for its absence.
@@ -4614,7 +4614,7 @@ cmd_link() {
             --from) kb_require_value "$1" "${2:-}" || return 2; from="$2"; shift 2 ;;
             --to) kb_require_value "$1" "${2:-}" || return 2; to="$2"; shift 2 ;;
             --relation) kb_require_value "$1" "${2:-}" || return 2; relation="$2"; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg link "$1"; return 2 ;;
         esac
     done
     [[ -z "$from" || -z "$to" || -z "$relation" ]] && { echo "kbcard: --from --to --relation required" >&2; return 2; }
@@ -4760,7 +4760,7 @@ cmd_unlink() {
             --from)     kb_require_value "$1" "${2:-}" || return 2; from_ref="$2"; shift 2 ;;
             --to)       kb_require_value "$1" "${2:-}" || return 2; to_ref="$2"; shift 2 ;;
             --relation) kb_require_value "$1" "${2:-}" || return 2; relation="$2"; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg unlink "$1"; return 2 ;;
         esac
     done
 
@@ -5097,7 +5097,7 @@ cmd_show() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --task) kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg show "$1"; return 2 ;;
         esac
     done
     local task resp data
@@ -5152,7 +5152,7 @@ cmd_comment() {
             --task) kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
             --content) kb_require_value "$1" "${2:-}" || return 2; content="$2"; shift 2 ;;
             --content-file) kb_require_value "$1" "${2:-}" || return 2; content_file="$2"; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg comment "$1"; return 2 ;;
         esac
     done
     [[ -z "$task_ref" ]] && { echo "kbcard: --task required" >&2; return 2; }
@@ -5260,7 +5260,7 @@ cmd_comments() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --task) kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg comments "$1"; return 2 ;;
         esac
     done
     [[ -z "$task_ref" ]] && { echo "kbcard: --task required" >&2; return 2; }
@@ -5361,7 +5361,7 @@ cmd_search() {
             --type) kb_require_value "$1" "${2:-}" || return 2; type="$2"; shift 2 ;;
             --brief) brief=1; shift ;;
             --count) count=1; shift ;;
-            -*) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            -*) _kbc_unknown_arg search "$1"; return 2 ;;
             *) kb_require_positional "$query" "$1" "<query>" || return 2; query="$1"; shift ;;
         esac
     done
@@ -5527,7 +5527,7 @@ cmd_archive() {
             --task) kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
             --dry-run) dry=1; shift ;;
             --force) force=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg archive "$1"; return 2 ;;
         esac
     done
     [[ -z "$task_ref" ]] && { echo "kbcard: --task required" >&2; return 2; }
@@ -5615,7 +5615,7 @@ cmd_delete() {
             --hard) hard=1; shift ;;
             --dry-run) dry=1; shift ;;
             --yes|-y) yes=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg delete "$1"; return 2 ;;
         esac
     done
     [[ -z "$task_ref" ]] && { echo "kbcard: --task required" >&2; return 2; }
@@ -5921,7 +5921,7 @@ _kbc_field_set_options() {
         case "$1" in
             --field)   kb_require_value "$1" "${2:-}" || return 2; field="$2"; shift 2 ;;
             --options) kb_require_value "$1" "${2:-}" || return 2; options="$2"; have_options=1; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg "field set-options" "$1"; return 2 ;;
         esac
     done
     [[ -z "$field" ]]        && { echo "kbcard: field set-options requires --field <name|id>" >&2; return 2; }
@@ -6176,7 +6176,7 @@ _kbc_field_create() {
             --label)   kb_require_value "$1" "${2:-}" || return 2; label="$2"; shift 2 ;;
             --type)    kb_require_value "$1" "${2:-}" || return 2; type="$2"; shift 2 ;;
             --options) kb_require_value "$1" "${2:-}" || return 2; options="$2"; have_options=1; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg "field create" "$1"; return 2 ;;
         esac
     done
     [[ -z "$key" ]]   && { echo "kbcard: field create requires --key <k>" >&2; return 2; }
@@ -6230,7 +6230,7 @@ _kbc_field_delete() {
         case "$1" in
             --field)         kb_require_value "$1" "${2:-}" || return 2; field="$2"; shift 2 ;;
             --orphan-values) orphan=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg "field delete" "$1"; return 2 ;;
         esac
     done
     [[ -z "$field" ]] && { echo "kbcard: field delete requires --field <name|id>" >&2; return 2; }
@@ -6774,7 +6774,7 @@ _kbc_field_retype() {
             --options)            kb_require_value "$1" "${2:-}" || return 2; options="$2"; have_options=1; shift 2 ;;
             --accept-ref-impact)  accept_ref=1; shift ;;
             --restamp-dl)         restamp_dl=1; shift ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg "field retype" "$1"; return 2 ;;
         esac
     done
     [[ -z "$field" ]] && { echo "kbcard: field retype requires --field <name|id>" >&2; return 2; }
@@ -7018,7 +7018,7 @@ cmd_title_check() {
         case "$1" in
             --name) kb_require_value "$1" "${2:-}" || return 2; name="$2"; shift 2 ;;
             --name-file) kb_require_value "$1" "${2:-}" || return 2; name_file="$2"; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg title-check "$1"; return 2 ;;
         esac
     done
     _kbc_text_arg name name title-check "$name" "$name_file" verbatim || return 2
@@ -7036,7 +7036,7 @@ cmd_description_check() {
         case "$1" in
             --description) kb_require_value "$1" "${2:-}" || return 2; desc="$2"; shift 2 ;;
             --description-file) kb_require_value "$1" "${2:-}" || return 2; desc_file="$2"; shift 2 ;;
-            *) echo "kbcard: unknown arg '$1'" >&2; return 2 ;;
+            *) _kbc_unknown_arg description-check "$1"; return 2 ;;
         esac
     done
     _kbc_text_arg desc description description-check "$desc" "$desc_file" verbatim || return 2
@@ -7066,6 +7066,31 @@ _kbc_help_section() {
                               marker = 1; next }
                             { marker = 0 }
         show                { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# _kbc_verb_options "<verb>"|"field <sub-verb>" — the options its usage lines in the header name, in
+# that order, on one line. A usage line starts `kbcard <verb>`, or continues one: far indented and
+# opening with an option. tests/kbcard-help-selftest.sh compares them with what the verb parses.
+_kbc_verb_options() {
+    _kbc_help_section "${1%% *}" | KBC_HELP_VERB="$1" awk '
+        BEGIN       { verb = "  kbcard " ENVIRON["KBC_HELP_VERB"] " " }
+        /^  kbcard / { mine = usage = (index($0 " ", verb) == 1) }
+        !/^  kbcard / { usage = mine && /^ +\[?--/ && match($0, /[^ ]/) > 10 }
+        usage {
+            while (match($0, /(^|[^A-Za-z0-9-])--?[a-z][a-z-]*/)) {
+                opt = substr($0, RSTART, RLENGTH); sub(/^[^-]/, "", opt)
+                if (!seen[opt]++) out = out " " opt
+                $0 = substr($0, RSTART + RLENGTH)
+            }
+        }
+        END { print substr(out, 2) }'
+}
+
+# _kbc_unknown_arg "<verb>"|"field <sub-verb>" <arg> — the refusal every verb's parser prints; the
+# caller returns 2. hooks/agent-dispatch-card-start matches the words `unknown arg '<arg>'`.
+_kbc_unknown_arg() {
+    echo "kbcard: unknown arg '$2' for $1" >&2
+    echo "kbcard: $1 takes: $(_kbc_verb_options "$1") (more: kbcard help ${1%% *})" >&2
 }
 
 # _kbc_help [<verb>|<topic>|all] — the short list with no argument, else the full text asked for.
