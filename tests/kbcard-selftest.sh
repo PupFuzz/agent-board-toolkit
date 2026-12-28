@@ -1380,12 +1380,12 @@ GUARDED_NOT_DRIVEN=(--board            # the global pre-verb flag; driven empty 
                                        # kb-positional-guard-selftest.sh, the only file with a
                                        # resolvable kbcard config
                     --content          # driven with an empty value at the comment verb, below
-                    --link-id --on     # driven empty at the unlink verb, below
+                    --link-id --on     # driven empty in kbcard-board-selftest.sh
                     --ids --placement --before-task --after-task --up --down --within-tag
-                                       # driven empty at the reorder verb, below (--task is
-                                       # DRIVEN_HERE via patch, and again at reorder)
+                                       # driven empty in kbcard-column-selftest.sh (--task is
+                                       # DRIVEN_HERE via patch, and again there)
                     --to-board --card-type
-                                       # driven empty at the move-board verb, below
+                                       # driven empty in kbcard-board-selftest.sh
                     --options          # driven empty in kbcard-field-selftest.sh
                     --content-file --description-file --name-file --block-reason-file
                     --field --from --to --relation --key --label
