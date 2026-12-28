@@ -8,7 +8,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
-- **card#15980** (#584) — **The toolkit's own test run takes less time in CI.** The two longest selftests are split into seven shorter files, each of the four parts of the run tests four files at a time instead of two, and the table that spreads the files over the parts has newer times. Every check is still there. `bash tests/_run-suite.sh` still runs all of them, on your machine too. No tool changes.
+- **card#15980** (#584) — **The toolkit's own test run is spread more evenly in CI, so that it ends sooner.** The two longest selftests are split into seven shorter files, each of the four parts of the run tests four files at a time instead of two, and the table that spreads the files over the parts has newer times. Every check is still there. `bash tests/_run-suite.sh` still runs all of them, on your machine too. No tool changes.
 
 ### Fixed
 
