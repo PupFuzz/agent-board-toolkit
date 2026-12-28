@@ -259,7 +259,6 @@ DISPOSITIONED=(
   "bin/board-session-close:p|SAME OUTCOME — readlink -f with an explicit '|| printf' identity fallback; emptiness was already refused at the command -v above."
   "bin/board-session-close:main|SAME OUTCOME — a sibling checkout that cannot be resolved and one that does not exist both mean 'that is not the fix'."
   "bin/board-session-close:pr_key|SAME OUTCOME — the empty branch NAMES the unreadable remote and keeps the repo in the section rather than de-duplicating it away."
-  "bin/board-snapshot:untri_buf|SAME OUTCOME — mktemp is a WRITE, not a read; the empty branch interleaves the untriaged lines instead of losing them, and says so."
   "bin/board-stats:page|SAME OUTCOME — empty sets err='changelog page N is not the shape this tool reads' and breaks; the transport failure above is its own captured branch."
   "bin/board-stats:obj|SAME OUTCOME — empty emits a stub object carrying the board identity and an explicit failure string, so no board is ever dropped from the report."
   "bin/board-stats:(top)():envelope|SAME OUTCOME — the default is _BS_BREACH_JQ's '(.data // null)', which is immediately CLASSIFIED: anything but an object whose columns/swimlanes/cells are all arrays emits nothing, and _bs_wip_breaches turns that empty into error 'the response is not the shape this tool reads' with breaches null. A measured preview with nothing at limit is an object of three empty arrays, which is non-empty, so no unreadable body reads as 'nothing at limit'."
