@@ -1100,6 +1100,39 @@ eq "clean two-page read → 201 cards"           "201" "$(printf '%s' "$out" | j
 [[ -s "$TMP/clean.err" ]] && bad "clean read must be silent on stderr" || ok "clean read silent"
 
 # ---------------------------------------------------------------------------
+echo "== _kb_dedup_pages: each id's first row, in first-seen order =="
+# The reference states the rule directly and compares every pair of rows; the lib must answer
+# byte for byte what it answers, stdout and rc both.
+_dd_ref() {
+    jq -c -s '(add // []) | reduce .[] as $c ([]; if any(.[]; .id == $c.id) then . else . + [$c] end)' 2>/dev/null
+}
+_dd_case() { # <label> <pages> <expected stdout>
+    local ref got ref_rc=0 got_rc=0
+    ref="$(printf '%s\n' "$2" | _dd_ref)" || ref_rc=$?
+    got="$(printf '%s\n' "$2" | _kb_dedup_pages)" || got_rc=$?
+    eq "$1" "$3" "$got"
+    eq "$1 — as the reference" "$ref_rc|$ref" "$got_rc|$got"
+}
+# Ids run 9, "5", 5, 2, so sorting by id would reorder them; `n` says which row survived.
+_DD_P1='[{"id":9,"n":1},{"id":"5","n":2},{"id":5,"n":3},{"id":9,"n":4}]'
+_DD_P2='[{"id":5,"n":5},{"id":2,"n":6},{"id":"5","n":7},{"id":9,"n":8}]'
+_dd_case "duplicates across pages, 5 beside \"5\"" "$_DD_P1"$'\n'"$_DD_P2" \
+    '[{"id":9,"n":1},{"id":"5","n":2},{"id":5,"n":3},{"id":2,"n":6}]'
+_dd_case "a null id and a missing one are one id, \"null\" is another" \
+    '[{"id":"null","n":1},{"n":2}]'$'\n''[{"id":null,"n":3},{"id":1,"n":4}]' \
+    '[{"id":"null","n":1},{"n":2},{"id":1,"n":4}]'
+_dd_case "5 and 5.0 are one id"  '[{"id":5,"n":1},{"id":5.0,"n":2}]' '[{"id":5,"n":1}]'
+_dd_case "an empty page"         '[]'            '[]'
+_dd_case "no pages"              ''              '[]'
+_dd_case "a lone non-object row" '[5]'           '[5]'
+_dd_case "a non-object row beside a card faults, with nothing on stdout" '[5,{"id":1}]' ''
+# The same rule through the whole read.
+_PAGES=( [1]="{\"data\":$_DD_P1,\"meta\":{\"total\":3}}" )
+rc=0; out="$(fetch_board_cards "https://api.example" tok 8)" || rc=$?
+eq "through fetch_board_cards → rc 0 and the reference's bytes" \
+   "0|$(printf '%s\n' "$_DD_P1" | _dd_ref)" "$rc|$out"
+
+# ---------------------------------------------------------------------------
 echo "== fetch_board_cards: a card DISPLACED across a page boundary mid-walk (card#10626) =="
 # The board changes BETWEEN the page requests of one walk. Under offset paging (`page=N` over the
 # server's id-DESCENDING order) a row leaving the set moves every later row back one place, so the
@@ -1265,11 +1298,13 @@ eq "exact page_cap boundary → all 200 cards"     "200" "$(printf '%s' "$out" |
 
 # THE CONTROL: one card past the boundary must still be a genuine cap violation. The
 # confirmation is not a second, wider cap — it only forgives an EMPTY next page.
-_PAGES=( [1]="$full_cap" [2]='{"data":[{"id":0}]}' )     # one more card below the cursor
-rc=0; out="$(fetch_board_cards "https://api.example" tok 8 1 2>"$TMP/capplus1.err")" || rc=$?
+# Two pages before the cap, because one page alone reads the same joined or not.
+_PAGES=( [1]="$(jq -nc '{"data":[range(400;200;-1)|{id:.}]}')" [2]="$full_cap"
+         [3]='{"data":[{"id":0}]}' )                     # one more card below the cursor
+rc=0; out="$(fetch_board_cards "https://api.example" tok 8 2 2>"$TMP/capplus1.err")" || rc=$?
 eq "CONTROL: page_cap*200+1 → still rc 3"                "3"   "$rc"
-eq "CONTROL: …only the pre-cap 200 cards, not the extra one" "200" "$(printf '%s' "$out" | jq 'length')"
-grep -q "stopped paging at page cap=1" "$TMP/capplus1.err" && ok "CONTROL: …names the cap hit" || bad "missing cap-hit message"
+eq "CONTROL: …one array of the 400 pre-cap cards, not the extra one" "$(jq -nc '[range(400;0;-1)|{id:.}]')" "$out"
+grep -q "stopped paging at page cap=2" "$TMP/capplus1.err" && ok "CONTROL: …names the cap hit" || bad "missing cap-hit message"
 
 # ---------------------------------------------------------------------------
 echo "== fetch_board_cards: an unreadable 2xx is not an empty board (card#6594) =="
