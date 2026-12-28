@@ -57,6 +57,14 @@ refused "symlink to the same bytes" "'good/a.sh' is a symlink"
 echo One > good/a.sh; echo Two > good/sub/b.txt
 refused "two files changed are both reported" "'good/sub/b.txt' does not match" 2
 
+mkdir failing; printf '#!/bin/sh\nexit 1\n' > failing/sha256sum; chmod +x failing/sha256sum
+real_path="$PATH"; PATH="$TMP/failing:$PATH"
+check good/PIN
+PATH="$real_path"
+eq "no checksum can be computed: rc 1" 1 "$RC"
+eq "…the first file is named" true "$(has "cannot compute the checksum of 'good/a.sh'" "$OUT")"
+eq "…and so is the next one" true "$(has "cannot compute the checksum of 'good/sub/b.txt'" "$OUT")"
+
 echo "== the PIN =="
 rm good/PIN
 refused "PIN missing" "PIN 'good/PIN' is missing"

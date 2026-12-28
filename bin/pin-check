@@ -8,7 +8,8 @@
 #   # a comment (empty lines are allowed too)
 #   version 1.2.3                                exactly one
 #   sha256  <64 lowercase hex digits>  <path>    one or more; `sha256sum <path>` prints the digest
-# The path is relative to the PIN's directory, stays inside it, and holds no whitespace.
+# The path is relative to the PIN's directory, holds no whitespace and no `..`, and names a file, not
+# a symlink. A symlinked parent directory is followed, and the bytes found there are compared.
 #
 # Not caught: a PIN that is itself out of date (it is not compared with the original), a change that
 # edits a file and its `sha256` line together (the diff shows it), a file that no line names.
@@ -38,10 +39,10 @@ check_file() {
     fail "$where: '$file' is a symlink, not a copy"
   elif [ ! -f "$file" ]; then
     fail "$where: '$file' is missing or not a regular file"
-  else
-    actual="$(sha256sum < "$file")"
-    actual="${actual%% *}"
-    [ "$actual" = "$recorded" ] || fail "$where: '$file' does not match: recorded $recorded, found $actual"
+  elif ! actual="$(sha256sum < "$file")"; then
+    fail "$where: cannot compute the checksum of '$file'"
+  elif [ "${actual%% *}" != "$recorded" ]; then
+    fail "$where: '$file' does not match: recorded $recorded, found ${actual%% *}"
   fi
 }
 

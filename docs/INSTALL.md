@@ -724,7 +724,10 @@ Consume `pin-check` via the [`pin-check/`](../pin-check/action.yml) composite ac
 ```yaml
 name: Shared files
 on:
-  pull_request:   # NO `paths:` filter: one that stops matching makes this check absent, not red.
+  pull_request:
+    # NO `paths:` filter: one that stops matching makes this check absent, not red.
+    # `edited` is the only event that a change of the base branch fires.
+    types: [opened, edited, reopened, synchronize]
 permissions:
   contents: read
 jobs:
@@ -740,7 +743,7 @@ jobs:
 
 List every `PIN` by name. They are not searched for, so that deleting one fails the check. **To update a copied file,** copy the new version over it, then replace the `version` line and the file's `sha256` line (`sha256sum <file>` prints the digest) in the same change.
 
-**Vendoring instead (§6b)?** Vendor `bin/pin-check` alone and run it as `pin-check <PIN>...` from the repository root.
+**Vendoring instead (§6b)?** Vendor `bin/pin-check` alone and run it as `bin/pin-check <PIN>...` from the repository root.
 
 ## Worked example (host install, primary board named `dev`)
 

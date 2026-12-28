@@ -1,8 +1,10 @@
 name: Shared files
 
-# No `paths:` filter: a filter that stops matching makes the check absent, not red.
+# No `paths:` filter: a filter that stops matching makes the check absent, not red. `edited` is the
+# only event that a change of the base branch fires.
 on:
   pull_request:
+    types: [opened, edited, reopened, synchronize]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
