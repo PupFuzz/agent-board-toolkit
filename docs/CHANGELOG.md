@@ -8,7 +8,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
-- **card#15959** — ⚠ **Exit status changed: `kbcard` answers `--help`, `-h` and `help`, and without arguments it prints a short list instead of its whole manual.** Those three used to fail with `unknown command`, `kbcard <verb> --help` failed with `unknown arg`, and `kbcard` alone printed 1,103 lines.
+- **card#15959** (#578) — ⚠ **Exit status changed: `kbcard` answers `--help`, `-h` and `help`, and without arguments it prints a short list instead of its whole manual.** Those three used to fail with `unknown command`, `kbcard <verb> --help` failed with `unknown arg`, and `kbcard` alone printed 1,103 lines.
   - **New:** `kbcard help <verb>` and `kbcard <verb> --help` (or `-h`) print the text that the manual has for that verb. `kbcard help common`, `exit-codes` and `debug` print the text that belongs to no single verb. `kbcard help all` prints everything that `kbcard` alone used to print.
   - **Exit status, `kbcard`:** these help requests are now `rc 0` with the text on stdout; they were `rc 2`. `kbcard` without arguments is still `rc 0`, and now also on a machine without a board env, a token or a network, where it was `rc 2`. `kbcard help <unknown name>` is `rc 2`.
   - **`kbcard --board <name>` without a verb still checks the board:** when the board env or the token file is not readable it is `rc 2`, as before. Otherwise it now prints the short list.
