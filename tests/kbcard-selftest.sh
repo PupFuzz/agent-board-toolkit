@@ -1278,16 +1278,14 @@ eq "sibling: --dl 0 was ALREADY refused"           "2" "$rc"
 echo "-- both verbs refuse it, and the refusal costs NO request --"
 _REF_LOG="$(mktemp)"
 trap 'rm -f "$_REF_LOG"' EXIT
-# GET answers the external-id search with a resolvable row and the card read (writing one half of a
-# pr / issue number–URL pair reads the card's other half before writing — card#9837, card#9846)
-# with a card whose pr_url names PR 178, so a valid --pr 178 alone is neither a divergence nor a
-# bare pr_number (DL-429); every other method echoes its request body. The log is what turns
-# "no request" into a measurement.
+# GET answers the card read (writing one half of a pr / issue number–URL pair reads the card's other
+# half before writing — card#9837, card#9846) with a card whose pr_url names PR 178, so a valid
+# --pr 178 alone is neither a divergence nor a bare pr_number (DL-429); every other method echoes
+# its request body. The log is what turns "no request" into a measurement.
 kb_api() {
     printf '%s\n' "$1" >> "$_REF_LOG"
-    case "$1 $2" in
-        "GET /tasks/search.json"*) printf '{"data":[{"id":99}]}' ;;
-        GET*) printf '{"data":{"id":99,"payload":{"pr_url":"https://github.com/acme/widget/pull/178"}}}' ;;
+    case "$1" in
+        GET) printf '{"data":{"id":99,"payload":{"pr_url":"https://github.com/acme/widget/pull/178"}}}' ;;
         *) printf '%s' "$3" ;;
     esac
 }

@@ -2357,11 +2357,10 @@ _kb_dedup_pages() {
 # an unbalanced quote in it cannot swallow that token. Omitted or empty rebuilds the historic
 # page-1 URL byte for byte, which is what leaves the whole-board calls — eight of the nine in
 # bin/ — untouched.
-#   * The term is percent-encoded as ONE value (jq's @uri — the spelling kbcard's external-id
-#     lookup already uses), so a space, `&` or `#` in it adds no query parameter and retargets
-#     nothing. A caller's own `board_id=` token does not REPLACE this function's: each
-#     structured token adds its own constraint, so the two are ANDed (read at the server's
-#     QueryParser::applyStructuredFilter, 2026-08-18).
+#   * The term is percent-encoded as ONE value (jq's @uri), so a space, `&` or `#` in it adds no
+#     query parameter and retargets nothing. A caller's own `board_id=` token does not REPLACE
+#     this function's: each structured token adds its own constraint, so the two are ANDed (read
+#     at the server's QueryParser::applyStructuredFilter, 2026-08-18).
 #   * WHAT THE TERM MEANS IS THE SERVER'S RULE, not this function's — it neither parses nor
 #     validates it, and does not know which tokens were understood.
 #   * AN EMPTY OR WHITESPACE-ONLY TERM IS THE CALLER'S TO REFUSE. It is not narrowing: the
