@@ -483,7 +483,7 @@ BSC_DISPOSED=(
 
     # ── A DIFFERENT SUBJECT that happens to share the nouns: a custom FIELD definition narrowing
     #    under cards that carry a value for it.
-    "bin/kbcard::even while a card references the dropped value::e21fcfdb8bb3"
+    "bin/kbcard::even while a card references the dropped value::fc99a399332b"
 
     # ── AN ASSERTION ABOUT A MESSAGE, not a statement of the rule. `_c9918` asserts that a refusal
     #    states NO attribution consequence — the opposite of making one.

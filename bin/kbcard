@@ -193,11 +193,11 @@
 #     text. Because the write is no longer stage-only, it needs the token's `task.update` and a
 #     kanban that knows `add_tags`; a refusal is rc 1 with the card NOT moved. After the move's
 #     echo: a re-read without the tag is rc 1 HARD FAILURE, a re-read of the tag that cannot be
-#     made is rc 3. Once the tag is read back the rc is 0: a reason comment that did not post, or
-#     whose own read-back failed, is a WARNING naming the command that posts it, never the rc. A
-#     401/403 names the `task.update` need and warns against retrying without --partial (which
-#     would land the card finished and unmarked). `patch` takes it too. Remove the
-#     marker with `patch --remove-tags terminal:partial`. Rules: README.md § The terminal:partial
+#     made is rc 3. Once the tag is read back the rc is 0: a reason comment that did not post is a
+#     WARNING naming the command that posts it, and one that may have been posted is a WARNING that
+#     says to look for it on the card first; neither changes the rc. A 401/403 names the
+#     `task.update` need and warns against retrying without --partial (which would land the card
+#     finished and unmarked). `patch` takes it too. Remove the marker with `patch --remove-tags terminal:partial`. Rules: README.md § The terminal:partial
 #     marker.
 # @verb reorder  rank cards within one column
 #   kbcard reorder --ids "CARD-NUMBER[,CARD-NUMBER...]" --placement top|bottom
@@ -1062,9 +1062,10 @@
 #     could read as "done" carries the census scope with it, unconditionally. Those
 #     cards are never read and never written here, and un-archiving one puts a
 #     non-canonical value back into the live set.
-#     Seven outcomes are reported as the seven different boards they are —
-#     canonicalized · already canonical · PATCH failed (the write did not complete, so
-#     never counted as verified AND never claimed unwritten) · read back different ·
+#     Eight outcomes are reported as the different boards they are —
+#     canonicalized · already canonical · PATCH refused (nothing written) · PATCH
+#     unverified (no answer, or a server error, so never counted as verified AND never
+#     claimed unwritten; rc 3 when nothing else went wrong) · read back different ·
 #     verification read could not observe it (UNKNOWN state) · not a DL number at all ·
 #     outside this pass's census (the remainder above). Requires --to string.
 #
@@ -1074,9 +1075,10 @@
 #      write verb below confirms on a surface the caller can go and read for itself, and a
 #      success LINE says which surface and what it showed. A 2xx is not this: the status is
 #      the server saying it accepted the request, never the board saying it holds the result.
-#   1  NOT APPLIED, and KNOWN — the request was refused (the status and the server's own
-#      message say why), or the read-back is a MEASUREMENT and it says the mutation did not
-#      take. The second spelling is reported as HARD FAILURE and quotes what the board holds.
+#   1  NOT APPLIED, and KNOWN — the request was refused with a 4xx (the status and the server's
+#      own message say why), a read the write depends on failed so nothing was sent, or the
+#      read-back is a MEASUREMENT and it says the mutation did not take. That last one is
+#      reported as HARD FAILURE and quotes what the board holds.
 #      ⚠ SOME HARD FAILUREs REACH rc 1 ON A THIRD STATE, and they are named rather than folded
 #      in: `reorder` HARD FAILs when the board's read-back MEASURES the cards as ranked SOMEWHERE
 #      OTHER than where the call asked, and `move-board` when the card re-reads ON the target
@@ -1090,11 +1092,14 @@
 #      before the first request, so a typo'd flag costs no traffic; the post-read exceptions are
 #      named below (and --component / --risk, whose check is against the board's own option
 #      sets, refuse at rc 2 after that one field read).
-#   3  UNVERIFIED WRITE — the request WAS SENT and its outcome could NOT be read: the
-#      confirming read did not complete, was refused (401/403 — a card this token cannot read
-#      is not a card that is gone), or answered a 2xx nothing could be read out of. Nothing
-#      here says the write landed and nothing says it did not. RE-READ before acting either
-#      way; a retry is safe only where the verb is idempotent.
+#   3  UNVERIFIED WRITE — whether the write was saved is NOT KNOWN. Either no answer to it came
+#      back, or the board answered with a server error (5xx): both can follow a change that was
+#      saved. Or the confirming read did not complete, was refused (401/403 — a card this token
+#      cannot read is not a card that is gone), or answered a 2xx nothing could be read out of.
+#      RE-READ before acting either way; a retry is safe only where the verb is idempotent.
+#      No connection to the board at all ends here too, because this tool does not tell that
+#      from an answer lost on the way back; the `curl failed` line above it gives the reason.
+#      `move-board` re-reads the card after a lost answer and reports what it finds.
 #      This is a THIRD outcome, not a rename of rc 1: every state that was rc 1 and is still
 #      KNOWN is still rc 1. A caller that today treats "non-zero" as failure keeps working and
 #      merely loses the distinction; one that must not act on an unconfirmed write tests for 3.
@@ -2616,7 +2621,8 @@ cmd_create_card() {
     # of birthing the card on a lane) without changing every other create's echo shape.
     local resp out
     printf '%s' "$_KBC_DERIVED_NOTE" >&2
-    resp="$(kb_stage_write POST "/tasks.json" "$body")" || return 1
+    resp="$(_kbc_write create-card "on board $KB_BOARD_ID" "If it was saved, sending it again creates a second card." \
+        kb_stage_write POST "/tasks.json" "$body")" || return $?
     out="$(_kbc_write_echo create-card "on board $KB_BOARD_ID" "$resp" \
         "${swimlane:+swimlane_id: (.swimlane_id // null)}" "$stage")" || return $?
     printf '%s\n' "$out"
@@ -2696,9 +2702,10 @@ _kbc_partial_current_guard() {
 #   rc 3  the tag's re-read produced no measurement (no comment is posted either)
 # THE COMMENT NEVER CHANGES THE RC, by ruling, on _kbc_owner_after_move's precedent: once the tag is
 # confirmed the card is marked and a release sweep holds it, which is what the caller asked for. A
-# comment refused, or one whose own read-back could not be made (cmd_comment's rc 1 / rc 3), prints
-# a WARNING naming the exact command that posts it, and the rc stays 0. So rc 1 means only "not
-# marked", and rc 3 only "whether it is marked is unknown".
+# comment known not to be on the card (cmd_comment's rc 1) prints a WARNING naming the exact command
+# that posts it; one that may be there (its rc 3) prints a WARNING that says to look first, because
+# posting it again would make a second one. The rc stays 0 for both. So rc 1 means only "not marked",
+# and rc 3 only "whether it is marked is unknown".
 # Every line goes to stderr: stdout is the verb's write echo, which a consumer parses.
 _kbc_partial_after_write() {
     local verb="$1" task="$2" reason="$3" crc=0 cid pred
@@ -2715,7 +2722,12 @@ _kbc_partial_after_write() {
     local content="$KB_PARTIAL_TAG — $reason" ccrc=0
     cid="$(cmd_comment --task "$task" --content "$content")" || ccrc=$?
     if [[ "$ccrc" -ne 0 ]]; then
-        echo "kbcard: WARNING — $verb on task $task: the card IS marked $KB_PARTIAL_TAG (read back above) and a release sweep will hold it, but the reason comment was NOT posted, or its post could not be confirmed (cause above). This exit code is the write's, not the comment's. Post the reason with: kbcard ${board_name:+--board $(printf '%q' "$board_name") }comment --task $task --content $(printf '%q' "$content")" >&2
+        local kbc="kbcard ${board_name:+--board $(printf '%q' "$board_name") }" state="was NOT posted" lead="Post the reason with"
+        if [[ "$ccrc" -eq "$KBC_RC_UNVERIFIED" ]]; then
+            state="may or may not have been posted"
+            lead="Look for the reason first with: ${kbc}comments --task $task — and only if it is missing, post it with"
+        fi
+        echo "kbcard: WARNING — $verb on task $task: the card IS marked $KB_PARTIAL_TAG (read back above) and a release sweep will hold it, but the reason comment $state (cause above). This exit code is the write's, not the comment's. $lead: ${kbc}comment --task $task --content $(printf '%q' "$content")" >&2
         return 0
     fi
     echo "kbcard: $verb on task $task: the reason is on the card as comment $cid" >&2
@@ -2740,10 +2752,10 @@ _kbc_partial_after_write() {
 #   THE WRITE IS THE LIB'S kb_stage_write, which renders a refusal as the status plus the server's
 #   own token-masked explanation (card#9777); _kbc_write_fault then adds the install diagnosis.
 #
-# Response on stdout, kb_api's rc returned unchanged, so both callers' existing arms are intact.
+# Response on stdout, _kbc_write's rc returned unchanged.
 _kbc_stage_patch() {
     local verb="$1" task="$2" body="$3" rc=0
-    kb_stage_write PATCH "/tasks/$task.json" "$body" || {
+    _kbc_write "$verb" "on task $task" "" kb_stage_write PATCH "/tasks/$task.json" "$body" || {
         rc=$?
         _kbc_write_fault "$verb" "$task" "$body" "${KB_HTTP:-}"
         return "$rc"
@@ -3218,7 +3230,7 @@ cmd_move() {
     # when the serializer sent it, and this verb has never emitted it. Same refusal, its own
     # field set — widening a verb's stdout is a change to what its consumers parse.
     local resp echo_out
-    resp="$(_kbc_stage_patch move "$task" "$body")" || return 1
+    resp="$(_kbc_stage_patch move "$task" "$body")" || return $?
     echo_out="$(kb_parse_resp "$resp" '.data | {id, name, workflow_stage_id}')"
     [[ -n "$echo_out" ]] || _kbc_unverified move "on task $task" || return $?
     # The whole point of this verb is the stage, so the stage is what it checks. Same owner as
@@ -3486,17 +3498,7 @@ cmd_reorder() {
     fi
 
     local resp ranked meta
-    # ⚠ A TRANSPORT FAILURE IS REPORTED HERE AS rc 1 — "NOT APPLIED, and KNOWN" — AND IT IS
-    # NEITHER. kb_api answers $KB_API_RC_TRANSPORT (its own header: "NOT rc 1 — nothing was read
-    # here") when the request never completed, and a --max-time cut or a reset AFTER the server
-    # committed leaves the column ranked while this line says the mutation did not take; by this
-    # file's own ladder that is the rc 3 case. ⛔ IT IS A CLASS, NOT THIS VERB'S: the identical
-    # `|| return 1` sits on every other mutating kb_api call site in this file, so the fix is one
-    # shared idiom and not six hand-edits (canon #5/#7) — re-derive the set with
-    # `command grep -n 'kb_api\(_status\(_var [^ ]* [^ ]*\)\?\)\? \(POST\|PUT\|PATCH\|DELETE\)' bin/kbcard` rather than
-    # trusting a count here. `reorder` is idempotent under retry, which is why it is NAMED here
-    # and left level with its siblings rather than silently diverging from them.
-    resp="$(kb_api PUT "/tasks/reorder.json" "$body")" || return 1
+    resp="$(_kbc_write reorder "on ids $ids_csv" "" kb_api PUT "/tasks/reorder.json" "$body")" || return $?
     # `select(type == "array")` on the near side of any default, per the rule the tag read
     # learned the hard way: a `.data` that is not a list must reach the UNVERIFIED arm, not be
     # folded into an empty one that reads as "the server ranked nothing".
@@ -3837,14 +3839,11 @@ cmd_move_board() {
     fi
 
     local prc=0 lead="the POST answered 2xx"
-    kb_stage_write POST "/tasks/$task/move-board.json" "$body" >/dev/null || prc=$?
-    if [[ "$prc" -eq "$KB_API_RC_TRANSPORT" ]]; then
-        lead="the POST did not complete (no HTTP status came back)"
-    elif [[ "$prc" -ne 0 && "${KB_HTTP:-}" == 5* ]]; then
-        # A 5xx is the server failing, not the server refusing: it may have reparented the card
-        # before it failed, so like a POST that never completed it is not "not applied" — the
-        # re-read below says what the board holds.
-        lead="the POST answered HTTP $KB_HTTP"
+    _kbc_send kb_stage_write POST "/tasks/$task/move-board.json" "$body" >/dev/null || prc=$?
+    if [[ "$prc" -eq "$KBC_RC_UNVERIFIED" ]]; then
+        # The board may have moved the card before the answer was lost: the re-read below says
+        # what it holds.
+        lead="the POST $KBC_WRITE_FAULT"
     elif [[ "$prc" -ne 0 ]]; then
         local tokn _kbmb_y
         kb_xtrace_off _kbmb_y
@@ -4181,7 +4180,7 @@ cmd_patch() {
     [[ -n "$decline_note" ]] && echo "$decline_note" >&2
     printf '%s' "$derived_note" >&2
     local resp
-    resp="$(_kbc_stage_patch patch "$task" "$body")" || return 1
+    resp="$(_kbc_stage_patch patch "$task" "$body")" || return $?
     # $stage is empty unless --column was passed, and an absent flag makes no claim to check.
     _kbc_write_echo patch "on task $task" "$resp" "$echo_extra" "$stage" "$cleared_json" || return $?
     [[ -n "$partial" ]] || return 0
@@ -4521,10 +4520,9 @@ cmd_owner_migrate() {
                 outcome=assigned-since-scan
                 echo "kbcard: owner-migrate: card $id skipped — it was assigned to kanban user $cur after the scan, and an assignee is never overwritten here" >&2
             else
-                kb_api_status_var http body PATCH "/tasks/$id.json" "$(jq -cn --argjson u "$uid" '{assigned_user_id: $u}')"
-                if [[ "$http" == 000 ]]; then
+                if ! _kbc_send kb_api_status_var http body PATCH "/tasks/$id.json" "$(jq -cn --argjson u "$uid" '{assigned_user_id: $u}')"; then
                     outcome=unverified
-                    echo "kbcard: owner-migrate: card $id assignment UNVERIFIED — the write did not complete (no HTTP status came back), so whether it landed is UNKNOWN" >&2
+                    echo "kbcard: owner-migrate: card $id assignment UNVERIFIED — the write $KBC_WRITE_FAULT, so whether it landed is UNKNOWN" >&2
                 elif [[ "$http" != 2* ]]; then
                     outcome=refused
                     echo "kbcard: owner-migrate: card $id NOT assigned — $(kb_render_refusal_var "$http" body)" >&2
@@ -4586,7 +4584,8 @@ cmd_link() {
     t="$(resolve_task "$to")" || return 2
     body="$(jq -n --argjson from "$f" --argjson to "$t" --arg rel "$relation" '{from_task_id: $from, to_task_id: $to, relation_type: $rel}')"
     local resp link
-    resp="$(kb_api POST "/task_links.json" "$body")" || return 1
+    resp="$(_kbc_write link "$from→$to" "If it was saved, card $f shows the link (kbcard show --task $f)." \
+        kb_api POST "/task_links.json" "$body")" || return $?
     link="$(kb_parse_resp "$resp" '.data')"
     [[ -n "$link" ]] || _kbc_unverified link "$from→$to" || return $?
 
@@ -4839,21 +4838,25 @@ cmd_unlink() {
     # at either end, a link the server does not know, a request that never left — and kb_api
     # collapses every one of them to rc 1 with KB_HTTP stranded in a subshell.
     # A 204 and a policy 403 both routinely carry no body at all; $errbody is "" then.
-    local http errbody
-    kb_api_status_var http errbody DELETE "/task_links/$link_id.json"
+    local http errbody wrc=0
+    _kbc_write unlink "of link $link_id" "Re-read card $from_id and card $to_end." \
+        kb_api_status_var http errbody DELETE "/task_links/$link_id.json" || wrc=$?
     # Quoted to stderr below, so masked first (card#9777): the DELETE sent $KB_TOKEN in its
     # Authorization header, and a server echoing request headers hands it back in this body.
     local _kbx; kb_xtrace_off _kbx; kb_mask_token errbody "${KB_TOKEN:-}" "$errbody"; kb_xtrace_restore _kbx
+    if [[ "$wrc" -ne 0 ]]; then
+        # With no HTTP status, $errbody is the reason curl failed.
+        [[ -z "$errbody" ]] || echo "kbcard:   $([[ "$http" == 000 ]] && echo "curl failed" || echo "server said"): $errbody" >&2
+        return "$wrc"
+    fi
     case "$http" in
         2*) : ;;
-        000) echo "kbcard: unlink: the DELETE of link $link_id DID NOT COMPLETE — no HTTP status came back at all, so whether the server received it is UNKNOWN. Re-read card $witness before retrying; nothing here claims an outcome in either direction." >&2
-             return 1 ;;
         401|403) echo "kbcard: unlink: the server REFUSED the DELETE of link $link_id (HTTP $http — POLICY, not a transport or address problem). A link is deletable only while BOTH ends' boards are writable: a read-only or trashed board at either end refuses, which is the mirror of what refuses the create. The link is UNCHANGED." >&2
              [[ -n "$errbody" ]] && echo "kbcard:   server said: $errbody" >&2
              return 1 ;;
         404) echo "kbcard: unlink: the server does not know link $link_id (HTTP 404) although card $witness listed it on the read just above — nothing was deleted." >&2
              return 1 ;;
-        *) echo "kbcard: unlink: the DELETE of link $link_id failed (HTTP $http). Whether anything was removed is UNKNOWN — re-read card $from_id and card $to_end before retrying." >&2
+        *) echo "kbcard: unlink: the server refused the DELETE of link $link_id (HTTP $http) — nothing was removed." >&2
            [[ -n "$errbody" ]] && echo "kbcard:   server said: $errbody" >&2
            return 1 ;;
     esac
@@ -4918,10 +4921,9 @@ cmd_unlink() {
 #   rc 1  NOT APPLIED — KNOWN: the request was refused, or the read-back is a measurement and
 #                       it says the mutation did not take (the HARD FAILURE arm).
 #   rc 2  bad invocation — nothing was sent.
-#   rc 3  UNVERIFIED  — the request WAS SENT and its outcome could not be read. Nothing here
-#                       says it landed and nothing says it did not; re-read before acting on
-#                       either reading. This is NOT a widening of rc 1: every state that used
-#                       to be rc 1 and IS still known stays rc 1.
+#   rc 3  UNVERIFIED  — the request went out and nothing here says it landed and nothing says it
+#                       did not: its own answer was lost (_kbc_send) or the read-back measured
+#                       nothing. Re-read before acting on either reading.
 #
 # ⛔ THE VALUE IS THE LIB'S, NOT A SECOND CONSTANT (card#10029). `_kb-board-lib.sh` defines
 # `KB_RC_UNVERIFIED` for the read-back primitive it now owns (`kb_confirm_card`, hoisted out of
@@ -4937,15 +4939,48 @@ cmd_unlink() {
 KBC_RC_UNVERIFIED="$KB_RC_UNVERIFIED"
 
 # _kbc_unverified <verb> <subject> [detail]: the ONE owner of the unverified-write report.
-# Every "the write returned success but nothing could be read back" arm in this file routes
-# through it, so the vocabulary and the rc are decided once. Seven hand-written copies of this
-# sentence is what let one of them drift into a plausible-looking success in the first place.
-# Always returns $KBC_RC_UNVERIFIED, and the caller propagates it — an arm that swallowed it
-# into rc 1 would be re-asserting the very thing the arm exists to refuse to assert.
+# Every arm in this file that cannot say whether its write was saved routes through it, so the
+# vocabulary and the rc are decided once. Always returns $KBC_RC_UNVERIFIED, and the caller
+# propagates it — an arm that swallowed it into rc 1 would be re-asserting the very thing the arm
+# exists to refuse to assert.
 _kbc_unverified() {
     local verb="$1" subject="$2" detail="${3:-}"
-    echo "kbcard: $verb $subject: the write was SENT and its outcome could NOT be read back — UNVERIFIED WRITE (rc $KBC_RC_UNVERIFIED). Nothing here says it landed and nothing says it did not; re-read before acting.${detail:+ $detail}" >&2
+    echo "kbcard: $verb $subject: whether the write was saved is NOT KNOWN — UNVERIFIED WRITE (rc $KBC_RC_UNVERIFIED). Nothing here says it landed and nothing says it did not; re-read before acting.${detail:+ $detail}" >&2
     return "$KBC_RC_UNVERIFIED"
+}
+
+# _kbc_send <sender> <args…>: the ONE door every request in this file that changes the board goes
+# through. <sender> is the lib function that sends it — kb_api, kb_stage_write or
+# kb_api_status_var — with its own arguments, stdout and rc, plus one ruling: when no answer came
+# back, or the board answered 5xx, the write may have been saved, so the rc is $KBC_RC_UNVERIFIED
+# and KBC_WRITE_FAULT says which, to read as "the request <fault>". Every other failure keeps the
+# sender's rc. Call it directly to rule on a lost answer yourself; _kbc_write reports it.
+# The locals are prefixed because kb_api_status_var sets variables of the caller by name.
+_kbc_send() {
+    local _kbs_rc=0 _kbs_http
+    KBC_WRITE_FAULT=""
+    "$@" || _kbs_rc=$?
+    if [[ "$1" == kb_api_status_var ]]; then _kbs_http="${!2}"
+    elif [[ "$_kbs_rc" -eq 0 ]]; then return 0
+    else _kbs_http="${KB_HTTP:-}"; fi
+    case "$_kbs_http" in
+        000) KBC_WRITE_FAULT="did not complete (no HTTP status came back)" ;;
+        5*)  KBC_WRITE_FAULT="answered HTTP $_kbs_http" ;;
+        *)   return "$_kbs_rc" ;;
+    esac
+    return "$KBC_RC_UNVERIFIED"
+}
+
+# _kbc_write <verb> <subject> <detail> <sender> <args…>: _kbc_send, with the unverified report made
+# when the answer was lost. <detail> is what the verb adds to that report, or "". The caller
+# propagates the rc.
+_kbc_write() {
+    local _kbw_verb="$1" _kbw_subject="$2" _kbw_detail="$3" _kbw_rc=0
+    shift 3
+    _kbc_send "$@" || _kbw_rc=$?
+    [[ "$_kbw_rc" -ne "$KBC_RC_UNVERIFIED" ]] \
+        || _kbc_unverified "$_kbw_verb" "$_kbw_subject" "The request $KBC_WRITE_FAULT.${_kbw_detail:+ $_kbw_detail}" || true
+    return "$_kbw_rc"
 }
 
 # The card read-back — kb_card_witness (the post-write state as ONE object) and kb_confirm_card
@@ -4980,8 +5015,8 @@ _kbc_unverified() {
 # write verbs project the echo through this one filter, so both meet an unreadable 2xx here —
 # and a refusal written at each call site would be the same four lines twice, i.e. the shape
 # card#6426 exists to stop. <verb> and <subject> are what a shared owner cannot know: the
-# diagnostic still names the verb the caller typed. Returns 1 with that diagnostic and no
-# stdout; the caller propagates it (rc 1 is what a failed write already returns there).
+# diagnostic still names the verb the caller typed. No stdout and rc $KBC_RC_UNVERIFIED when the
+# echo cannot be read, rc 1 when it names another stage; the caller propagates it.
 _kbc_write_echo() {
     local verb="$1" subject="$2" resp="$3" extra="${4:-}" expect_stage="${5:-}" cleared="${6:-[]}" out
     out="$(kb_parse_resp "$resp" --argjson cleared "$cleared" ".data | {id, name, workflow_stage_id${extra:+, $extra}} + (if (\$cleared | length) > 0 then {payload: (reduce \$cleared[] as \$k ((.payload // {}); .[\$k] = .[\$k]))} elif has(\"payload\") then {payload} else {} end)")"
@@ -5127,7 +5162,8 @@ cmd_comment() {
     local task body resp cid
     task="$(resolve_task "$task_ref")" || return 2
     body="$(jq -nc --arg c "$text" '{content: $c}')"
-    resp="$(kb_api POST "/tasks/$task/comments.json" "$body")" || return 1
+    resp="$(_kbc_write comment "on task $task" "If it was saved, sending it again posts it twice: look with kbcard comments --task $task." \
+        kb_api POST "/tasks/$task/comments.json" "$body")" || return $?
     # kb_api has already decided success on the status class (and printed the status + error
     # body on a failure). What is left is the WRITE VERIFICATION, and the echoed id is the only
     # confirmation this verb reads (never a card timestamp), so a success carrying no echoed
@@ -5540,14 +5576,15 @@ cmd_archive() {
         fi
     fi
 
-    kb_api PATCH "/tasks/$task.json" '{"_action":"archive"}' >/dev/null \
-        || { echo "kbcard: archive failed for task $task" >&2; return 1; }
+    local rc=0
+    _kbc_write archive "on task $task" "" kb_api PATCH "/tasks/$task.json" '{"_action":"archive"}' >/dev/null || rc=$?
+    [[ "$rc" -ne 1 ]] || echo "kbcard: archive failed for task $task" >&2
+    [[ "$rc" -eq 0 ]] || return "$rc"
 
     # The PATCH's status is the server saying it accepted the request; `archived_at` on a
     # re-read is the card being off the board. This verb's whole claim — "off-board, live row,
     # DL ref kept" — is a claim about a state, so it is made from a read of that state.
     local w _kbx
-    local rc=0
     kb_xtrace_off _kbx; w="$(kb_confirm_card "$task" '.state == "present" and .card.archived_at != null')" || rc=$?; kb_xtrace_restore _kbx
     if [[ "$rc" -eq "$KBC_RC_UNVERIFIED" ]]; then
         _kbc_unverified archive "on task $task" "Whether card $task is off the board is UNKNOWN; re-read it before deciding whether to re-run."
@@ -5605,15 +5642,17 @@ cmd_delete() {
         [[ "$ans" == [yY] ]] || { echo "kbcard: aborted — task $task left live (not deleted)"; return 0; }
     fi
 
-    kb_api PATCH "/tasks/$task.json" '{"_action":"delete"}' >/dev/null \
-        || { echo "kbcard: soft-delete failed for task $task" >&2; return 1; }
+    local rc=0
+    _kbc_write delete "on task $task" "${hard:+NO force-delete was sent.}" \
+        kb_api PATCH "/tasks/$task.json" '{"_action":"delete"}' >/dev/null || rc=$?
+    [[ "$rc" -ne 1 ]] || echo "kbcard: soft-delete failed for task $task" >&2
+    [[ "$rc" -eq 0 ]] || return "$rc"
 
     # THE SOFT LEG'S READ-BACK — and under --hard it is also the force-delete's PRECONDITION,
     # which is why it is not skipped there to save a request: force-delete 422s unless the card
     # is already trashed, so a soft leg this run could not confirm is not a leg to send an
     # IRREVERSIBLE request behind.
     local w _kbx
-    local rc=0
     kb_xtrace_off _kbx; w="$(kb_confirm_card "$task" '.state == "present" and .card.deleted_at != null')" || rc=$?; kb_xtrace_restore _kbx
     if [[ "$rc" -eq "$KBC_RC_UNVERIFIED" ]]; then
         _kbc_unverified delete "on task $task" "Whether task $task is in the trash is UNKNOWN.${hard:+ NO force-delete was sent: this tool does not send an irreversible request behind a precondition it could not read. Re-read the card, then re-run --hard.}"
@@ -5635,14 +5674,15 @@ cmd_delete() {
         echo "kbcard: task $task soft-deleted (recoverable within the retention window; DL ref RETAINED — use --hard to release it) — re-read after the PATCH and deleted_at is stamped"
         return 0
     fi
-    kb_api POST "/tasks/$task/force-delete.json" '' >/dev/null \
-        || { echo "kbcard: force-delete failed for task $task (needs task.delete / admin). The card is now SOFT-DELETED (in the trash, recoverable) — retry --hard with an admin token, or restore it." >&2; return 1; }
+    _kbc_write "delete --hard" "on task $task" "The card was in the trash before it; do NOT treat the DL ref as released until the card is gone from there too." \
+        kb_api POST "/tasks/$task/force-delete.json" '' >/dev/null || rc=$?
+    [[ "$rc" -ne 1 ]] || echo "kbcard: force-delete failed for task $task (needs task.delete / admin). The card is now SOFT-DELETED (in the trash, recoverable) — retry --hard with an admin token, or restore it." >&2
+    [[ "$rc" -eq 0 ]] || return "$rc"
 
     # THE READ-BACK THIS WHOLE SECTION EXISTS FOR. A false success here does not stop at one
     # bad print: it tells the operator the DL ref is RELEASED, and that release is an input to
     # the next DL mint (docs/DL-COUNTER-RECOVERY.md § Why it strands), so the wrong answer
     # propagates into the numbering. The 204 is the server saying it acted; it is not the purge.
-    rc=0
     kb_xtrace_off _kbx; w="$(kb_confirm_card "$task" '.state == "absent"')" || rc=$?; kb_xtrace_restore _kbx
     if [[ "$rc" -eq "$KBC_RC_UNVERIFIED" ]]; then
         _kbc_unverified "delete --hard" "on task $task" "Do NOT treat the DL ref as released on the strength of the 204: a release that did not happen is the input to the next DL mint, so the wrong answer would propagate into the numbering rather than stopping here."
@@ -5936,12 +5976,7 @@ _kbc_field_set_options() {
     # value-only entries; the server defaults each label to its value.
     local body result
     body="$(jq -nc --argjson vals "$desired" '{options: ($vals | map({value: .}))}')"
-    # Propagate a write failure EXPLICITLY (not via set -e — suppressed in a `||`/`if`
-    # caller); kb_api already surfaced the HTTP status + error body on stderr, so a
-    # failed reconcile never prints the success echo below.
-    if ! result="$(kb_api PATCH "/custom_fields/$fid.json" "$body")"; then
-        return 1
-    fi
+    result="$(_kbc_write "field set-options" "'$fkey'" "" kb_api PATCH "/custom_fields/$fid.json" "$body")" || return $?
     local row
     row="$(kb_parse_resp "$result" "$_KBC_FIELD_JQ .data | kbc_field_row")"
     [[ -n "$row" ]] || _kbc_unverified "field set-options" "'$fkey'" "The reconcile PATCH answered 2xx; which option set the board now holds is UNKNOWN." || return $?
@@ -5998,7 +6033,8 @@ _kbc_field_create_call() {
     else
         body="$(jq -nc --arg k "$key" --arg l "$label" --arg t "$type" '{key: $k, label: $l, type: $t}')"
     fi
-    resp="$(kb_api POST "/boards/$KB_BOARD_ID/custom_fields.json" "$body")" || return 1
+    resp="$(_kbc_write "field create" "'$key'" "If it was saved, 'field list' shows it." \
+        kb_api POST "/boards/$KB_BOARD_ID/custom_fields.json" "$body")" || return $?
     # A 2xx whose body is not JSON at all (a proxy's HTML, a truncated read) fails the
     # parse; that is the SAME "success with no confirmed id" state as a JSON body with
     # no id, so it falls into the arm below rather than dying at jq's raw parse error.
@@ -6038,16 +6074,16 @@ _kbc_field_create_call() {
 # together before printing would be describing a board it never read.
 #
 #   1 — the DELETE itself was refused. The definition stands; the board is INTACT.
-#   3 — the DELETE returned 2xx and the confirming re-read failed. The definition is
-#       gone as far as anything can tell (a 2xx is the server saying it acted), the
-#       index is purged and the values are orphaned. Assume it LANDED, unverified —
-#       a caller that reports this as "nothing happened" is describing a board that
-#       does not exist and hiding the one state that needs finishing.
+#   3 — nobody read the board: the DELETE's own answer was lost (_kbc_send), or it was a 2xx
+#       and the confirming re-read failed. After a 2xx, assume it LANDED: the definition is
+#       gone, the index is purged and the values are orphaned. A caller that reports this rc as
+#       "nothing happened" hides the one state that needs finishing.
 #   4 — the DELETE returned 2xx and the field is STILL defined. Board intact, but a
 #       create on that live key would 422 on the duplicate.
 _kbc_field_delete_call() {
     local fid="$1" fkey="$2" fields
-    kb_api DELETE "/custom_fields/$fid.json" >/dev/null || return 1
+    _kbc_write "field delete" "'$fkey'" "'field list' shows whether it is still defined." \
+        kb_api DELETE "/custom_fields/$fid.json" >/dev/null || return $?
     fields="$(_kbc_fetch_fields)" || {
         echo "kbcard: field '$fkey' DELETE returned success but the board's field set could not be re-read — the delete is UNVERIFIED (treat it as LANDED: the server reported success)" >&2
         return 3
@@ -6222,8 +6258,7 @@ _kbc_field_delete() {
 
     # The primitive already distinguishes three boards; this used to collapse all three to
     # rc 1, which reads as "the delete did not happen" and is FALSE for one of them. Its rc 3
-    # is a 2xx whose confirming re-read failed — the definition is gone as far as anything can
-    # tell — and that is the UNVERIFIED outcome, not a failure. rc 1 (the DELETE was refused,
+    # is a delete nobody could confirm, and that is the UNVERIFIED outcome, not a failure. rc 1 (the DELETE was refused,
     # board INTACT) and rc 4 (2xx and the field is STILL defined) are both KNOWN, so both stay
     # rc 1. The primitive has already said which in its own words.
     local drc=0
@@ -6247,7 +6282,8 @@ _kbc_field_delete() {
 # DELETED rather than kept in step: this verb holds no opinion the server holds.
 #
 # _kbc_field_change_type_call <http-var> <body-var> <field-id> <body>: the ONE POST site for the
-# conversion route, answering in the caller's two variables as kb_api_status_var does.
+# conversion route, answering in the caller's two variables as kb_api_status_var does; the rc is
+# _kbc_send's.
 #
 # kb_api_status_var, not kb_api, for two reasons that are both load-bearing:
 #   * FIVE statuses are five different boards — 200 converted · 412 the type moved
@@ -6259,62 +6295,13 @@ _kbc_field_delete() {
 #     second call has to acknowledge), and kb_api sends an error body to stderr,
 #     where no caller can capture it.
 _kbc_field_change_type_call() {
-    kb_api_status_var "$1" "$2" POST "/custom_fields/$3/change-type.json" "$4"
-}
-
-# _kbc_unfinished_write_note <re-run-sentence>: the ONE wording for a write whose
-# TRANSPORT never completed, printed as the tail of the caller's own sentence.
-#
-# It exists because "nothing was written" is not a readable outcome here. kb_api_status
-# maps EVERY non-zero curl exit to "000" and kb_api answers $KB_API_RC_TRANSPORT for all of
-# them alike — including exit 28 (--max-time, which KB_CURL_MAX_TIME turns on for every
-# request this lib makes) and a connection reset mid-response, where the server may already
-# have COMMITTED the transaction. The lib's own header states exactly that and names this bin
-# as one of the writers it applies to. So a run that meets this state has read no answer
-# at all, and the two sentences it can honestly say are: this is UNKNOWN, and its caller
-# can name a way to resolve it — a re-run where one is idempotent, and otherwise the read
-# that says WHICH re-run resolves it (see the owner below). Both call sites — the conversion's 000 arm and the
-# restamp pass's failed PATCH — make the same claim about the same transport, so they
-# make it in one place: a second spelling would drift into "nothing was written" again on
-# whichever side was edited last.
-#
-# WHAT IT NO LONGER OWNS, and why. It used to print `Re-run this exact command:` itself
-# and take only the clause after it. That directive is NOT invariant across its callers:
-# on the conversion path a command carrying --options is refused (422) once the
-# conversion has landed, so "this exact command" is the wrong command to name — see
-# _kbc_field_conversion_rerun_note, which owns that whole sentence for both arms that
-# print it. This owner states the UNKNOWN half, and the caller hands in the re-run
-# sentence its own path can honestly make.
-#
-# ⚠ THE UNKNOWN HALF IS NOT TRUE OF EVERY CALLER. It holds on the conversion's 000 arm,
-# which read no answer at all. It does NOT hold on the restamp pass's failed-PATCH
-# bucket: that bucket is filled by `kb_api PATCH … || patch_failed+=(…)`, a BARE `||` that
-# catches every non-zero rc alike — so a card whose PATCH the server REFUSED (403/404/422/
-# 500, with that status already on stderr from kb_api itself absent KB_API_QUIET) is still
-# told here that the request did not complete.
-#
-# THE PRIMITIVE NO LONGER MERGES THE TWO — this caller does (card#6680). kb_api now answers
-# 1 when the server ANSWERED non-2xx and $KB_API_RC_TRANSPORT when the request did not
-# complete, so the bucket above CAN be split (capture the rc, and the answered-non-2xx side
-# gets a sentence naming the status instead of this one). That split changes what this pass
-# REPORTS to an operator about a WRITE it may or may not have landed, so it is not made in
-# the same change as the primitive; it is recorded on card#6680. What changed here is only
-# that the obstacle is no longer the lib's contract.
-#
-# THE ONE CALL SITE THAT DID MOVE with the primitive is board-stats' changelog window, and
-# the difference is why: that arm was already PRINTING a status, and printing a fabricated
-# one — `HTTP 000` read off the global across a `$( … )` on every failure, transport or not,
-# with kb_api's own status line suppressed. Its reads are all GETs, so no write-ambiguity
-# sentence had to be re-decided; it stopped stating a false fact rather than started stating
-# a new one.
-_kbc_unfinished_write_note() {
-    printf '%s' "the request did not complete, so this run CANNOT say whether it landed — a write the server already committed answers a timed-out or reset connection exactly as one that never arrived does. $1"
+    _kbc_send kb_api_status_var "$1" "$2" POST "/custom_fields/$3/change-type.json" "$4"
 }
 
 # _kbc_field_conversion_rerun_note <have-options> <restamp-dl> <landed-known> <from> <to>:
 # the ONE sentence naming the re-run that resolves a conversion this run could not read
 # the outcome of — the 000 transport arm and the 2xx whose body nothing could be read out
-# of, which are the two arms that tell the operator to run the command again.
+# of, which are the two arms that tell the operator to run the command again. The 000 arm also takes a 5xx.
 #
 # WHY IT IS CONDITIONAL ON --options. CustomFieldMutator::typeGates calls
 # assertOptionsMatchTarget BEFORE the `$from === $toType` no-op short-circuit, and that
@@ -6418,7 +6405,7 @@ _kbc_field_change_type_report() {
         # an EMPTY <landed-known> and gets the read-then-branch sentence, against the types
         # this request was made with. The restamp pass is not named here on either branch —
         # this arm reports a response and holds no opinion about a pass only a 2xx reaches.
-        000) echo "kbcard: the conversion request FAILED in transport (curl) — $(_kbc_unfinished_write_note "$(_kbc_field_conversion_rerun_note "$have_options" "" "" "$from" "$to")")" >&2 ;;
+        000|5*) _kbc_unverified "field retype" "'$fkey'" "The conversion request $KBC_WRITE_FAULT. $(_kbc_field_conversion_rerun_note "$have_options" "" "" "$from" "$to")" || true ;;
         422)
             # THREE 422 SHAPES, not two, and the third is why this is a three-way and not
             # the server's own two-way. The conversion's own refusals both carry `meta`
@@ -6506,13 +6493,6 @@ _kbc_field_change_type_report() {
 # and on the server's no-op path nothing is scanned at all, so the count it reports is
 # not a measurement of anything. Hence this note is UNCONDITIONAL on those lines.
 #
-# It is deliberately NOT folded into _kbc_unfinished_write_note. That owner says one
-# specific thing — a WRITE whose transport never completed cannot be reported as landed
-# or as not-landed — and its two call sites are transport failures. This says something
-# about a POPULATION, on runs where every write this pass made completed and was
-# verified. One owner per claim; sharing them would put census prose on the conversion's
-# 000 arm, which never runs a census.
-#
 # The population fact ITSELF is _kbc_field_census_population_note's, embedded above: it
 # is the same fact the census line prints on every run of both write verbs, and a second
 # spelling of it here is how one of them would end up qualified and the other not. What
@@ -6571,16 +6551,15 @@ _kbc_field_rerun_note() {
 # exactly the divergent implementation that makes two stored forms of one key, i.e.
 # the defect this pass exists to repair.
 #
-# SEVEN OUTCOMES, reported as the seven different boards they are, because "verified"
+# EIGHT OUTCOMES, reported as the different boards they are, because "verified"
 # is a claim about a card that only some of them support:
 #   canonicalized      — written, then RE-READ and confirmed on the authoritative GET.
 #   already canonical  — the census (an authoritative board read) already shows the
 #                        canonical form, so no write is issued at all. This is what
 #                        makes re-running the whole command cost zero writes.
-#   PATCH failed       — the write did not complete, so the card is NOT verifiable and
-#                        is never counted as verified (the pass-1 defect this must never
-#                        re-mint) — and equally not reportable as untouched: see
-#                        _kbc_unfinished_write_note, whose transport this shares.
+#   PATCH refused      — the server answered non-2xx below 500, so nothing was written.
+#   PATCH unverified   — its answer was lost (_kbc_send), so the card is neither counted as
+#                        verified nor reported as untouched.
 #   read back different— written, and the re-read disagrees: an observed state.
 #   unverifiable read  — the verification GET failed, or 2xx'd with a body no value
 #                        could be read out of. This run observed NOTHING about the
@@ -6615,8 +6594,8 @@ _kbc_field_rerun_note() {
 # (_kbc_field_conversion_rerun_note). Change either half of that — the flag's --to
 # string guard, or the server's option rules — and these lines need that owner too.
 _kbc_field_restamp_dl() {
-    local fkey="$1" n_conv="${2:-}" scanned="${3:-}" rows len i tid stored shown canon want body resp got unseen=0
-    local -a done_ids=() already=() patch_failed=() mismatch=() unread=() notdl=()
+    local fkey="$1" n_conv="${2:-}" scanned="${3:-}" rows len i tid stored shown canon want body resp got unseen=0 wrc
+    local -a done_ids=() already=() patch_failed=() lost=() mismatch=() unread=() notdl=()
     rows="$(_kbc_field_populated "$fkey")" || {
         echo "kbcard: ⚠ the conversion LANDED, but --restamp-dl did NOT run: the board read above did not return a complete card list, and a canonicalization pass over a partial board leaves an unknown remainder. No card was rewritten. Re-run this exact command once the board reads whole — the conversion half is then a server-side no-op." >&2
         return 1
@@ -6671,7 +6650,12 @@ _kbc_field_restamp_dl() {
         body="$(jq -nc --arg k "$fkey" --arg v "$canon" '{payload: {($k): $v}}')"
         # The v3 payload PATCH merges per-key, so writing this one key leaves every
         # other payload key on the card alone.
-        kb_api PATCH "/tasks/$tid.json" "$body" >/dev/null || { patch_failed+=("$tid"); continue; }
+        wrc=0; _kbc_send kb_api PATCH "/tasks/$tid.json" "$body" >/dev/null || wrc=$?
+        case "$wrc" in
+            0) ;;
+            "$KBC_RC_UNVERIFIED") lost+=("$tid"); continue ;;
+            *) patch_failed+=("$tid"); continue ;;
+        esac
         # VERIFY on the authoritative GET, never on the PATCH's own echo. Both sides
         # are jq -c ENCODINGS, so the JSON type rides in the compare.
         resp="$(kb_api GET "/tasks/$tid.json")" || { unread+=("$tid"); continue; }
@@ -6698,17 +6682,20 @@ _kbc_field_restamp_dl() {
     # below tell the operator to make. So the census-scope note rides this line
     # UNCONDITIONALLY, and the explicit `$unseen > 0` report below stays exactly what it
     # was: the stronger, counted statement, made only where the pass can prove it.
-    if [[ ${#patch_failed[@]} -eq 0 && ${#mismatch[@]} -eq 0 && ${#unread[@]} -eq 0 && ${#notdl[@]} -eq 0 && "$unseen" -eq 0 ]]; then
+    if [[ ${#patch_failed[@]} -eq 0 && ${#lost[@]} -eq 0 && ${#mismatch[@]} -eq 0 && ${#unread[@]} -eq 0 && ${#notdl[@]} -eq 0 && "$unseen" -eq 0 ]]; then
         echo "kbcard: --restamp-dl: ${#done_ids[@]} of $len card value(s) canonicalized and verified, ${#already[@]} already canonical (left unwritten). $(_kbc_field_census_scope_note "$fkey" "$scanned" "$n_conv")" >&2
         return 0
     fi
     # The buckets a re-run ACTS on. notdl is deliberately not in it (kb_dl_canon refuses
     # the same value every pass) and neither is unseen (never read), which is what makes
     # the re-run sentence below able to be true.
-    local finishable=$(( ${#patch_failed[@]} + ${#mismatch[@]} + ${#unread[@]} ))
+    local finishable=$(( ${#patch_failed[@]} + ${#lost[@]} + ${#mismatch[@]} + ${#unread[@]} ))
     echo "kbcard: ⚠ the conversion LANDED, but --restamp-dl did not finish: ${#done_ids[@]} of $len card value(s) canonicalized and verified, ${#already[@]} already canonical." >&2
     if [[ ${#patch_failed[@]} -gt 0 ]]; then
-        echo "kbcard:   the restamp PATCH FAILED on ${#patch_failed[@]} card(s): ${patch_failed[*]} — $(_kbc_unfinished_write_note "Re-run this exact command: a card already holding the canonical form is left unwritten, and one that does not is rewritten and re-read.")" >&2
+        echo "kbcard:   the restamp PATCH was REFUSED on ${#patch_failed[@]} card(s): ${patch_failed[*]} — nothing was written to them; the status of each is above." >&2
+    fi
+    if [[ ${#lost[@]} -gt 0 ]]; then
+        echo "kbcard:   the restamp PATCH is UNVERIFIED on ${#lost[@]} card(s): ${lost[*]} — no answer came back, or the board answered with a server error, so this run CANNOT say whether they were rewritten. Re-run this exact command: a card already holding the canonical form is left unwritten, and one that does not is rewritten and re-read." >&2
     fi
     if [[ ${#mismatch[@]} -gt 0 ]]; then
         echo "kbcard:   read back a DIFFERENT value on ${#mismatch[@]} card(s): ${mismatch[*]} — they do not hold the canonical form (the write did not land, or something rewrote them between it and this read), so a DSL filter spelled DL-NNNN will silently skip each of them." >&2
@@ -6725,6 +6712,8 @@ _kbc_field_restamp_dl() {
         return 1
     fi
     echo "kbcard:   $(_kbc_field_rerun_note "$finishable" "${#notdl[@]}")" >&2
+    # A lost answer is the outcome only when no card is KNOWN to be left undone.
+    [[ ${#lost[@]} -eq 0 || $(( ${#patch_failed[@]} + ${#mismatch[@]} + ${#notdl[@]} )) -gt 0 ]] || return "$KBC_RC_UNVERIFIED"
     return 1
 }
 
@@ -6797,8 +6786,8 @@ _kbc_field_retype() {
     body="$(jq -nc --arg t "$to" --arg f "$ftype" '{type: $t, from_type: $f}')"
     [[ -n "$opts" ]] && body="$(jq -c --argjson o "$opts" '. + {options: $o}' <<<"$body")"
 
-    local http resp ref_ids="" _kbx
-    _kbc_field_change_type_call http resp "$fid" "$body"
+    local http resp ref_ids="" _kbx wrc=0
+    _kbc_field_change_type_call http resp "$fid" "$body" || wrc=$?
 
     # Read on the FIRST response only: this is the set the handshake may acknowledge,
     # and the second call's own refusal (if any) reports its own, freshly derived set.
@@ -6833,7 +6822,7 @@ _kbc_field_retype() {
             echo "kbcard:   ⚠ the server CAPS the list it names: $shown_ref of the $n_ref moves being acknowledged are shown above, and the acknowledgement covers all $n_ref — including the ones no run has printed (the cap applies to the refusal itself, so re-running does not widen it)." >&2
         fi
         body="$(jq -c --argjson ids "$ref_ids" '. + {acknowledge_ref_impact: $ids}' <<<"$body")"
-        _kbc_field_change_type_call http resp "$fid" "$body"
+        _kbc_field_change_type_call http resp "$fid" "$body" || wrc=$?
     fi
 
     if [[ ! "$http" =~ ^2 ]]; then
@@ -6846,7 +6835,8 @@ _kbc_field_retype() {
         if [[ -z "$accept_ref" && -n "$ref_ids" && "$ref_ids" != "[]" ]]; then
             echo "kbcard:   To accept exactly those moves, re-run with --accept-ref-impact: it makes this same un-acknowledged call FIRST and acknowledges the set the server reports on THAT run — never a set carried over from this one." >&2
         fi
-        return 1
+        [[ "$wrc" -ne 0 ]] || wrc=1
+        return "$wrc"
     fi
 
     local row from_t to_t n_conv
