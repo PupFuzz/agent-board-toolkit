@@ -45,6 +45,7 @@ __pycache__/
 # silently does nothing (measured — it is why this needed a second pass).
 \#*#
 *.bak
+*.backup
 *.bak-*
 *.bak.*
 *.orig

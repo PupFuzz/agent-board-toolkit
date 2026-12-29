@@ -181,6 +181,7 @@ eq "a tracked family member does not read as uncovered" "0" "$RC"
 # The backup block of a repository that covers every copy, wherever it lies.
 COVER='*~
 *.bak
+*.backup
 *.bak[-.]*
 *.orig
 *.rej
@@ -273,7 +274,7 @@ for neg in '!*.prod.bak' '!*_prod.bak' '!\#*_prod#'; do
 $COVER
 $neg"
     eq "$neg takes back copies that cannot be named, and reds" "1" "$RC"
-    eq "…as UNRESOLVED, with the rule" "true" "$(has "UNRESOLVED .gitignore:21  $neg" "$OUT")"
+    eq "…as UNRESOLVED, with the rule" "true" "$(has "UNRESOLVED .gitignore:22  $neg" "$OUT")"
 done
 _fx "build/x
 $COVER
@@ -342,6 +343,13 @@ _exposed b/.env.bak ".env
 /.env*
 a*/**/.env*
 $WRAP"
+
+_exposed .env.backup ".env
+$(printf '%s\n' "$COVER" | sed '/^\*\.backup$/d')"
+eq "…naming that copy alone" "true" "$(has 'family members NOT ignored: .backup'$'\n' "$OUT"$'\n')"
+_exposed .env.backup ".env*
+$WRAP
+!*.backup"
 
 echo "== a negation that cannot match a copy stays green =="
 for neg in '!*.example' '!.env.*.example' '!**/*.sample' '!docs/*.md' '!*/' '!**/build*/' '!credentials/' \
