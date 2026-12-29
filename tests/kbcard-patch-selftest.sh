@@ -632,13 +632,13 @@ kb_stub_route() {
 export -f kb_stub_route
 
 # tg <verb> <args…> — drive a verb with only what it REQUIRES plus the flags under test. patch
-# takes an EXTERNAL-ID ref on purpose: resolving it costs a lookup request, so the zero-request
-# legs also red a check placed after resolve_task (e.g. inside _kbc_patch_tags).
+# also takes --assign on purpose: it reads the card before the PATCH, so the zero-request legs
+# also red a check placed after the first request (e.g. inside _kbc_patch_tags).
 tg() {
     local verb="$1"; shift
     case "$verb" in
         create-card) TG_METHOD=POST;  TG_PATH='/tasks.json';     kbc create-card --type fr --name probe "$@" ;;
-        patch)       TG_METHOD=PATCH; TG_PATH='/tasks/505.json'; kbc patch --task ext-505 "$@" ;;
+        patch)       TG_METHOD=PATCH; TG_PATH='/tasks/505.json'; kbc patch --task 505 --assign 7 "$@" ;;
     esac
 }
 tg_tags() { kb_stub_bodies "$TG_METHOD" "$TG_PATH" | jq -c '.tags'; }
@@ -713,9 +713,9 @@ for _df in --add-tags --remove-tags; do
     eq "patch $_df 'a, ,b' → the blank member is still sent" '["a"," ","b"]' "$(tg_delta "$_df")"
     tg patch "$_df" 'a,'
     eq "patch $_df 'a,' → the empty trailing member is still sent" '["a",""]' "$(tg_delta "$_df")"
-    # One lookup (the ext ref) and the PATCH: the delta costs no tag read.
-    tg patch "$_df" a
-    eq "patch $_df → no tag read (only the ref lookup and the PATCH)" "0 1" \
+    # Without --assign, so a card read here could only be a tag read.
+    kbc patch --task 505 "$_df" a
+    eq "patch $_df → no tag read (only the PATCH)" "0 1" \
        "$(kb_stub_count GET '/tasks/505.json') $(kb_stub_count PATCH '/tasks/505.json')"
     eq "patch $_df → the echo shows the card's resulting tags" '["keep"]' "$(jq -c '.tags' <<<"$out")"
 done
@@ -728,12 +728,11 @@ echo "-- a kanban that predates the delta keys refuses them LOUDLY: rc 1, nothin
 # answers `422 Unknown field 'add_tags'` before any write — it never silently drops the key.
 kb_stub_route() {
     case "$1 $2" in
-        "GET "*/tasks/search.json*) printf '200\n{"data":[{"id":505,"name":"probe"}]}' ;;
         "PATCH "*/tasks/*.json)     printf '422\n%s' '{"message":"Unknown field '"'"'add_tags'"'"' is not accepted by this endpoint.","errors":{"add_tags":["Unknown field '"'"'add_tags'"'"' is not accepted by this endpoint."]}}' ;;
     esac
 }
 export -f kb_stub_route
-tg patch --add-tags a
+kbc patch --task 505 --add-tags a
 eq "pre-delta board: --add-tags → rc 1"                     "1"    "$rc"
 eq "…prints nothing on stdout (no echo claiming a write)"   ""     "$out"
 eq "…and the board's refusal names the key"                 "true" "$(has "Unknown field 'add_tags'" "$err")"

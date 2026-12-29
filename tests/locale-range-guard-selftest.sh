@@ -328,15 +328,11 @@ both "--pr rejects a bare U+0663"      "REJECT" "$AI3" "$REFINT"
 both "--pr accepts 178 (posctl)"       "ACCEPT" "178"  "$REFINT"
 both "--pr accepts #178 (posctl)"      "ACCEPT" "#178" "$REFINT"
 
-# resolve_task: a non-numeric ref is an external_id LOOKUP, not a task id. Under the
-# widened range it took the id branch and died in the arithmetic that follows it.
+# resolve_task: U+0663 is not a card number. Under the widened range it would be accepted as one.
 REFPATH='source "$BIN/kbcard" 2>/dev/null || true
-         kb_api() { printf "%s" "{\"data\":[]}"; }
-         export KB_BOARD_ID=1
-         out="$( (resolve_task "$IN") 2>&1 || true)"   # sub-subshell: the failure path exits
-         case "$out" in *"no task found with external_id"*) echo LOOKUP ;;
-                        *"invalid task id"*) echo INVALID ;; *) echo "$out" ;; esac'
-both "resolve_task treats U+0663 as an external_id" "LOOKUP" "$AI3" "$REFPATH"
+         out="$(resolve_task "$IN" 2>&1 || true)"
+         case "$out" in *"is not a card number"*) echo REJECT ;; *) echo "$out" ;; esac'
+both "resolve_task rejects a bare U+0663"          "REJECT" "$AI3" "$REFPATH"
 both "resolve_task takes 4945 as an id (posctl)"    "4945"   "4945" "$REFPATH"
 
 SWIM='source "$BIN/kbcard" 2>/dev/null || true
