@@ -321,7 +321,7 @@ eq "unlink with no flags names both forms"                  "true" "$(has 'or --
 eq "unlink with no flags issues no request"                 "0" "$(kb_stub_total)"
 kbc unlink --link-id 9
 eq "unlink --link-id with no --on → rc 2"                   "2" "$rc"
-eq "…names --on as the missing half"                        "true" "$(has 'requires --on <id-or-ext>' "$err")"
+eq "…names --on as the missing half"                        "true" "$(has 'requires --on <card-number>' "$err")"
 eq "…and issues no request"                                 "0" "$(kb_stub_total)"
 kbc unlink --on 505
 eq "unlink --on with no --link-id → rc 2"                   "2" "$rc"
@@ -354,20 +354,13 @@ eq "unlink with an unknown arg → rc 2"                      "2" "$rc"
 eq "…names the argument"                                    "true" "$(has "unknown arg '--frobnicate'" "$err")"
 eq "…and issues no request"                                 "0" "$(kb_stub_total)"
 
-echo "-- the global --board selects the board through the SAME resolution \`link\` uses --"
-# There is no second board-resolution path: the ref lookup this verb does is resolve_task's,
-# so the board reaches the wire in the one place it always did. Asserted as a DIFFERENT board
-# id on the wire, not merely as a run that succeeded.
-kbc unlink --link-id 9 --on ext-abc
-eq "unlink: an external ref resolves through the board's own search" "0" "$rc"
-eq "unlink: …carrying the DEFAULT board's id"               "true" \
-   "$(has 'board_id%3D42' "$(kb_stub_lines GET '/tasks/search.json')")"
-kbc --board other unlink --link-id 9 --on ext-abc
-eq "--board other unlink: rc 0"                             "0" "$rc"
-eq "--board other unlink: the OTHER board's id is what goes on the wire" "true" \
-   "$(has 'board_id%3D77' "$(kb_stub_lines GET '/tasks/search.json')")"
-eq "--board other unlink: …and the default board's id does not"  "false" \
-   "$(has 'board_id%3D42' "$(kb_stub_lines GET '/tasks/search.json')")"
+echo "-- a card named by anything but its number is refused before the read --"
+for _args in "--link-id 9 --on ext-abc" "--from ext-abc --to 600 --relation blocks" "--from 505 --to ext-abc --relation blocks"; do
+    # shellcheck disable=SC2086
+    kbc unlink $_args
+    eq "unlink $_args: rc 2, nothing sent"                  "2|0" "$rc|$(kb_stub_total)"
+done
+unset _args
 
 unset -f kb_stub_route u_card
 unset U_OUT9 U_IN9 U_OUT12 U_FROM_PRE U_FROM_POST U_TO bad f
@@ -563,12 +556,10 @@ kbc --board noid create-card --type feature --name probe
 eq "C1 exported 13, env declares NONE → rc 2, no request" "2|0" "$rc|$(kb_stub_total)"
 eq "  …naming the env that declares no id"                "true" "$(has "$HOME/.kanban-noid-board.env declares no KB_BOARD_ID" "$err")"
 unset KB_BOARD_ID
-# Every board-scoped verb, not create-card alone. With KB_BOARD_ID empty, resolve_task's lookup
-# was `board_id= external_id:<ref>`, which the server reads as free text over EVERY board the
-# token sees, so a patch/move landed on a card on another board at rc 0; list, search and the
-# field routes read `/boards//…`. One family per request shape: an external-ref resolve (patch,
-# move), a board card list (list), a board search (search), a board custom-field read (field).
-for _v in "patch --task some-ref --name x" "move --task some-ref --column backlog" \
+# Every board-scoped verb, not create-card alone. With KB_BOARD_ID empty, list, search and the
+# field routes would read `/boards//…`. One family per request shape: a card write (patch, move),
+# a board card list (list), a board search (search), a board custom-field read (field).
+for _v in "patch --task 505 --name x" "move --task 505 --column backlog" \
           "list" "search probe" "field list"; do
     read -ra _argv <<<"$_v"
     kbc --board noid "${_argv[@]}"

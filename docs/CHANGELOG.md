@@ -12,6 +12,12 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
+- **card#16079** — **⚠ Narrowed: `kbcard` takes a card only by its number, so a typing or quoting mistake can no longer change an unrelated card.** `kbcard delete --task ' some text'`, with a space at the start, searched the board for the text and moved the first card it found to the trash. Every verb that changes a card could pick a wrong card in this way.
+  - **Now:** spaces, tabs and line ends around the number are ignored. Anything else, such as `EXT-A`, `#505` or `007`, is refused at `rc 2` before anything is sent.
+  - **External ids:** the help said that a card can also be named by its external id. That did not work: a number was read as the card's own number, and the board refused other text. The help now says `CARD-NUMBER`.
+  - **Exit status changed from 1 to 2** for a value that is not a card number, on every verb except `archive`, `delete` and `unlink`, which already gave 2.
+  - **`kbcard reorder --task <text> --up 0`** is refused as well; it used to answer that there is nothing to do.
+  - **Upgrade:** none, unless a script names a card with a leading zero or a `#`: remove it. **[vendor]** re-vendor `bin/kbcard` to get it.
 - **card#15980** (#587) — **`kbcard` no longer prints stray `Broken pipe` lines when it runs under a service or in CI.** Next to its normal output, `kbcard` sometimes wrote `kbcard: line …: printf: write error: Broken pipe` on stderr, once or several times. The result and the exit code were right, but a script that reads stderr saw lines that mean nothing. It happened when `kbcard` looked up a column by name or by id, for example in `kbcard stages` and `kbcard show`, and only where the program that starts it ignores the signal for a closed pipe, as systemd services and CI runners do. **Upgrade:** none. **[vendor]** re-vendor `bin/kbcard` to get it.
 
 ## [0.61.0] - 2026-12-28

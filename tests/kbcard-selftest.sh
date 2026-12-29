@@ -1311,32 +1311,29 @@ eq "control: a valid --pr reaches the PATCH (after the pair read)" "GET PATCH" "
 : > "$_REF_LOG"; cmd_create_card --type task --name x --issue 300 >/dev/null 2>&1
 eq "control: a valid --issue reaches the POST"    "POST"  "$(rreqs)"
 
-# ⭐ THE ORDERING LEG. `--task 99` short-circuits resolve_task, so the two "NO request" legs
-# above would hold even if the payload were assembled AFTER the ref lookup. An EXTERNAL task
-# ref is what distinguishes them: the refusal must land before the external-id search, i.e.
-# the assembler must sit with the no-network preflight, not below resolve_task.
+# ⭐ THE ORDERING LEG: --assign makes patch read the card before the PATCH, so the refusal must
+# land before that read, i.e. the assembler must sit with the no-network preflight.
 : > "$_REF_LOG"
-rc=0; cmd_patch --task EXT-9 --pr 1.5 >/dev/null 2>&1 || rc=$?
-eq "patch --task EXT-9 --pr 1.5 -> rc 2"                    "2" "$rc"
-eq "…and NOT EVEN the external-id lookup was issued"        ""  "$(rreqs)"
-: > "$_REF_LOG"; cmd_patch --task EXT-9 --pr 178 >/dev/null 2>&1
-eq "control: the same ref DOES search, read, then PATCH, on a valid --pr" "GET GET PATCH" "$(rreqs)"
+rc=0; cmd_patch --task 99 --assign 7 --pr 1.5 >/dev/null 2>&1 || rc=$?
+eq "patch --task 99 --assign 7 --pr 1.5 -> rc 2"            "2" "$rc"
+eq "…and NOT EVEN the --assign read was issued"             ""  "$(rreqs)"
+: > "$_REF_LOG"; cmd_patch --task 99 --assign 7 --pr 178 >/dev/null 2>&1
+eq "control: the same call DOES read twice, then PATCH, on a valid --pr" "GET GET PATCH" "$(rreqs)"
 # The SIGN and ZERO arms ride the same assembler at the same point, and "rc 2 before any
 # request" is measured for them too rather than inherited by argument: they are new arms of an
 # existing guard, and a guard's ORDER is the property a later edit is most likely to move.
 : > "$_REF_LOG"
-rc=0; cmd_patch --task EXT-9 --pr -5 >/dev/null 2>&1 || rc=$?
-eq "patch --task EXT-9 --pr -5 -> rc 2"                     "2" "$rc"
-eq "…and the sign refusal issued no lookup either"          ""  "$(rreqs)"
+rc=0; cmd_patch --task 99 --assign 7 --pr -5 >/dev/null 2>&1 || rc=$?
+eq "patch --task 99 --assign 7 --pr -5 -> rc 2"             "2" "$rc"
+eq "…and the sign refusal issued no read either"            ""  "$(rreqs)"
 : > "$_REF_LOG"
 rc=0; cmd_create_card --type task --name x --issue 0 >/dev/null 2>&1 || rc=$?
 eq "create-card --issue 0 -> rc 2"                          "2" "$rc"
 eq "create-card --issue 0 -> NO card POSTed"                ""  "$(rreqs)"
-# --dl rides the same assembler and inherits the same ordering — it was refused only AFTER the
-# lookup before this moved.
+# --dl rides the same assembler and inherits the same ordering.
 : > "$_REF_LOG"
-rc=0; cmd_patch --task EXT-9 --dl not-a-dl >/dev/null 2>&1 || rc=$?
-eq "patch --task EXT-9 --dl not-a-dl -> rc 2"        "2" "$rc"
+rc=0; cmd_patch --task 99 --assign 7 --dl not-a-dl >/dev/null 2>&1 || rc=$?
+eq "patch --task 99 --assign 7 --dl not-a-dl -> rc 2" "2" "$rc"
 eq "…and issues no request either"                   ""  "$(rreqs)"
 
 unset -f kb_api rreqs
@@ -1603,10 +1600,11 @@ eq "a LONE \\r is left for the renderer's sanitizer, not rewritten here" \
    '"lone\rcarriage"' \
    "$(kb_stub_bodies POST "$CPATH" | jq -c '.content')"
 
-echo "-- comment: ID-OR-EXT resolves exactly as move/patch does --"
+echo "-- comment: the card number is trimmed, and nothing else names a card --"
+kbc comment --task $' 505\t' --content x
+eq "a padded card number → POSTs to that card"   "0|1" "$rc|$(kb_stub_count POST "$CPATH")"
 kbc comment --task EXT-9 --content x
-eq "external-id ref → search first, then the POST" "1" "$(kb_stub_count_any '/tasks/search.json')"
-eq "external-id ref → POSTs to the RESOLVED task id" "1" "$(kb_stub_count POST "$CPATH")"
+eq "a ref that is not a number → rc 2, nothing sent" "2|0" "$rc|$(kb_stub_total)"
 
 echo "-- comment: the refusals, each with NO request at all --"
 kbc comment --task 505 --content x --content-file "$TMP/c.txt"
@@ -1628,13 +1626,7 @@ kbc comment --task 505 --content ""
 eq "--content \"\" → rc 2 (the empty-value class)" "2" "$rc"
 eq "…names the flag"                             "true" "$(has '--content requires a non-empty value' "$err")"
 eq "…and issues no request"                      "0" "$(kb_stub_total)"
-# THE ORDERING LEG, and the reason this one arm uses an EXTERNAL ref: `--task 505` is numeric,
-# and resolve_task's numeric branch issues no request at all, so a "0 requests" assertion under
-# a numeric ref holds no matter WHICH of the two resolutions runs first — it cannot see content
-# resolution being moved after task resolution. An external ref makes task resolution cost a
-# search, so 0 total requests here is the assertion that the offline refusal really did happen
-# BEFORE any resolution (RED when the `text=` line is moved below the `task=` line: 1 request).
-kbc comment --task EXT-9 --content-file "$TMP/nope.txt"
+kbc comment --task 505 --content-file "$TMP/nope.txt"
 eq "--content-file missing → rc 2"               "2" "$rc"
 eq "…names the path"                             "true" "$(has "$TMP/nope.txt" "$err")"
 # The readability guard is asserted by its OWN wording, not merely by the rc: without it the
@@ -1642,7 +1634,7 @@ eq "…names the path"                             "true" "$(has "$TMP/nope.txt"
 # stderr), so an rc-only assertion cannot tell the two apart and the guard could be deleted
 # with the suite green. The two arms are both reachable — a directory is `-r` yet uncattable.
 eq "…via the readability guard, not the cat fallback" "true" "$(has 'is not readable' "$err")"
-eq "…and issues no request — NOT EVEN the external-ref lookup" "0" "$(kb_stub_total)"
+eq "…and issues no request"                      "0" "$(kb_stub_total)"
 : > "$TMP/empty.txt"
 kbc comment --task 505 --content-file "$TMP/empty.txt"
 eq "--content-file with no text → rc 2"          "2" "$rc"
@@ -2190,32 +2182,6 @@ KB_STUB_LINK_BODY="$NONJSON" nonjson_leg "link" 3 "link" link --from 505 --to 50
 kbc link --from 505 --to 506 --relation blocks
 eq "control: link on a well-formed echo → rc 0"  "0" "$rc"
 eq "control: …and prints the created link"       "9" "$(jq -r '.id' <<<"$out")"
-
-echo "-- the external-id resolver: 'no task found' is a claim about the BOARD --"
-# An unreadable body is not an absent card. Routing it into the not-found arm would answer a
-# question this read never reached — the same silent-empty trap `comments`' no-comments line
-# sets. RED-when-reverted: fold the unreadable case into the not-found arm and the wording
-# assertion below flips while the rc stays 1.
-KB_STUB_SEARCH_BODY="$NONJSON" nonjson_leg "external-id lookup" 1 "external-id lookup" show --task EXT-9
-KB_STUB_SEARCH_BODY="$NONJSON" kbc show --task EXT-9
-eq "…and does NOT claim there is no such card"   "false" "$(has 'no task found' "$err")"
-eq "…states only what is true: nothing could be read out of the body" "true" \
-   "$(has 'could be read out of its body' "$err")"
-# The genuine not-found answer still reads as not-found: a well-formed search result with no
-# rows is the control that keeps the refusal above narrow.
-KB_STUB_SEARCH_BODY='{"data":[]}' kbc show --task EXT-9
-eq "control: a well-formed EMPTY result → the not-found arm" "1" "$rc"
-eq "control: …and says so"                       "true" "$(has 'no task found' "$err")"
-# A `.data` that is present and non-empty but NOT a list. The guard above is `[[ -n "$rows" ]]`,
-# which a JSON object satisfies, so the row projection right after it used to run unguarded and
-# print jq's own "Cannot index object with number" before the verb's message. THIS LEG ASSERTS
-# ONLY THE PART THAT IS FIXED — no raw jq text on stderr. The verb's rc and its wording are
-# DELIBERATELY unchanged and asserted as such: refusing here would change what a READ verb
-# accepts, which is a separate, filed decision and not this change's to make.
-KB_STUB_SEARCH_BODY='{"data":{"id":9}}' kbc show --task EXT-9
-eq "a non-list .data → leaks no raw jq error"    "false" "$(has 'jq:' "$err")"
-eq "…rc is UNCHANGED at 1"                       "1"     "$rc"
-eq "…and so is the (residual, filed) wording"    "true"  "$(has 'no task found' "$err")"
 
 echo "-- field list / field set-options --"
 KB_STUB_CF_BODY="$NONJSON" nonjson_leg "field list" 1 "field" field list

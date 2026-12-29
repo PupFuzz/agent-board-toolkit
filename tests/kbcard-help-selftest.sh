@@ -65,7 +65,7 @@ eq "--board with a readable config and no verb → the short list, rc 0" "0||tru
 bare help show
 show="$out"
 eq "help show → rc 0, stderr silent" "0|" "$rc|$err"
-eq "…starts at the verb's own line" "  kbcard show --task ID-OR-EXT" "$(head -n1 <<<"$show")"
+eq "…starts at the verb's own line" "  kbcard show --task CARD-NUMBER" "$(head -n1 <<<"$show")"
 eq "…and stops before the next verb" "1" "$(grep -c '^  kbcard ' <<<"$show")"
 for args in "show --help" "show -h" "--help show" "--board nosuch show --help" "show --task 5 --help"; do
     # shellcheck disable=SC2086
@@ -183,7 +183,7 @@ for word in --help -h; do
     eq "title-check --name $word → the title is checked" "0||true" "$rc|$out|$(has 'title-check:' "$err")"
 done
 kbc show --task --help
-eq "show --task --help → --help is the task, not a help request" "false" "$(has 'kbcard show --task ID-OR-EXT' "$out")"
+eq "show --task --help → --help is the task, not a help request" "false" "$(has 'kbcard show --task CARD-NUMBER' "$out")"
 kbc comment --task 505 --content text --help
 eq "a trailing --help on a write → the help text and no request" "0|0|  kbcard comment --task" \
    "$rc|$(kb_stub_total)|$(head -n1 <<<"$out" | cut -c1-23)"
