@@ -12,7 +12,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
-- **card#16079** — **⚠ Narrowed: `kbcard` takes a card only by its number, so a typing or quoting mistake can no longer change an unrelated card.** `kbcard delete --task ' some text'`, with a space at the start, searched the board for the text and moved the first card it found to the trash. Every verb that changes a card could pick a wrong card in this way.
+- **card#16079** (#588) — **⚠ Narrowed: `kbcard` takes a card only by its number, so a typing or quoting mistake can no longer change an unrelated card.** `kbcard delete --task ' some text'`, with a space at the start, searched the board for the text and moved the first card it found to the trash. Every verb that changes a card could pick a wrong card in this way.
   - **Now:** spaces, tabs and line ends around the number are ignored. Anything else, such as `EXT-A`, `#505` or `007`, is refused at `rc 2` before anything is sent.
   - **External ids:** the help said that a card can also be named by its external id. That did not work: a number was read as the card's own number, and the board refused other text. The help now says `CARD-NUMBER`.
   - **Exit status changed from 1 to 2** for a value that is not a card number, on every verb except `archive`, `delete` and `unlink`, which already gave 2.
