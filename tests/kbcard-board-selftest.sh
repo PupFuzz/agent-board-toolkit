@@ -204,21 +204,26 @@ eq "unlink: …says the server does not know the link"        "true" \
    "$(has 'does not know link 9 (HTTP 404)' "$err")"
 eq "unlink: …and is NOT worded as the policy refusal"       "false" "$(has 'POLICY' "$err")"
 U_DEL_HTTP='!curl 7' kbc unlink --link-id 9 --on 505
-eq "unlink: a request that never completed → rc 1"          "1" "$rc"
-eq "unlink: …says DID NOT COMPLETE, with no HTTP status"    "true" "$(has 'DID NOT COMPLETE' "$err")"
+eq "unlink: a request that never completed → rc 3"          "3" "$rc"
+eq "unlink: …says it did not complete, with no HTTP status" "true" \
+   "$(has 'The request did not complete (no HTTP status came back)' "$err")"
 eq "unlink: …and claims no outcome in either direction"     "true" \
-   "$(has 'claims an outcome in either direction' "$err")"
+   "$(has 'Nothing here says it landed and nothing says it did not' "$err")"
+eq "unlink: …says why curl failed, and not that a server said it" "true|false" \
+   "$(has 'kbcard:   curl failed: ' "$err")|$(has 'server said' "$err")"
 eq "unlink: …taking no post-witness read"                   "0" "$(kb_stub_count GET '/tasks/506.json')"
 U_DEL_HTTP=500 U_DEL_BODY='{"message":"boom"}' kbc unlink --link-id 9 --on 505
-eq "unlink: an unclassified failure → rc 1"                 "1" "$rc"
-eq "unlink: …calls the outcome UNKNOWN rather than picking one" "true" \
-   "$(has 'Whether anything was removed is UNKNOWN' "$err")"
+eq "unlink: a server error → rc 3"                          "3" "$rc"
+eq "unlink: …calls the outcome NOT KNOWN rather than picking one" "true" \
+   "$(has 'whether the write was saved is NOT KNOWN' "$err")"
+U_DEL_HTTP=422 U_DEL_BODY='{"message":"no"}' kbc unlink --link-id 9 --on 505
+eq "unlink: any other refusal → rc 1, nothing was removed"  "1|true" "$rc|$(has 'nothing was removed' "$err")"
 # A server that echoes request headers into its error body hands the bearer back (card#9777):
 # both arms that quote the body mask it. Paired with a positive control that the quote line was
 # printed and one that the DELETE really carried the token, so each absence is a measurement.
 for _ue in 403 500; do
     U_DEL_HTTP=$_ue U_DEL_ECHO=1 kbc unlink --link-id 9 --on 505
-    eq "unlink: HTTP $_ue echoing the bearer → rc 1"          "1" "$rc"
+    eq "unlink: HTTP $_ue echoing the bearer → rc 1, or 3 on a server error" "$([[ $_ue == 5* ]] && echo 3 || echo 1)" "$rc"
     eq "unlink: …control: the DELETE carried the token the body echoes" "stub-token" \
        "$(kb_stub_bearers DELETE '/task_links/9.json')"
     eq "unlink: …control: the 'server said' line was printed, with the echoed body" "true" \
@@ -584,8 +589,8 @@ export KB_BOARD_ID=5
 kbc create-card --type feature --name probe
 eq "exported id EQUAL to the env's → no warning, just the confirmation" "0|1" "$rc|$(grep -c . <<<"$err")"
 unset KB_BOARD_ID
-CB_HTTP=500 kbc create-card --type feature --name probe
-eq "a failed POST → rc 1 and NO success line"             "1|false" "$rc|$(has 'created on board' "$err")"
+CB_HTTP=422 kbc create-card --type feature --name probe
+eq "a refused POST → rc 1 and NO success line"             "1|false" "$rc|$(has 'created on board' "$err")"
 
 unset -f kb_stub_route cb_board
 
