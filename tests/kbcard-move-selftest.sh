@@ -218,7 +218,7 @@ export KB_PCARD="$TMP/pcard.json"
 #   KB_STUB_REREAD_FROM  …only from the Nth `?trashed=1` read of the run on (1 = the tag's own
 #                     read-back, 2 = the comment's), so the comment's read-back can fail alone
 #   KB_STUB_READ      the plain card read (patch's current-column read) answers 403
-#   KB_STUB_COMMENT   the comment POST answers this status
+#   KB_STUB_COMMENT   the comment POST answers this status, or `transport` (no status at all)
 kb_stub_route() {
     local method="$1" url="$2" body="$3" _nre
     case "$method $url" in
@@ -246,6 +246,7 @@ kb_stub_route() {
                 "$KB_PCARD" > "$KB_PCARD.n" && mv "$KB_PCARD.n" "$KB_PCARD"
             printf '200\n'; jq -c '{data: .}' "$KB_PCARD" ;;
         "POST "*/tasks/606/comments.json)
+            if [[ "${KB_STUB_COMMENT:-}" == transport ]]; then printf '!curl 52'; return 0; fi
             if [[ -n "${KB_STUB_COMMENT:-}" ]]; then printf '%s\n{"message":"refused"}' "$KB_STUB_COMMENT"; return 0; fi
             jq -c --argjson b "$body" '.comments = ((.comments // []) + [{id: 77} + $b])' "$KB_PCARD" > "$KB_PCARD.n" \
                 && mv "$KB_PCARD.n" "$KB_PCARD"
@@ -356,9 +357,10 @@ for _rr in 403 transport; do
        "$rc|$(has 'UNVERIFIED WRITE' "$err")|$(kb_stub_count POST /tasks/606/comments.json)"
 done
 # ⭐ THE COMMENT NEVER CHANGES THE RC once the tag is read back (ruling): the card is held, so rc 1
-# keeps meaning only "not marked". A refused comment and one whose own read-back cannot be made
-# take the SAME warning arm, rc 0, naming the exact command that posts the reason.
+# keeps meaning only "not marked". A refused comment warns and names the exact command that posts the
+# reason; one that may have been posted warns to look first. Both are rc 0.
 _retry="kbcard comment --task 606 --content $(printf '%q' "terminal:partial — $REASON")"
+_look="may or may not have been posted (cause above). This exit code is the write's, not the comment's. Look for the reason first with: kbcard comments --task 606 — and only if it is missing, post it with: $_retry"
 KB_STUB_COMMENT=403 pk 49 '["fr"]' move --task 606 --column shipped_to_dev --partial "$REASON"
 eq "⭐ a comment REFUSED after the tag is confirmed → rc 0, the card marked, the move's echo on stdout" \
    '0|true|51' "$rc|$(has '"terminal:partial"' "$(pafter .tags)")|$(jq -r .workflow_stage_id <<<"$out")"
@@ -369,8 +371,13 @@ eq "witness: that command really posts the reason" "0|1|\"terminal:partial — $
    "$(KB_STUB_COMMENT='' eval "kbc ${_retry#kbcard }"; echo "$rc")|$(kb_stub_count POST /tasks/606/comments.json)|$(pafter '.comments[0].content')"
 for _rr in 403 transport; do
     KB_STUB_REREAD=$_rr KB_STUB_REREAD_FROM=2 pk 49 '["fr"]' move --task 606 --column shipped_to_dev --partial "$REASON"
-    eq "⭐ the tag confirmed, the COMMENT's read-back $_rr → rc 0 and the same warning, not rc 3" "0|1|true|true" \
-       "$rc|$(kb_stub_count POST /tasks/606/comments.json)|$(has 'or its post could not be confirmed' "$err")|$(has "Post the reason with: $_retry" "$err")"
+    eq "⭐ the tag confirmed, the COMMENT's read-back $_rr → rc 0, look first, not rc 3" "0|1|true|false" \
+       "$rc|$(kb_stub_count POST /tasks/606/comments.json)|$(has "$_look" "$err")|$(has 'Post the reason with:' "$err")"
+done
+for _rr in transport 503; do
+    KB_STUB_COMMENT=$_rr pk 49 '["fr"]' move --task 606 --column shipped_to_dev --partial "$REASON"
+    eq "⭐ the comment's answer lost ($_rr) → rc 0, look first, and no line says just to post it" "0|1|true|false|false" \
+       "$rc|$(kb_stub_count POST /tasks/606/comments.json)|$(has "$_look" "$err")|$(has 'Post the reason with:' "$err")|$(has 'was NOT posted' "$err")"
 done
 
 # --- a lib older than this kbcard: refused before the move, never after it -----------------------
@@ -385,7 +392,7 @@ kb_stub_reset; rc=0; "$_pstale/kbcard" move --task 606 --column shipped_to_dev >
 eq "control: that stale bin, without --partial, still moves" '0|{"workflow_stage_id":51}' "$rc|$(pbodies)"
 
 unset -f pk pbodies pafter preads kb_stub_route
-unset KB_PCARD REASON PMOVE51 _args _blank _fc _wl _rr _pstale _retry
+unset KB_PCARD REASON PMOVE51 _args _blank _fc _wl _rr _pstale _retry _look
 
 echo "== owner-migrate — the one-time owner:* tag → assignee migration, dry-run by default (card#10868) =="
 _fresh_home

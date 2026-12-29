@@ -141,16 +141,18 @@ done
 
 # ---------------------------------------------------------------------------
 echo "== the source: every such request goes through the wrapper, and is driven above =="
-# writes <file> — "<function>\t<the whole command>" for each call of a lib sender with a method that
-# changes the board. Continuation lines are joined, comments and quoted messages do not match.
-writes() {
-    awk '/^[a-zA-Z_][a-zA-Z0-9_]*\(\)/ { fn = $1; sub(/\(.*/, "", fn) }
+# calls <file> <method regex> — "<function>\t<the whole command>" for each call of a lib sender whose
+# method matches. Continuation lines are joined, comments do not match.
+calls() {
+    awk -v method="$2" '/^[a-zA-Z_][a-zA-Z0-9_]*\(\)/ { fn = $1; sub(/\(.*/, "", fn) }
          /^[[:space:]]*#/ { next }
          { line = line $0 }
          /\\$/ { sub(/\\$/, " ", line); next }
-         { if (line ~ /(kb_api|kb_api_status|kb_stage_write|kb_api_status_var [^ ]+ [^ ]+) +"?(POST|PUT|PATCH|DELETE)"?( |$)/) print fn "\t" line
+         { if (line ~ "(kb_api|kb_api_status|kb_stage_write|kb_api_status_var +[^ ]+ +[^ ]+) +" method) print fn "\t" line
            line = "" }' "$1"
 }
+# writes <file> — those with a method that changes the board.
+writes() { calls "$1" '"?(POST|PUT|PATCH|DELETE)"?( |$)'; }
 # unwrapped <file> — the function of each of those that does not name the wrapper before the sender.
 unwrapped() { writes "$1" | awk -F'\t' '$2 !~ /_kbc_(send|write) .*kb_(api|api_status_var|stage_write) /{ print $1 }'; }
 eq "no request bypasses it" "" "$(unwrapped "$BIN")"
@@ -160,9 +162,8 @@ eq "the functions that send one are the ones driven here, and move-board" \
 eq "…and so are the requests, counted" \
    "$({ printf '%s\n' "${CASES[@]}" | sed 's/ | [^|]*$//'; echo cmd_move_board; } | sort -u | wc -l | tr -d ' ')" \
    "$(writes "$BIN" | wc -l | tr -d ' ')"
-# kb_api's method can also be a variable; no call here spells it so.
-eq "every sender call names its method in the source" "" \
-   "$(grep -vE '^[[:space:]]*#' "$BIN" | grep -E '\b(kb_api|kb_api_status|kb_stage_write) +"?\$' || true)"
+# A sender's method can also be a variable, which writes() cannot read; no call here spells it so.
+eq "every sender call names its method in the source" "" "$(calls "$BIN" '"?[$]')"
 sed 's/^    resp="\$(_kbc_write link .*/    resp="$(\\/' "$BIN" > "$TMP/planted"
 eq "control: a request taken out of the wrapper is found" "cmd_link" "$(unwrapped "$TMP/planted")"
 eq "no sender is called with curl directly" "" \
