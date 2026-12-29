@@ -344,12 +344,33 @@ a*/**/.env*
 $WRAP"
 
 echo "== a negation that cannot match a copy stays green =="
-for neg in '!*.example' '!.env.*.example' '!**/*.sample' '!docs/*.md' '!*/' '!**/build*/' '!credentials/'; do
+for neg in '!*.example' '!.env.*.example' '!**/*.sample' '!docs/*.md' '!*/' '!**/build*/' '!credentials/' \
+           '![Bb]in/' '!*.json' '!/src/'; do
     _fx ".env*
 credentials*
 $WRAP
 $neg"
     eq "$neg is not a finding" "0" "$RC"
+done
+
+echo "== a negation that only might match a copy reds, and the message names a spelling that passes =="
+for neg in '![Bb]in' '!?*.json' '!*.[ch]' '!src/**'; do
+    _fx ".env*
+$WRAP
+$neg"
+    eq "$neg reds" "1" "$RC"
+    eq "…and is told how the name may start" "true" "$(has 'not start with ?, [...], or . and a wildcard' "$OUT")"
+done
+
+echo "== only a rule that can match a copy adds folders to try =="
+_fx ".env*
+$WRAP"
+plain="$(printf '%s\n' "$OUT" | sed -n 's/.*assertions made: *//p')"
+for rule in 'packages/*/dist/x' 'packages/*/dist/*.js'; do
+    _fx ".env*
+$WRAP
+$rule"
+    eq "$rule adds none" "$plain" "$(printf '%s\n' "$OUT" | sed -n 's/.*assertions made: *//p')"
 done
 
 echo "== …and what is meant to be public stays green =="
