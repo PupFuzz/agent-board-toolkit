@@ -12,6 +12,12 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
+- **card#16081** — **⚠ Security: `gitignore-secret-family-check` no longer passes three kinds of `.gitignore` with which a copy of a secret file can be committed, so a repository that passed can now fail.**
+  - **What it missed:** a `!` rule with a wildcard that also matches copies, such as `!*.prod.*` or `!.e*d.bak` after `.env*` (`.env.prod.bak` could be committed); a `!` rule below a folder that is taken back in (`secrets/**`, `!secrets/sub/`, `!secrets/sub/*.bak`); and backup rules that hold only down to some depth or only in some folders (`.env` with `/.env*`, `*/.env*`, `*/*/.env*`: `a/b/c/.env.bak`).
+  - **Which `!` rules pass now:** one without a wildcard, when it names no copy; one that ends in `/`; and one with a wildcard that ends in plain characters that end no copy, such as `!*.example` or `!tests/*.pem`. Every other one is `UNRESOLVED` at `rc 1`.
+  - **What can fail although nothing is exposed:** a `!` rule such as `!src/**` or `!.env.example*`, also when a later rule hides the copies again. The tool does not work out whether it does.
+  - **What it still does not find:** a backup rule that covers only some of the names that a secret rule matches, such as `.env.[ch]` with `.env.c*`.
+  - **Upgrade:** run `gitignore-secret-family-check --repo <path>` in each repository where you rely on it. For an `UNRESOLVED` `!` rule, name the one file you mean to publish, end the rule in an ending that no copy has, or take the whole folder back with a rule that ends in `/`. If a copy could be committed, look in the history for one, as described for card#15934 below. **[vendor]** re-vendor `bin/gitignore-secret-family-check`.
 - **card#15980** (#587) — **`kbcard` no longer prints stray `Broken pipe` lines when it runs under a service or in CI.** Next to its normal output, `kbcard` sometimes wrote `kbcard: line …: printf: write error: Broken pipe` on stderr, once or several times. The result and the exit code were right, but a script that reads stderr saw lines that mean nothing. It happened when `kbcard` looked up a column by name or by id, for example in `kbcard stages` and `kbcard show`, and only where the program that starts it ignores the signal for a closed pipe, as systemd services and CI runners do. **Upgrade:** none. **[vendor]** re-vendor `bin/kbcard` to get it.
 
 ## [0.61.0] - 2026-12-28

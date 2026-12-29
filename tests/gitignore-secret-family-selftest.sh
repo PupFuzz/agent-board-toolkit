@@ -26,6 +26,8 @@
 #   * that an EMPTY derived population is a REFUSAL (rc 2), not a pass, and that --allow-empty
 #     converts it to an explicit answer;
 #   * that a family member which is TRACKED is not reported as a finding;
+#   * that each fixture whose copy a real `git add -A` stages reds, and that the negations listed under
+#     "cannot match a copy" stay green;
 #   * that the fixtures under "a rule in a subfolder" and "copies that another rule takes back in"
 #     red, each naming the exposed copy or its file, and that a file taken back in alone stays green;
 #   * that a `git check-ignore` which fails or answers for only some paths is a refusal, and so is a
@@ -292,6 +294,63 @@ $COVER
 !.env"
 eq "a rule whose own file is taken back in reds" "1" "$RC"
 eq "…saying so" "true" "$(has 'the file itself is NOT ignored: .env' "$OUT")"
+
+echo "== a copy that a real git add -A takes is never reported as ignored =="
+# _exposed <copy> <rules> — git is the judge: the fixture counts only if git stages the copy.
+_exposed() {
+    _fx "$2"
+    mkdir -p "$FX/$(dirname "$1")"; echo "not a real secret" > "$FX/$1"
+    git -C "$FX" add -A
+    eq "witness: git stages $1 with ${2//$'\n'/ }" "$1" "$(git -C "$FX" ls-files -- "$1")"
+    eq "…and the check reds" "1" "$RC"
+}
+WRAP='\#*#
+.#*'
+for neg in '!*.prod.*' '!.e*d.bak' '!.env.pro?.bak' '!.env.prod.ba[k]' '!*' '!*k' '!**/.env.prod*'; do
+    _exposed .env.prod.bak ".env*
+$WRAP
+$neg"
+    eq "…as UNRESOLVED, with the rule" "true" "$(has "UNRESOLVED .gitignore:4  $neg" "$OUT")"
+done
+_exposed credentials.config.bak "credentials*
+$WRAP
+!*.config.*"
+_exposed '.#credentials.json' "credentials*
+$WRAP
+!.*.json"
+_exposed secrets/sub/key.bak 'secrets/**
+!secrets/sub/
+!secrets/sub/*.bak'
+_exposed secrets/sub/key.bak 'secrets/**
+!secrets/sub/
+!secrets/sub/key.bak'
+eq "…naming the file whose copy is taken back in" "true" "$(has 'sample: secrets/sub/key' "$OUT")"
+_exposed app/.env.bak '.env
+/*
+!/.gitignore
+!/app'
+_exposed a/b/c/.env.bak ".env
+/.env*
+*/.env*
+*/*/.env*
+$WRAP"
+_exposed a/.env.bak ".env
+/.env*
+*/*/**/.env*
+$WRAP"
+_exposed b/.env.bak ".env
+/.env*
+a*/**/.env*
+$WRAP"
+
+echo "== a negation that cannot match a copy stays green =="
+for neg in '!*.example' '!.env.*.example' '!**/*.sample' '!docs/*.md' '!*/' '!**/build*/' '!credentials/'; do
+    _fx ".env*
+credentials*
+$WRAP
+$neg"
+    eq "$neg is not a finding" "0" "$RC"
+done
 
 echo "== …and what is meant to be public stays green =="
 _fx ".env*
