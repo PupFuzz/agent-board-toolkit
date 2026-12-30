@@ -288,13 +288,14 @@ eq "reorder --before-task: body key + value"   '{"ids":"501","before_task_id":60
 R_BODY="$(r_resp 501 400 null false)" kbc reorder --ids 501 --placement bottom
 eq "reorder --placement bottom: rc 0"          "0" "$rc"
 
-echo "-- an external id resolves through the SAME resolver every --task takes --"
-R_BODY="$(r_resp 901,502 null 600 false)" kbc reorder --ids EXT-A,502 --placement top
-eq "reorder: an external-id member is resolved before the PUT" "0|1" "$rc|$(kb_stub_count GET '/tasks/search.json')"
-eq "reorder: …and the RESOLVED id is what goes on the wire"    '"901,502"' \
-   "$(jq -c '.ids' <<<"$(kb_stub_bodies PUT '/tasks/reorder.json')")"
-# A numeric member costs no request: the whole list resolving through one GET is the proof.
-eq "reorder: a numeric member issues no lookup of its own"     "1" "$(kb_stub_count_any '/tasks/search.json')"
+echo "-- a member or an anchor that is not a card number is refused, with nothing sent --"
+for _args in "--ids EXT-A,502 --placement top" "--ids 501 --before-task EXT-A" "--ids 501 --after-task EXT-A" \
+             "--task EXT-A --up 1" "--task EXT-A --push" "--task EXT-A --up 0"; do
+    # shellcheck disable=SC2086
+    kbc reorder $_args
+    eq "reorder $_args: rc 2, nothing sent"                 "2|0" "$rc|$(kb_stub_total)"
+    eq "reorder $_args: names the ref"                      "true" "$(has "'EXT-A' is not a card number" "$err")"
+done
 
 echo "-- ⭐ EXACTLY ONE PLACEMENT, refused OFFLINE — each with its guard removed as the control --"
 kbc reorder --ids 501
@@ -305,8 +306,8 @@ eq "reorder with NO placement: names all three forms"      "true" \
    "$(has 'requires EXACTLY ONE placement and got none' "$err")"
 _rmut noplacement '/requires EXACTLY ONE placement and got none/{n;s/^        return 2$/        :/;}' _rm
 rrun "$_rm" reorder --ids 501
-eq "control: with that guard removed the SAME call reaches the wire" "true" \
-   "$([[ "$(kb_stub_total)" -ge 1 ]] && echo true || echo false)"
+eq "control: with that guard removed the SAME call runs on, to the next refusal" "true" \
+   "$(has 'is not a card number' "$err")"
 
 kbc reorder --ids 501 --placement top --after-task 400
 eq "reorder with TWO placements: rc 2"                     "2" "$rc"
@@ -331,8 +332,7 @@ echo "-- a member naming no card is REFUSED, never dropped: dropping it ranks a 
 for _ids in "501,,502" "501," ",501" "501, ,502" "   "; do
     kbc reorder --ids "$_ids" --placement top
     eq "reorder --ids '$_ids': rc 2, nothing sent"          "2|0" "$rc|$(kb_stub_total)"
-    eq "reorder --ids '$_ids': says why dropping it is wrong" "true" \
-       "$(has 'has a member that names no card' "$err")"
+    eq "reorder --ids '$_ids': says so"                     "true" "$(has 'is not a card number' "$err")"
 done
 # Surrounding blanks are TRIMMED, as the board trims them — the same spelling minus the empty
 # member is accepted and reaches the wire with the padding gone.
@@ -340,23 +340,16 @@ R_BODY="$(r_resp 501,502 null 600 false)" kbc reorder --ids " 501 , 502 " --plac
 eq "reorder: a padded member is trimmed, not refused"      "0" "$rc"
 eq "reorder: …and the padding never reaches the wire"      '"501,502"' \
    "$(jq -c '.ids' <<<"$(kb_stub_bodies PUT '/tasks/reorder.json')")"
-_rmut blankmember '/has a member that names no card/{n;s/^            return 2$/            :/;}' _rm
-rrun "$_rm" reorder --ids "501,,502" --placement top
-eq "control: with that guard removed the blank member reaches the wire" "true" \
-   "$([[ "$(kb_stub_total)" -ge 1 ]] && echo true || echo false)"
+_rmut blankmember '/is not a card number/{n;s/^        return 2$/        :/;}' _rm
+R_BODY="$(r_resp 501,502 null 600 false)" rrun "$_rm" reorder --ids "501,,502" --placement top
+eq "control: with that guard removed the blank member reaches the wire" "1" \
+   "$(kb_stub_count PUT '/tasks/reorder.json')"
 
-echo "-- the same card named TWICE is refused, including under two spellings --"
+echo "-- the same card named TWICE is refused --"
 kbc reorder --ids 501,501 --placement top
 eq "reorder --ids 501,501: rc 2, nothing sent"             "2|0" "$rc|$(kb_stub_total)"
 eq "reorder --ids 501,501: names the card, once"           "true" \
    "$(has 'names card 501 twice' "$err")"
-# ⭐ The case a caller can reach WITHOUT typing a repeat: an id and that card's external id are
-# two spellings of one card, and the board's own refusal would then name a number nobody typed.
-kbc reorder --ids 901,EXT-A --placement top
-eq "⭐ reorder: an id and its EXTERNAL id are one card — rc 2, NO PUT" "2|0" \
-   "$rc|$(kb_stub_count PUT '/tasks/reorder.json')"
-eq "…and the lookup it took to find that out did happen (control)"    "1" \
-   "$(kb_stub_count GET '/tasks/search.json')"
 _rmut dupe '/the board refuses a repeated id/{n;s/return 2 ;;/;;/;}' _rm
 rrun "$_rm" reorder --ids 501,501 --placement top
 eq "control: with that guard removed the repeat reaches the wire" '"501,501"' \
@@ -380,13 +373,6 @@ kbc reorder --ids 501,502 --before-task 502
 eq "reorder --before-task naming a card in --ids: rc 2, NOTHING sent" "2|0" "$rc|$(kb_stub_total)"
 eq "reorder: …names THAT flag, not the other one"          "true" \
    "$(has 'reorder --before-task names card 502, which is also in --ids' "$err")"
-# ⭐ THE CASE A CALLER REACHES WITHOUT TYPING A REPEAT — the whole reason this is decided here and
-# not left to the board, which would refuse it naming a number nobody typed.
-kbc reorder --ids 901,502 --after-task EXT-A
-eq "⭐ reorder: an anchor given as the EXTERNAL id of a card in --ids → rc 2, NO PUT" "2|0" \
-   "$rc|$(kb_stub_count PUT '/tasks/reorder.json')"
-eq "…and the lookup it took to find that out did happen (control)" "1" \
-   "$(kb_stub_count GET '/tasks/search.json')"
 # The negative control: an anchor that is NOT in --ids is not refused, through the same code.
 R_BODY="$(r_resp 501,502 400 600 false)" kbc reorder --ids 501,502 --after-task 400
 eq "control: an anchor outside --ids still reaches the wire" "0|1" \
@@ -712,19 +698,13 @@ eq "--push, no scope: rc 0"                                     "0" "$rc"
 R_BODY="$(r_resp 303 301 302 false)" kbc reorder --task 303 --push
 eq "--push, no scope: a card left above it IS a HARD FAILURE (the top bracket gate applies)" "1|true" \
    "$rc|$(has 'landed with before_task_id=301, where this call asked for before_task_id=null' "$err")"
-# card#10922 review round 3 (MINOR M1): 901 is NOT one of the five modelled cards either, and
-# neither is its neighbour 302 here — this leg tests ONLY that --task resolves an external id
-# through the same resolver --ids does; 901/302 are placeholders from a DIFFERENT, unmodelled
-# column, chosen simply to be distinct from 301…305 so a resolver bug reusing the wrong id could
-# not accidentally pass by coinciding with a real one.
-R_BODY="$(r_rel 901 null 302 -1 false)" kbc reorder --task EXT-A --up 1
-eq "--task takes an external id through the same resolver"      '0|1|"901"' \
-   "$rc|$(kb_stub_count GET '/tasks/search.json')|$(jq -c '.ids' <<<"$(rbody)")"
+R_BODY="$(r_rel 302 null 301 -1 false)" kbc reorder --task ' 302 ' --up 1
+eq "--task is trimmed before it goes on the wire"               '0|"302"' "$rc|$(jq -c '.ids' <<<"$(rbody)")"
 
 echo "-- moving by 0 places is a no-op: a message, rc 0, and NO request --"
 for _n in 0 000; do
-    kbc reorder --task EXT-A --up "$_n" --within-tag lane:C
-    eq "--up $_n: rc 0, nothing sent (not even the id lookup)" "0|0" "$rc|$(kb_stub_total)"
+    kbc reorder --task 303 --up "$_n" --within-tag lane:C
+    eq "--up $_n: rc 0, nothing sent"                          "0|0" "$rc|$(kb_stub_total)"
     eq "--up $_n: says so"                                     "true|true" \
        "$(has '--up 0 moves card' "$err")|$(has 'nothing was sent' "$err")"
 done
@@ -734,7 +714,7 @@ eq "--down 0: named as nothing to do"                           "true" \
    "$(has '--down 0 moves card' "$err")"
 _rmut zerostep 's/^        if \[\[ -z "\$n_raw" \]\]; then$/        if false; then/' _rm
 R_BODY="$(r_rel 303 null 302 0 true)" rrun "$_rm" reorder --task 303 --down 0
-eq "control: with the no-op guard removed, --down 0 reaches the wire" "1" "$(kb_stub_count PUT '/tasks/reorder.json')"
+eq "control: with the no-op guard removed, --down 0 is not answered as a no-op" "false" "$(has 'nothing to do' "$err")"
 
 echo "-- a malformed --within-tag is refused BEFORE --up 0 / --down 0 is read as a no-op --"
 # card#10922 review: the quote check used to sit AFTER the zero no-op, so a bad scope on a
@@ -777,13 +757,13 @@ eq "--up -1: a sign is refused, not read as the other direction" "true" \
    "$(has "--up takes a number of places (0 or more, digits only), got '-1'" "$err")"
 kbc reorder --ids 303 --up 1
 eq "--up with --ids: names --task as the subject"               "true" \
-   "$(has '--up moves ONE card and takes --task <id-or-ext>, not --ids' "$err")"
+   "$(has '--up moves ONE card and takes --task <card-number>, not --ids' "$err")"
 kbc reorder --up 1
 eq "--up with no --task: rc 2, and the refusal names --task"   "2|true" \
-   "$rc|$(has '--task <id-or-ext> with --up N' "$err")"
+   "$rc|$(has '--task <card-number> with --up N' "$err")"
 kbc reorder --task 303 --placement top
 eq "--task with --placement: says which flags --task goes with" "true|false" \
-   "$(has '--task goes with --up N, --down N or --push' "$err")|$(has 'has a member that names no card' "$err")"
+   "$(has '--task goes with --up N, --down N or --push' "$err")|$(has 'is not a card number' "$err")"
 # card#10922 review round 4: this return 2 is not what SETS the rc — --ids is blank whenever
 # --task is used instead, so the later blank-ids check (below, in the --ids member loop) ALSO
 # returns 2 on this exact call, whether or not this check ever ran. rc alone cannot prove this
@@ -798,7 +778,7 @@ _rmut taskanchor '/reorder --task goes with --up N, --down N or --push/{n;s/^   
 rrun "$_rm" reorder --task 303 --placement top
 eq "control: with ONLY this return 2 removed, rc is UNCHANGED at 2 — but a SECOND, unrelated refusal now cascades in too" \
    "2|true|true" \
-   "$rc|$(has '--task goes with --up N, --down N or --push' "$err")|$(has 'has a member that names no card' "$err")"
+   "$rc|$(has '--task goes with --up N, --down N or --push' "$err")|$(has 'is not a card number' "$err")"
 kbc reorder --ids 303 --placement top --within-tag lane:C
 eq "--within-tag beside --placement: scopes the relative forms only" "true" \
    "$(has '--within-tag scopes --up, --down and --push only' "$err")"
@@ -816,7 +796,7 @@ _rmut sign 's/^        if ! kb_ere_match "\$n_raw" '"'"'\^\[0-9\]+\$'"'"'; then$
 rrun "$_rm" reorder --task 303 --up abc
 eq "control: with the digits guard removed, a non-number is NOT refused offline" "false" \
    "$(has 'takes a number of places' "$err")"
-_rmut idsrel '/moves ONE card and takes --task <id-or-ext>, not --ids/{n;s/^            return 2$/            :/;}' _rm
+_rmut idsrel '/moves ONE card and takes --task <card-number>, not --ids/{n;s/^            return 2$/            :/;}' _rm
 R_BODY="$(r_rel 303 null 302 -1 false)" rrun "$_rm" reorder --ids 303 --task 303 --up 1
 eq "control: with the --ids refusal removed the call reaches the wire" "1" "$(kb_stub_count PUT '/tasks/reorder.json')"
 _rmut withinanchor '/--within-tag scopes --up, --down and --push only/{n;s/^            return 2$/            :/;}' _rm

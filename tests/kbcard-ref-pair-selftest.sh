@@ -607,9 +607,9 @@ for _args in "--dl DL-7" "--version v1" "--pr 179"; do
     eq "…says re-vendor the lib, and that nothing was written" "true|true" \
        "$(has 're-vendor the lib with this kbcard' "$err")|$(has 'NOTHING was written' "$err")"
 done
-# ⭐ The lookups that precede the card read refuse nothing first either: an external-id --task (a
-# search GET) and --assign (its own card GET) are both behind the offline pair preflight.
-for _args in "--task EXT-9846 --dl DL-7" "--task 505 --assign 7" "--task EXT-9846 --assign 7 --pr 179"; do
+# ⭐ The read that precedes the pair's own refuses nothing first either: --assign (its own card
+# GET) is behind the offline pair preflight.
+for _args in "--task 505 --assign 7" "--task 505 --assign 7 --pr 179"; do
     kb_stub_reset; rc=0
     # shellcheck disable=SC2086
     out="$(KB_STUB_PAYLOAD="$PR178" "$_psstale" patch $_args 2>"$TMP/e")" || rc=$?; err="$(cat "$TMP/e")"
@@ -620,7 +620,7 @@ done
 # ONLY kb_pr_named_verdict refuses every create-card and patch before any request, naming it —
 # never an unchecked write (which is what a new kbcard beside an old lib would otherwise be).
 _pnstale="$(_bin_beside_stale_lib "$TMP/stale-prnamed" "$BIN" kb_pr_named_verdict)"
-for _args in "patch --task 505 --dl DL-7" "patch --task EXT-9846 --pr 179" \
+for _args in "patch --task 505 --dl DL-7" "patch --task 505 --pr 179" \
              "create-card --type task --name probe" "create-card --type task --name probe --pr 179"; do
     kb_stub_reset; rc=0
     # shellcheck disable=SC2086
@@ -631,7 +631,7 @@ for _args in "patch --task 505 --dl DL-7" "patch --task EXT-9846 --pr 179" \
 done
 unset _pnstale
 # Control for those zero counts: the SAME calls through the real kbcard do reach the wire.
-for _args in "--task EXT-9846 --dl DL-7" "--task 505 --assign 7"; do
+for _args in "--task 505 --dl DL-7" "--task 505 --assign 7"; do
     kb_stub_reset; rc=0
     # shellcheck disable=SC2086
     "$BIN" patch $_args >/dev/null 2>&1 || rc=$?

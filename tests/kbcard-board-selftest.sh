@@ -204,21 +204,26 @@ eq "unlink: …says the server does not know the link"        "true" \
    "$(has 'does not know link 9 (HTTP 404)' "$err")"
 eq "unlink: …and is NOT worded as the policy refusal"       "false" "$(has 'POLICY' "$err")"
 U_DEL_HTTP='!curl 7' kbc unlink --link-id 9 --on 505
-eq "unlink: a request that never completed → rc 1"          "1" "$rc"
-eq "unlink: …says DID NOT COMPLETE, with no HTTP status"    "true" "$(has 'DID NOT COMPLETE' "$err")"
+eq "unlink: a request that never completed → rc 3"          "3" "$rc"
+eq "unlink: …says it did not complete, with no HTTP status" "true" \
+   "$(has 'The request did not complete (no HTTP status came back)' "$err")"
 eq "unlink: …and claims no outcome in either direction"     "true" \
-   "$(has 'claims an outcome in either direction' "$err")"
+   "$(has 'Nothing here says it landed and nothing says it did not' "$err")"
+eq "unlink: …says why curl failed, and not that a server said it" "true|false" \
+   "$(has 'kbcard:   curl failed: ' "$err")|$(has 'server said' "$err")"
 eq "unlink: …taking no post-witness read"                   "0" "$(kb_stub_count GET '/tasks/506.json')"
 U_DEL_HTTP=500 U_DEL_BODY='{"message":"boom"}' kbc unlink --link-id 9 --on 505
-eq "unlink: an unclassified failure → rc 1"                 "1" "$rc"
-eq "unlink: …calls the outcome UNKNOWN rather than picking one" "true" \
-   "$(has 'Whether anything was removed is UNKNOWN' "$err")"
+eq "unlink: a server error → rc 3"                          "3" "$rc"
+eq "unlink: …calls the outcome NOT KNOWN rather than picking one" "true" \
+   "$(has 'whether the write was saved is NOT KNOWN' "$err")"
+U_DEL_HTTP=422 U_DEL_BODY='{"message":"no"}' kbc unlink --link-id 9 --on 505
+eq "unlink: any other refusal → rc 1, nothing was removed"  "1|true" "$rc|$(has 'nothing was removed' "$err")"
 # A server that echoes request headers into its error body hands the bearer back (card#9777):
 # both arms that quote the body mask it. Paired with a positive control that the quote line was
 # printed and one that the DELETE really carried the token, so each absence is a measurement.
 for _ue in 403 500; do
     U_DEL_HTTP=$_ue U_DEL_ECHO=1 kbc unlink --link-id 9 --on 505
-    eq "unlink: HTTP $_ue echoing the bearer → rc 1"          "1" "$rc"
+    eq "unlink: HTTP $_ue echoing the bearer → rc 1, or 3 on a server error" "$([[ $_ue == 5* ]] && echo 3 || echo 1)" "$rc"
     eq "unlink: …control: the DELETE carried the token the body echoes" "stub-token" \
        "$(kb_stub_bearers DELETE '/task_links/9.json')"
     eq "unlink: …control: the 'server said' line was printed, with the echoed body" "true" \
@@ -321,7 +326,7 @@ eq "unlink with no flags names both forms"                  "true" "$(has 'or --
 eq "unlink with no flags issues no request"                 "0" "$(kb_stub_total)"
 kbc unlink --link-id 9
 eq "unlink --link-id with no --on → rc 2"                   "2" "$rc"
-eq "…names --on as the missing half"                        "true" "$(has 'requires --on <id-or-ext>' "$err")"
+eq "…names --on as the missing half"                        "true" "$(has 'requires --on <card-number>' "$err")"
 eq "…and issues no request"                                 "0" "$(kb_stub_total)"
 kbc unlink --on 505
 eq "unlink --on with no --link-id → rc 2"                   "2" "$rc"
@@ -354,20 +359,13 @@ eq "unlink with an unknown arg → rc 2"                      "2" "$rc"
 eq "…names the argument"                                    "true" "$(has "unknown arg '--frobnicate'" "$err")"
 eq "…and issues no request"                                 "0" "$(kb_stub_total)"
 
-echo "-- the global --board selects the board through the SAME resolution \`link\` uses --"
-# There is no second board-resolution path: the ref lookup this verb does is resolve_task's,
-# so the board reaches the wire in the one place it always did. Asserted as a DIFFERENT board
-# id on the wire, not merely as a run that succeeded.
-kbc unlink --link-id 9 --on ext-abc
-eq "unlink: an external ref resolves through the board's own search" "0" "$rc"
-eq "unlink: …carrying the DEFAULT board's id"               "true" \
-   "$(has 'board_id%3D42' "$(kb_stub_lines GET '/tasks/search.json')")"
-kbc --board other unlink --link-id 9 --on ext-abc
-eq "--board other unlink: rc 0"                             "0" "$rc"
-eq "--board other unlink: the OTHER board's id is what goes on the wire" "true" \
-   "$(has 'board_id%3D77' "$(kb_stub_lines GET '/tasks/search.json')")"
-eq "--board other unlink: …and the default board's id does not"  "false" \
-   "$(has 'board_id%3D42' "$(kb_stub_lines GET '/tasks/search.json')")"
+echo "-- a card named by anything but its number is refused before the read --"
+for _args in "--link-id 9 --on ext-abc" "--from ext-abc --to 600 --relation blocks" "--from 505 --to ext-abc --relation blocks"; do
+    # shellcheck disable=SC2086
+    kbc unlink $_args
+    eq "unlink $_args: rc 2, nothing sent"                  "2|0" "$rc|$(kb_stub_total)"
+done
+unset _args
 
 unset -f kb_stub_route u_card
 unset U_OUT9 U_IN9 U_OUT12 U_FROM_PRE U_FROM_POST U_TO bad f
@@ -563,12 +561,10 @@ kbc --board noid create-card --type feature --name probe
 eq "C1 exported 13, env declares NONE → rc 2, no request" "2|0" "$rc|$(kb_stub_total)"
 eq "  …naming the env that declares no id"                "true" "$(has "$HOME/.kanban-noid-board.env declares no KB_BOARD_ID" "$err")"
 unset KB_BOARD_ID
-# Every board-scoped verb, not create-card alone. With KB_BOARD_ID empty, resolve_task's lookup
-# was `board_id= external_id:<ref>`, which the server reads as free text over EVERY board the
-# token sees, so a patch/move landed on a card on another board at rc 0; list, search and the
-# field routes read `/boards//…`. One family per request shape: an external-ref resolve (patch,
-# move), a board card list (list), a board search (search), a board custom-field read (field).
-for _v in "patch --task some-ref --name x" "move --task some-ref --column backlog" \
+# Every board-scoped verb, not create-card alone. With KB_BOARD_ID empty, list, search and the
+# field routes would read `/boards//…`. One family per request shape: a card write (patch, move),
+# a board card list (list), a board search (search), a board custom-field read (field).
+for _v in "patch --task 505 --name x" "move --task 505 --column backlog" \
           "list" "search probe" "field list"; do
     read -ra _argv <<<"$_v"
     kbc --board noid "${_argv[@]}"
@@ -593,8 +589,8 @@ export KB_BOARD_ID=5
 kbc create-card --type feature --name probe
 eq "exported id EQUAL to the env's → no warning, just the confirmation" "0|1" "$rc|$(grep -c . <<<"$err")"
 unset KB_BOARD_ID
-CB_HTTP=500 kbc create-card --type feature --name probe
-eq "a failed POST → rc 1 and NO success line"             "1|false" "$rc|$(has 'created on board' "$err")"
+CB_HTTP=422 kbc create-card --type feature --name probe
+eq "a refused POST → rc 1 and NO success line"             "1|false" "$rc|$(has 'created on board' "$err")"
 
 unset -f kb_stub_route cb_board
 

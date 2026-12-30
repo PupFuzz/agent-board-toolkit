@@ -54,7 +54,7 @@
 #                              this repo's standing reading of a write whose transport died
 #                              — kb_api's $KB_API_RC_TRANSPORT contract in
 #                              bin/_kb-board-lib.sh owns it, promote-released-cards and
-#                              kbcard's _kbc_unfinished_write_note already apply it — and
+#                              kbcard's _kbc_send already apply it — and
 #                              the claim POST is a write.
 #       2xx, no usable value — degrades under --peek; REFUSES on the claim (card#10230).
 #                              The number is allocated server-side; only the answer was lost.
