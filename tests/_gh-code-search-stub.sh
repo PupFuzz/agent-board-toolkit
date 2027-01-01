@@ -19,9 +19,10 @@
 # live API drives it (measured: `gh api search/code -f q=user:` → body on stdout, `gh:
 # ERROR_TYPE_QUERY_PARSING_FATAL … (HTTP 422)` on stderr, rc 1).
 #
-# IT ALSO RECORDS ITS ARGV to $GCS_ARGV (one argument per line), which is how the wire-shape
+# IT ALSO APPENDS ITS ARGV to $GCS_ARGV (one argument per line), which is how the wire-shape
 # assertions read what was actually sent — the query, the per_page, the method and the path —
-# rather than trusting the tool's own echo of them.
+# rather than trusting the tool's own echo of them. Appended, so that a second request shows; the
+# selftest empties the file before each run.
 #
 # An invocation that is not an `api … search/code …` call is a FATAL rc 2 naming what it saw,
 # never a silent success: a stub that quietly answers an empty envelope to a call it does not
@@ -30,7 +31,7 @@
 set -uo pipefail
 
 if [ -n "${GCS_ARGV:-}" ]; then
-    printf '%s\n' "$@" > "$GCS_ARGV"
+    printf '%s\n' "$@" >> "$GCS_ARGV"
 fi
 
 seen_api=0
