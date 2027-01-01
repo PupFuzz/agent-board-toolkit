@@ -67,7 +67,7 @@
 # WHERE THE SHIPPED REFS COME FROM. An explicit set (`--dls "DL-1,DL-2"` and/or `--cards "12,34"`),
 # else the git range <base>..<head>:
 #   - DL tokens via `ref_token_regex` (default DL-[0-9]+), matched on the numeric part against a
-#     card's `payload.dl_number`;
+#     card's `payload.dl_number`. A value `grep -E` cannot use refuses the run (rc 2);
 #   - the number of the pull request GitHub records a NON-MERGE commit as the merge commit of (a
 #     squash merge, or the last commit of a rebase merge). A `(#NNN)` in a subject is never used to
 #     match; a commit that ends in one and is no pull request is only named.
@@ -509,10 +509,29 @@ fi
 # The RESOLVED api_base, whichever source it came from, is host-validated before any token is sent.
 # Treat any api_base change in a PR as a credential-scope change.
 [ -f "$CONFIG" ] || die "no $CONFIG in this repo"
+# Checked before any key is read, so no read below can fail in jq: its exit 5 would become this tool's,
+# where 5 is "refused as incomplete" (EXIT CODES). `-s` because jq reads an empty file, and a file of
+# several objects, without an error.
+jq -es 'length == 1 and (.[0] | type == "object" and (.promote | type == "object" or . == null))' "$CONFIG" >/dev/null \
+  || die "cannot use $CONFIG — it must hold exactly one JSON object, and its \`promote\` must be an object (if jq could not read the file, its reason is above). Nothing was promoted"
 cfg() { jq -r "$1 // empty" "$CONFIG"; }
 BOARD="$(cfg '.promote.board_id')"
 STAGE="$(cfg '.promote.released_stage_id')"
 REF_RE="$(cfg '.ref_token_regex')"; REF_RE="${REF_RE:-DL-[0-9]+}"
+# The greps that use REF_RE run under `|| true`, because no match is a valid answer. A pattern grep
+# cannot use would read as no match too, and the run would end "nothing to do" at rc 0, so it refuses
+# here. `_key_usability` in release-artifacts-check rules on the same key, and
+# tests/mirror-pair-parity-selftest.sh compares the two.
+[ "$(cfg '.ref_token_regex // "" | type')" = string ] \
+  || die "ref_token_regex in $CONFIG must be a string. Nothing was promoted"
+case "$REF_RE" in
+  *[!$' \t\n\r\v\f']*) ;;
+  *) die "ref_token_regex in $CONFIG is only whitespace, so it can find no reference. Nothing was promoted" ;;
+esac
+RE_RC=0
+RE_ERR="$(grep -oiE "$REF_RE" </dev/null 2>&1)" || RE_RC=$?
+[ "$RE_RC" -le 1 ] \
+  || die "ref_token_regex in $CONFIG is '$REF_RE', which grep -E cannot use (${RE_ERR%%$'\n'*}). Nothing was promoted. Correct the pattern and run again"
 
 # api_base: $KANBAN_API_BASE first, else the committed .promote.api_base. ONE resolution feeds ONE
 # guard. $API_SRC names only the channel, so printing it discloses nothing.
