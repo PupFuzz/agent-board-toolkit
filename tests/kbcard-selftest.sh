@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
-# kbcard-selftest.sh — deterministic, network-free unit checks for kbcard's pure
-# mapping logic: stage_name (the KB_STAGE_* reverse lookup), _kbc_user_name (the
-# KB_USER_* one) and _kbc_annotate_card (show's stage/column/assignee population). The rule under test is omit-don't-null (card
-# #4387): a `"stage": null` emitted for a card that IS in a stage reads as "no
-# stage" and caused a false "auto-move is broken" escalation. Sources the bin
-# (main-guarded) and asserts on its pure functions. Matches the toolkit's
-# selftest-CI convention (no bats/shunit2; a runnable script CI invokes).
-#
-# After them come the fields that `create-card`, `move`, `patch` and `list` send and print. Every other
-# command group has a kbcard-*-selftest.sh of its own.
+# kbcard-selftest.sh — the kbcard functions that build what it prints and sends, called as
+# functions: stage and seat names, the write echo, the `list` projection, the payload, and the fields
+# and refusals of `create-card`, `patch` and `move`. No network. What each verb does as a program is
+# in the other kbcard-*-selftest.sh files.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -16,6 +10,21 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 source "$HERE/_selftest-prelude.sh"
 # shellcheck source=/dev/null
 source "$HERE/_kbcard-lib.sh"
+
+# A board in the operator's shell must not be reached from here.
+kb_stub_scrub_env
+
+_REAL_WRITE_ECHO="$(declare -f _kbc_write_echo)"
+
+# _stand_ins — for each section whose request stand-in answers with the request body.
+# The write echo prints the response as it is; `eval "$_REAL_WRITE_ECHO"` puts the real one back.
+# The twin check, which reads whole boards, passes, and the filing bar and the title rules are off;
+# kbcard-twin-selftest.sh and kbcard-text-selftest.sh test those.
+_stand_ins() {
+    _kbc_write_echo() { printf '%s' "$3"; }   # $3 is the response
+    _kbc_twin_check() { :; }
+    export KB_MINT_BAR=off KB_TITLE_BAR=off
+}
 
 # annot <task-json> <jq-expr>: run the annotator and project one value out.
 annot() { _kbc_annotate_card "$1" | jq -c "$2"; }
@@ -208,21 +217,10 @@ rm -f "$_MOVE_BODY" "$_MOVE_ERR"; unset _MOVE_BODY _MOVE_ERR; trap - EXIT
 
 # ---------------------------------------------------------------------------
 echo "== cmd_create_card --triaged — born-triaged tag (card #4617) =="
-# Network-free: stub the POST to echo the request body ($3) and the write-echo to
-# pass it through, so we assert on the tags the create body WOULD send. Defined
-# AFTER the real-_kbc_write_echo block above so those checks use the real fn.
-# Capture the real projection first — the echo-parity pair near the end restores it.
-eval "_kbc_write_echo_orig() $(declare -f _kbc_write_echo | tail -n +2)"
+# The request stand-in answers with the request body, so the checks read what would be sent.
 kb_api() { printf '%s' "$3"; }
-_kbc_write_echo() { printf '%s' "$3"; }   # $3 is the response (see its new signature)
+_stand_ins
 export KB_BOARD_ID=12 KB_STAGE_BACKLOG=48
-# These sourced-function legs load no board env, so the filing bar and the title rules would refuse
-# cmd_create_card below; they test other flags. The bars' own legs run as a process in
-# kbcard-text-selftest.sh, where kb_board_keys_unset clears these exports before each board env is sourced.
-export KB_MINT_BAR=off KB_TITLE_BAR=off
-# The twin check reads whole boards, which these legs have no API for; its legs run as a process
-# in tests/kbcard-twin-selftest.sh.
-_kbc_twin_check() { :; }
 
 # has_tag <body-json> <tag> → membership of the created card's flat .tags array.
 has_tag() { jq -e --arg t "$2" '((.tags // []) | index($t)) != null' <<<"$1" >/dev/null && echo true || echo false; }
@@ -636,7 +634,7 @@ eq "malformed --dl → no payload" ""  "$out"
 # byte-identical payload — the whole point of sharing one assembler. Stub the
 # API to echo the request body; assert the flat .payload objects match.
 kb_api() { printf '%s' "$3"; }
-_kbc_write_echo() { printf '%s' "$3"; }   # $3 is the response (see its new signature)
+_stand_ins
 export KB_BOARD_ID=12 KB_STAGE_BACKLOG=48 KB_TYPE_TASK=21 KB_CF_VERSION_TARGET=99
 unset KB_TYPING_MODE 2>/dev/null || true
 cpay="$(cmd_create_card --type task --name x --dl DL-7 --pr 42 --pr-url https://github.com/o/r/pull/42 --version v1.0.0 2>/dev/null | jq -Sc '.payload')"
@@ -686,7 +684,7 @@ eq "patch --swimlane typo → rc 2 (loud, no write)" "2" "$rc"
 # and other patches keep their echo shape. The REAL _kbc_write_echo (captured above,
 # restored here — not a copy) + a kb_api returning the server's {data:…} envelope.
 kb_api() { printf '%s' '{"data":{"id":99,"name":"x","workflow_stage_id":5,"swimlane_id":2}}'; }
-eval "_kbc_write_echo() $(declare -f _kbc_write_echo_orig | tail -n +2)"
+eval "$_REAL_WRITE_ECHO"
 eq "patch --swimlane echo surfaces swimlane_id"      "true"  "$(cmd_patch --task 99 --swimlane backend 2>/dev/null | jq 'has("swimlane_id")')"
 eq "patch WITHOUT --swimlane echo omits swimlane_id" "false" "$(cmd_patch --task 99 --dl DL-1 2>/dev/null | jq 'has("swimlane_id")')"
 unset -f sp
@@ -703,7 +701,7 @@ echo "== cmd_create_card --swimlane — birth a card ON a lane (card#5671, round
 # below is about a POST that must never happen, which a body assertion alone cannot show.
 _CC_POSTED="$(mktemp)"; trap 'rm -f "$_CC_POSTED"' EXIT
 kb_api() { printf 'yes' > "$_CC_POSTED"; printf '%s' "$3"; }
-_kbc_write_echo() { printf '%s' "$3"; }   # $3 is the response (see its new signature)
+_stand_ins
 export KB_BOARD_ID=12 KB_STAGE_BACKLOG=48 KB_TYPE_TASK=21
 cc() { : > "$_CC_POSTED"; cmd_create_card --type task --name x "$@" 2>/dev/null | jq -c '.'; }
 
@@ -750,7 +748,7 @@ done
 # so the caller sees the lane the server recorded. Uses the REAL projection over a server
 # {data:…} envelope (captured before the patch block; restored here, not re-implemented).
 kb_api() { printf '%s' '{"data":{"id":77,"name":"x","workflow_stage_id":48,"swimlane_id":2}}'; }
-eval "_kbc_write_echo() $(declare -f _kbc_write_echo_orig | tail -n +2)"
+eval "$_REAL_WRITE_ECHO"
 eq "create --swimlane echo surfaces swimlane_id"      "true" \
    "$(cmd_create_card --type task --name x --swimlane backend 2>/dev/null | jq 'has("swimlane_id")')"
 eq "create WITHOUT --swimlane echo omits swimlane_id" "false" \
@@ -759,7 +757,7 @@ eq "create WITHOUT --swimlane echo omits swimlane_id" "false" \
 rm -f "$_CC_POSTED"; unset _CC_POSTED; trap - EXIT
 unset KB_BOARD_ID KB_STAGE_BACKLOG KB_TYPE_TASK
 unset KB_SWIMLANE_1 KB_SWIMLANE_2
-unset -f cc _kbc_write_echo_orig
+unset -f cc
 
 # ---------------------------------------------------------------------------
 echo "== patch's corrective setters — the five write-once-at-birth fields (card#5776) =="
@@ -782,7 +780,7 @@ kb_api() {
         *)   printf '%s' "$3" ;;
     esac
 }
-_kbc_write_echo() { printf '%s' "$3"; }   # $3 is the response (see its new signature)
+_stand_ins
 export KB_BOARD_ID=12 KB_STAGE_BACKLOG=48 KB_STAGE_IN_REVIEW=50
 # pb <args…> — run cmd_patch on a fresh request log, return the PATCH request body.
 pb() { : > "$_REQ_LOG"; cmd_patch --task 99 "$@" 2>/dev/null; }
@@ -1123,7 +1121,7 @@ kb_api() {
         *) printf '%s' "$3" ;;
     esac
 }
-_kbc_write_echo() { printf '%s' "$3"; }   # $3 is the response (see its new signature)
+_stand_ins
 export KB_BOARD_ID=12 KB_STAGE_BACKLOG=48 KB_TYPE_TASK=21
 unset KB_TYPING_MODE 2>/dev/null || true
 rreqs() { tr '\n' ' ' < "$_REF_LOG" | sed 's/ $//'; }
@@ -1180,14 +1178,12 @@ echo "== value-taking flags reject an EMPTY value (card#5146) =="
 # correlation ref it was told to carry, which never promotes at release. The guard makes
 # the flag's PRESENCE the dispatch signal. RED-when-reverted: drop kb_require_value from
 # the --dl arm and the first two assertions flip (rc 0, body `{}`).
-# Echo the request body back and pass the write echo through (the block above restored the
-# REAL _kbc_write_echo, which expects a server {data:…} envelope this stub does not send).
 kb_api() { printf '%s' "$3"; }   # $3 is the request body
-_kbc_write_echo() { printf '%s' "$3"; }   # $3 is the response (see its new signature)
+_stand_ins
 
 rc=0; err="$(cmd_patch --task 99 --dl "" 2>&1 >/dev/null)" || rc=$?
 eq "patch --dl \"\" → rc 2"                        "2"    "$rc"
-eq "patch --dl \"\" names the flag"                "true" "$(case "$err" in *'--dl requires a non-empty value'*) echo true ;; *) echo false ;; esac)"
+eq "patch --dl \"\" names the flag"                "true" "$(has '--dl requires a non-empty value' "$err")"
 # The negative control that makes the above attributable: a REAL value still stamps.
 eq "patch --dl DL-7 still stamps (control)"        "DL-0007" \
    "$(cmd_patch --task 99 --dl DL-7 2>/dev/null | jq -r '.payload.dl_number')"
@@ -1220,18 +1216,17 @@ GUARDED_NOT_DRIVEN=(--board            # the global pre-verb flag; driven empty 
                     --field --from --to --relation --key --label
                     --not-duplicate-of)  # driven empty in kbcard-twin-selftest.sh
 expect_value_flags "$BIN" "${DRIVEN_HERE[@]}" "${GUARDED_NOT_DRIVEN[@]}"
-for f in --dl --pr --pr-url --issue --issue-url --version --column --swimlane --description \
-         --name --tags --add-tags --remove-tags --type --external-id --origin --assign --block-reason --clear --partial \
-         --component --risk; do
+for f in "${DRIVEN_HERE[@]}"; do
+    [[ "$f" != --task ]] || continue   # driven on its own, below
     rc=0; err="$(cmd_patch --task 99 "$f" "" 2>&1 >/dev/null)" || rc=$?
     eq "patch $f \"\" → rc 2"                      "2"    "$rc"
-    eq "patch $f \"\" names the flag"              "true" "$(case "$err" in *"$f requires a non-empty value"*) echo true ;; *) echo false ;; esac)"
+    eq "patch $f \"\" names the flag"              "true" "$(has "$f requires a non-empty value" "$err")"
 done
 
 # A trailing flag with no argument at all names the flag rather than leaking `set -u`.
 rc=0; err="$(cmd_patch --task 99 --dl 2>&1 >/dev/null)" || rc=$?
 eq "patch trailing --dl → rc 2"                    "2"    "$rc"
-eq "patch trailing --dl does not leak set -u"      "false" "$(case "$err" in *'unbound variable'*) echo true ;; *) echo false ;; esac)"
+eq "patch trailing --dl does not leak set -u"      "false" "$(has 'unbound variable' "$err")"
 
 # --task itself is a REQUIRED flag and was already guarded by its own -z check; assert the
 # empty case still fails loud so the new guard didn't displace it into a different verdict.

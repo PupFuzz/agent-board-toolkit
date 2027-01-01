@@ -9,6 +9,9 @@ source "$HERE/_selftest-prelude.sh"
 # shellcheck source=/dev/null
 source "$HERE/_kbcard-lib.sh"
 
+# A board in the operator's shell must not be reached from here.
+kb_stub_scrub_env
+
 echo "== cmd_archive / cmd_delete — arg guards + dry-run + non-TTY --hard refusal =="
 # These paths are network-free: a NUMERIC --task short-circuits resolve_task (no
 # search call), --dry-run returns before any API call, and the non-TTY --hard
@@ -106,8 +109,9 @@ _PATCH_FILE="$(mktemp)"; _ERR_FILE="$(mktemp)"
 trap 'rm -f "$KB_LOG_FILE" "$_PATCH_FILE" "$_ERR_FILE"' EXIT
 kb_api() { case "$2" in */tasks/*) printf '%s' "$3" > "$_PATCH_FILE" ;; esac; printf '{"data":{"id":42}}'; }
 _reset() { : > "$_PATCH_FILE"; : > "$KB_LOG_FILE"; }
-# run <args...> — cmd_archive at TOP LEVEL (no $() around it) so rc + the file side
-# effects are the parent's; sets rc/err/patched/logtxt for the assertions.
+# run <args...> — cmd_archive outside a command substitution, so that rc is this shell's; sets
+# rc/err/patched/logtxt. The `||` suspends errexit, so a gate that cannot run is tested below in a
+# process of its own.
 run() { rc=0; cmd_archive "$@" >/dev/null 2>"$_ERR_FILE" || rc=$?;
         err="$(cat "$_ERR_FILE")"; patched="$(cat "$_PATCH_FILE")"; logtxt="$(cat "$KB_LOG_FILE")"; }
 
@@ -152,17 +156,27 @@ _reset; run --task 42 --force
 eq "force + gate-infra failure → archive PATCH sent" "true" "$(has '"_action":"archive"' "$patched")"
 eq "force + gate-infra failure → audited override"   "true" "$(has 'ARCHIVE-FORCE task=42' "$logtxt")"
 eq "force + gate-infra failure → FORCED line names it" "true" "$(has 'infra could not run' "$err")"
-# Non-force stays FAIL-CLOSED: a gate-infra failure aborts before any PATCH (the
-# non-force assignment intentionally has no `|| …`, so set -e refuses).
-_reset; run --task 42
-eq "non-force + gate-infra failure → no archive PATCH" "" "$patched"
+# Without --force the fault must end the program, which errexit does; `run` suspends errexit, so this
+# one is a process of its own.
+_gate_child='set -euo pipefail; source "'"$BIN"'";
+  kb_api() { case "$1" in PATCH) printf "%s" "$3" > "$_PATCH_FILE" ;; esac; printf "{\"data\":{\"id\":42}}"; }
+  _kbc_archive_decision() { return 127; }
+  cmd_archive "$@"'
+gate_child() { _reset; rc=0; _PATCH_FILE="$_PATCH_FILE" KBCARD_LOG_FILE="$KB_LOG_FILE" bash -c "$_gate_child" _ "$@" >/dev/null 2>&1 || rc=$?; }
+gate_child --task 42
+eq "non-force + gate-infra failure → non-zero exit" "true" "$([[ "$rc" -ne 0 ]] && echo true || echo false)"
+eq "non-force + gate-infra failure → no archive PATCH" "" "$(cat "$_PATCH_FILE")"
+gate_child --task 42 --force
+eq "control: the same process with --force sends the PATCH" "true" \
+   "$(has '"_action":"archive"' "$(cat "$_PATCH_FILE")")"
 
-# --dry-run stays offline: prints the PATCH, never calls the gate (a stub that would
-# fatal proves the gate is not reached under --dry-run).
-_kbc_archive_decision() { echo "GATE MUST NOT RUN UNDER DRY-RUN" >&2; return 99; }
+# --dry-run must not ask the gate. The stand-in leaves a mark, because its failure could be ignored.
+_kbc_archive_decision() { echo asked > "$_ERR_FILE"; return 99; }
+: > "$_ERR_FILE"
 out="$(cmd_archive --task 42 --dry-run 2>/dev/null)"
 eq "dry-run still prints the archive PATCH" "true" "$(has '"_action":"archive"' "$out")"
-unset -f _kbc_archive_decision kb_api _reset run
+eq "dry-run does not ask the gate" "" "$(cat "$_ERR_FILE")"
+unset -f _kbc_archive_decision kb_api _reset run gate_child
 rm -f "$KB_LOG_FILE" "$_PATCH_FILE" "$_ERR_FILE" 2>/dev/null || true
 unset KB_LOG_FILE _PATCH_FILE _ERR_FILE; trap - EXIT
 
