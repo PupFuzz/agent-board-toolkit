@@ -1216,14 +1216,6 @@ stage_name() {
     [[ -n "$found" ]] || return 1
     printf '%s' "$found"
 }
-# Resolve a --type alias to the board's NATIVE card_type_id, config-driven from
-# KB_TYPE_<ALIAS> in the board env — ANY alias, not a hardcoded six (so a board's
-# own taxonomy, e.g. KB_TYPE_TECH_DEBT, types all its cards). Prints the id ONLY
-# when the board has a real native type for the alias; prints nothing when the
-# caller should fall back to a `type:<alias>` tag — i.e. the alias is unset/`000`,
-# or KB_TYPING_MODE=tags forces tag mode. NEVER fails: a board with no native types
-# (all-tag) or only some (mixed) is a supported shape, not an error. This
-# generalizes the BR-3.3 field-skip (version_target) from custom fields to types.
 # _kbc_env_var <KIND> <name>: the board-env VARIABLE NAME a config-driven <name> resolves
 # through — KB_TYPE_<ALIAS> for a card type, KB_USER_<SEAT> for a seat. ONE owner for that
 # spelling (upcase; hyphen → underscore, because an env-var suffix cannot hold a hyphen while
@@ -1234,6 +1226,14 @@ _kbc_env_var() {
     printf 'KB_%s_%s' "$1" "$(printf '%s' "$2" | tr '[:lower:]-' '[:upper:]_')"
 }
 
+# native_type_id <alias>: a --type alias to the board's NATIVE card_type_id, config-driven from
+# KB_TYPE_<ALIAS> in the board env — ANY alias, not a hardcoded six (so a board's
+# own taxonomy, e.g. KB_TYPE_TECH_DEBT, types all its cards). Prints the id ONLY
+# when the board has a real native type for the alias; prints nothing when the
+# caller should fall back to a `type:<alias>` tag — i.e. the alias is unset/`000`,
+# or KB_TYPING_MODE=tags forces tag mode. NEVER fails: a board with no native types
+# (all-tag) or only some (mixed) is a supported shape, not an error. This
+# generalizes the BR-3.3 field-skip (version_target) from custom fields to types.
 native_type_id() {
     [[ "${KB_TYPING_MODE:-}" == "tags" ]] && return 0   # forced tag mode → no native id
     local var id
@@ -1451,6 +1451,33 @@ _kbc_board_cards() {
     return 1
 }
 
+# _kbc_decline_nulls [<payload-json>]: the payload with a null for each correlation stamp it does
+# not set. Declining a card (→ wont_do) clears those stamps in the SAME PATCH: a stale
+# dl_number/pr_url left on a declined card can later match a recycled DL/PR and resurrect it in a
+# release-promote scan (a bare pr_number promotes nothing, but is cleared too).
+# issue_number/issue_url are deliberately NOT nulled: bin/promote-released-cards never matches on
+# issue_number, so a stale one resurrects nothing. The kanban v3 payload PATCH merges per-key — an
+# explicit JSON null DELETES a key, an omitted key is untouched. Merge order makes an
+# explicitly-passed ref flag win over the null (right-hand precedence), so a caller who stamps a
+# ref while declining keeps what they explicitly set. Shared by BOTH decline call-sites (move +
+# patch --column wont_do) so the hygiene invariant has one owner.
+_kbc_decline_nulls() {
+    # NB: not `${1:-{}}` — bash ends the expansion at the FIRST `}`, mangling a
+    # supplied argument into `<arg>}` (invalid JSON).
+    local p="${1:-}"
+    [[ -n "$p" ]] || p='{}'
+    jq -n --argjson p "$p" '{dl_number: null, pr_number: null, pr_url: null} + $p'
+}
+
+# _kbc_clearable: THE ONE DECLARATION of the payload fields `patch --clear` may null — one
+# `<field> <payload key>` line each, <field> spelled as its setter flag without the `--`. Both the
+# key a clear writes and the accepted set a refusal prints are read from here. A field added here
+# must reach _kbc_build_payload as a local named <field> with `-` as `_`: the setter exclusion
+# reads the setter's value by that name.
+_kbc_clearable() {
+    printf '%s\n' 'origin origin' 'version version_target' 'pr pr_number' 'pr-url pr_url' 'issue-url issue_url'
+}
+
 # _kbc_build_payload <dl> <pr> <pr_url> <version> <issue> <issue_url> [origin] [clear]: assemble
 # the task.payload object shared by create-card and patch from the optional card-metadata
 # flags. Prints a JSON object (`{}` when nothing is set) on stdout; returns 2, before any
@@ -1478,32 +1505,6 @@ _kbc_board_cards() {
 # untouched. <clear> trails origin for the same reason: it is patch's raw --clear comma list, and
 # create-card has no such flag. A value must flow through this single assembler rather than be
 # appended by the caller, which would re-duplicate the per-key typing this helper exists to own.
-# Declining a card (→ wont_do) clears its correlation stamps in the SAME PATCH: a stale
-# dl_number/pr_url left on a declined card can later match a recycled DL/PR and
-# resurrect it in a release-promote scan (a bare pr_number promotes nothing, but is cleared too). issue_number/issue_url are deliberately NOT nulled:
-# bin/promote-released-cards never matches on issue_number, so a stale one resurrects nothing.
-# The kanban v3 payload PATCH merges per-key —
-# an explicit JSON null DELETES a key, an omitted key is untouched. Merge order makes an
-# explicitly-passed ref flag win over the null (right-hand precedence), so a caller who
-# stamps a ref while declining keeps what they explicitly set. Shared by BOTH decline
-# call-sites (move + patch --column wont_do) so the hygiene invariant has one owner.
-_kbc_decline_nulls() {
-    # NB: not `${1:-{}}` — bash ends the expansion at the FIRST `}`, mangling a
-    # supplied argument into `<arg>}` (invalid JSON).
-    local p="${1:-}"
-    [[ -n "$p" ]] || p='{}'
-    jq -n --argjson p "$p" '{dl_number: null, pr_number: null, pr_url: null} + $p'
-}
-
-# _kbc_clearable: THE ONE DECLARATION of the payload fields `patch --clear` may null — one
-# `<field> <payload key>` line each, <field> spelled as its setter flag without the `--`. Both the
-# key a clear writes and the accepted set a refusal prints are read from here. A field added here
-# must reach _kbc_build_payload as a local named <field> with `-` as `_`: the setter exclusion
-# reads the setter's value by that name.
-_kbc_clearable() {
-    printf '%s\n' 'origin origin' 'version version_target' 'pr pr_number' 'pr-url pr_url' 'issue-url issue_url'
-}
-
 _kbc_build_payload() {
     local dl="$1" pr="$2" pr_url="$3" version="$4" issue="${5:-}" issue_url="${6:-}" origin="${7:-}" clear="${8:-}"
     # The free-text payload values take the blank refusal every free-text flag takes, from the
@@ -5528,8 +5529,8 @@ _kbc_archive_decision() {
     # leaves the shim an empty stdin, which it refuses as a card-less request. The card is
     # the FIRST text on the stream; `inputs` then yields one object per board text, exactly
     # as a board-only stdin did.
-    { printf '%s\n' "$card"; printf '%s' "$board"; } | jq -c -n --arg repo "$repo" --arg board_id "$KB_BOARD_ID" \
-            'input as $card | inputs | {card:$card, surviving_cards:., repo:$repo, board_id:$board_id}' \
+    { printf '%s\n' "$card"; printf '%s' "$board"; } | jq -c -n --arg repo "$repo" \
+            'input as $card | inputs | {card:$card, surviving_cards:., repo:$repo}' \
         | python3 "$shim"
 }
 
@@ -5830,11 +5831,11 @@ _kbc_field_opts_check() {
 }
 
 # _kbc_fetch_fields: the board's custom fields as a JSON array (.data). One read
-# surface for both sub-verbs. A non-2xx propagates loudly (kb_api prints the error
-# body — KB_API_ERRBODY=1 — and returns non-zero).
+# surface for every `field` sub-verb and for the --component / --risk check. A non-2xx
+# propagates loudly (kb_api prints the error body — KB_API_ERRBODY=1 — and returns non-zero).
 #
-# A 2xx no field set can be read out of refuses HERE rather than downstream, because both
-# sub-verbs would otherwise turn an unreadable body into a claim about the BOARD: `field list`
+# A 2xx no field set can be read out of refuses HERE rather than downstream, because its
+# callers would otherwise turn an unreadable body into a claim about the BOARD: `field list`
 # projects it (an unreadable body is not an empty field set) and set-options resolves --field
 # against it (an unreadable body is not "that field is not defined"). One owner, one refusal.
 _kbc_fetch_fields() {

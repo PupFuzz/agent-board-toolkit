@@ -515,7 +515,7 @@ def may_archive(card, resolve, surviving_cards=None):
 def _derive_card_source(card):
     return None
 PY
-    out="$(printf '{"card":{"id":1},"surviving_cards":[],"repo":"","board_id":"12"}'         | KBCARD_KANBAN_COMMON="$kc/kanban_common.py" _py "$1/_kbc-may-archive.py" 2>&1)" || rc=$?
+    out="$(printf '{"card":{"id":1},"surviving_cards":[],"repo":""}'         | KBCARD_KANBAN_COMMON="$kc/kanban_common.py" _py "$1/_kbc-may-archive.py" 2>&1)" || rc=$?
     printf '%s|%s' "$rc" "$out"
 }
 clean="$(_fresh_bin)"; mut="$(_fresh_bin)"; _strip_guard "_kbc-may-archive.py" "$mut"

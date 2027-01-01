@@ -3,8 +3,7 @@
 
 Reads ONE JSON object on stdin and prints ONE decision line on stdout:
 
-    {"card": <task>, "surviving_cards": [<task>...], "repo": "<owner/repo>|"",
-     "board_id": "<id>"}
+    {"card": <task>, "surviving_cards": [<task>...], "repo": "<owner/repo>|""}
         -> "ok\t<reason>" | "blocked\t<reason>" | "noprimitive\t<reason>"
 
 It is a THIN caller of the framework's shipped `may_archive` primitive
