@@ -13,9 +13,8 @@
 # reproduction in `.shellcheck-version`. `bin/_shellcheck-pinned` closes it, and this file is what
 # keeps it closed, on the two axes a green gate cannot see for itself:
 #
-#   1. THE CALL SITES. A pin held by one job is not a pin: ci.yml has three shellcheck call sites in
-#      three jobs, and the two that analyse a GENERATED file drift exactly as silently as the one
-#      that analyses the tree. Leg 2 derives every shellcheck invocation in every workflow's `run:`
+#   1. THE CALL SITES. A pin held by one job is not a pin: another job calling a bare `shellcheck`
+#      drifts silently. Leg 2 derives every shellcheck invocation in every workflow's `run:`
 #      bodies and requires each to go through the wrapper, so the N+1th job cannot re-mint the bare
 #      call — the sibling audit, as a gate rather than as a memory.
 #   2. THE SUBSTITUTION. The wrapper's whole value is that it REFUSES a shellcheck reporting some
@@ -24,10 +23,9 @@
 #      it while every gate stayed green. Leg 3 drives each resolution arm with stub binaries and
 #      asserts the refusals by rc AND by the absence of any evidence the wrong binary ran.
 #
-# NETWORK-FREE, INCLUDING THE DOWNLOAD ARM. CI takes the PATH arm today (the image ships the pinned
-# version), so the download arm is the one nobody exercises until the day the image moves and it is
-# the only thing standing between the gate and an unpinned analyser. It is driven here through a
-# `curl` stub on PATH — the repo's own idiom (`_kb-api-stub-curl.sh`) — over a real .tar.xz built in
+# NETWORK-FREE, INCLUDING THE DOWNLOAD ARM. CI takes the download arm whenever its image ships
+# another version, and then it is the only thing standing between the gate and an unpinned analyser.
+# It is driven here through a `curl` stub on PATH — the repo's own idiom (`_kb-api-stub-curl.sh`) — over a real .tar.xz built in
 # the fixture, so the unpack, the sha256 verification and the post-unpack version check all run for
 # real against bytes this file controls.
 #

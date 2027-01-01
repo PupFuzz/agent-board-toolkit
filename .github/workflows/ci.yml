@@ -48,10 +48,10 @@ jobs:
     # prints on stderr which binary it actually ran — so a log says what produced its verdict, and a
     # local sweep of these same commands is about the same program. A bare `shellcheck` here would
     # take whatever the runner image ships this month; the two ends of that drift disagree at ERROR
-    # severity, measured, with the reproduction in `.shellcheck-version`. The image happens to ship
-    # the pinned version today, so the wrapper resolves it off PATH and downloads nothing;
+    # severity, measured, with the reproduction in `.shellcheck-version`. The image ships
+    # another version, so every run downloads the pinned build from GitHub and fails if it cannot;
     # `tests/shellcheck-pin-selftest.sh` holds this rule over the whole workflow directory and
-    # drives the download arm that CI therefore never exercises.
+    # drives the download arm without a network.
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
