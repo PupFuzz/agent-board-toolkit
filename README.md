@@ -385,7 +385,7 @@ kbcard move-board --task 10381 --to-board 8      --column backlog --dry-run
 - **ambiguous** — more than one owner tag and no assignee;
 - **assigned** — the card already has an assignee, so the tag is redundant. `differs` is set when the tag maps to a different user than the assignee.
 
-**`counts.tag_only` is the figure the tag readers' removal waits on.** It counts the cards still carrying only the tag, and the stderr summary says it in words. **It is a dry run by default and writes nothing.** `--apply` writes `{assigned_user_id}` alone to each migratable card. It re-reads each card first and skips one assigned since the scan, so no assignee is ever overwritten. Each outcome is reported from a read-back. It never removes a tag, and never writes an unmapped, ambiguous or assigned card. The counts are measured before the run's own writes, so re-run the dry run to re-measure. The exit codes are in `kbcard`'s own help (`kbcard` with no arguments, the `owner-migrate` block).
+**`counts.tag_only` is the figure the tag readers' removal waits on.** It counts the cards still carrying only the tag, and the stderr summary says it in words. **It is a dry run by default and writes nothing.** `--apply` writes `{assigned_user_id}` alone to each migratable card. It re-reads each card first and skips one assigned since the scan, so no assignee is ever overwritten. Each outcome is reported from a read-back. It never removes a tag, and never writes an unmapped, ambiguous or assigned card. The counts are measured before the run's own writes, so re-run the dry run to re-measure. The exit codes are in `kbcard help owner-migrate`.
 
 ## `kbcard patch --add-tags / --remove-tags` — change the tag list in place
 
