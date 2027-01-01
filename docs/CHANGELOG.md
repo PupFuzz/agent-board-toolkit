@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Changed
+
+- **card#16315** (#PRNUM) — **The comments in `gh-code-search` are shorter and explain the code instead of its history.** Nothing changes for users: the code, the messages, the exit codes and `gh-code-search --help` are the same. Its selftest no longer checks a search command that was written only in a removed comment.
+
 ### Fixed
 
 - **card#16186** (#592) — **⚠ Exit status changed: `promote-released-cards` stops with an error when the search pattern in the release settings is broken.** With a mistake in `ref_token_regex` in `.release-pr.json`, such as a missing bracket (`DL-[0-9+`), it printed "no shipped refs in range — nothing to do" and ended with `rc 0`. The release looked finished, but cards found by decision number stayed in their old column.
