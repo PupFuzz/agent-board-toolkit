@@ -163,7 +163,7 @@ cat > "$CARDS_BOARD" <<'JSON'
 JSON
 run_cards() { # <extra-args...> — same shape as run_promote, but driven by --cards
   : > "$PATCH_LOG"; rc=0
-  BOARD_FILE="$CARDS_BOARD" out="$("$PRC" --config "$TMP/release-pr.json" "$@" 2>"$TMP/err")" || rc=$?
+  out="$(BOARD_FILE="$CARDS_BOARD" "$PRC" --config "$TMP/release-pr.json" "$@" 2>"$TMP/err")" || rc=$?
   err="$(cat "$TMP/err")"; patched="$(cat "$PATCH_LOG")"
 }
 
@@ -189,7 +189,7 @@ eq "…and says so"                                     "true"  "$(has 'never re
 echo "== --cards is STRICTLY numeric — a token spelling is a config error, not a parse =="
 # `--dls` is a token stream that gets grepped, so junk degrades to "matched nothing". An id
 # list is different: junk that greps down to a number would move a card nobody named.
-for bad_in in "card#1" "#1" "1,foo" "1;2"; do
+for bad_in in "card#1" "#1" "1,foo" "1;2" "1 2" $'1\n2' $'1\t2' "3,1 2"; do
   rc=0; err="$("$PRC" --config "$TMP/release-pr.json" --cards "$bad_in" 2>&1)" || rc=$?
   eq "--cards '$bad_in' → dies rc 2"                 "2"     "$rc"
   eq "--cards '$bad_in' names the expected shape"    "true"  "$(has 'comma-separated list of numeric card ids' "$err")"
@@ -197,6 +197,33 @@ done
 rc=0; err="$("$PRC" --config "$TMP/release-pr.json" --cards "" 2>&1)" || rc=$?
 eq "--cards \"\" → dies rc 2"                        "2"     "$rc"
 eq "--cards \"\" names the flag"                     "true"  "$(has '--cards requires a non-empty value' "$err")"
+
+echo "== whitespace around a comma is trimmed; whitespace inside an id never joins two ids =="
+# Card 12 exists and sits in a shipped stage, so joining "1 2" would move it.
+JOIN_BOARD="$TMP/board-join.json"
+cat > "$JOIN_BOARD" <<'JSON'
+{"data":[
+  {"id":1,"workflow_stage_id":51,"payload":{}},
+  {"id":2,"workflow_stage_id":51,"payload":{}},
+  {"id":12,"workflow_stage_id":51,"payload":{}}
+],"meta":{"last_page":1,"total":3}}
+JSON
+CARDS_BOARD="$JOIN_BOARD" run_cards --cards "1 2"
+eq "--cards '1 2' → dies rc 2"                       "2"     "$rc"
+eq "--cards '1 2' moves no card"                     ""      "$patched"
+for good_in in "1, 2" " 1 ,2 " $'1,\n2\n'; do
+  CARDS_BOARD="$JOIN_BOARD" run_cards --cards "$good_in"
+  eq "--cards $(printf '%q' "$good_in") → rc 0"      "0"     "$rc"
+  eq "…moves card 1"                                 "true"  "$(has '/tasks/1.json' "$patched")"
+  eq "…moves card 2"                                 "true"  "$(has '/tasks/2.json' "$patched")"
+  eq "…does not move card 12"                        "false" "$(has '/tasks/12.json' "$patched")"
+done
+CARDS_BOARD="$JOIN_BOARD" run_cards --cards "1" --shipped-stages "5 1"
+eq "--shipped-stages '5 1' → dies rc 2"              "2"     "$rc"
+eq "--shipped-stages '5 1' moves no card"            ""      "$patched"
+CARDS_BOARD="$JOIN_BOARD" run_cards --cards "1" --shipped-stages " 50 , 51 "
+eq "--shipped-stages ' 50 , 51 ' → rc 0"             "0"     "$rc"
+eq "…moves card 1"                                   "true"  "$(has '/tasks/1.json' "$patched")"
 
 echo "== --cards ABSENT is byte-identical to the pre-flag behavior =="
 # The whole opt-in claim. The flag touched the correlation jq, the no-card report and the exit
