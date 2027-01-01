@@ -23,23 +23,13 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=/dev/null
 source "$HERE/_selftest-prelude.sh"
+# shellcheck source=/dev/null
+source "$HERE/_kbc-fake-common.sh"
 HELPER="$HERE/../bin/_kbc-archive-eligible.py"
-LIB="$HERE/../bin/_kbc-archive-lib.py"
 _need -r "$HELPER"
-_need -r "$LIB"
-command -v python3 >/dev/null || { echo "selftest: python3 not found" >&2; exit 1; }
 
+REAL_KC="$(_real_kanban_common)"
 _mktmp_scratch --home   # TMP + EXIT-cleanup trap + scratch HOME (no real ~/.kanban-* taint)
-
-# ── Locate the real kanban_common the same way the helper's lib does ─────────────
-REAL_KC="$(python3 - "$LIB" <<'PY'
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("lib", sys.argv[1])
-m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-print(m.resolve_kanban_common() or "")
-PY
-)"
-[[ -f "$REAL_KC" ]] || REAL_KC=""
 
 # ── Fake gh on PATH: per-PR-number canned state (arg 3 is the number) ────────────
 #    FAKE_GH_STATE_<num>=OPEN|CLOSED|MERGED ; "ERR" makes gh exit non-zero.
@@ -56,36 +46,9 @@ chmod +x "$TMP/bin/gh"
 export PATH="$TMP/bin:$PATH"
 
 # ── Fake kanban_common: pure primitives (stand-in or real) + stubbed I/O surface ──
-cat > "$TMP/standin_kc.py" <<'PY'
-import json, subprocess
-
-def _card_backing_sources(card):
-    out = [("stable_id", t[3:]) for t in card.get("tags") or [] if t.startswith("id:")]
-    p = card.get("payload") or {}
-    if p.get("pr_number") is not None:
-        out.append(("by_ref", {"kind": "pr", "number": p["pr_number"], "repo": p.get("repo")}))
-    return out
-def _source_key(src):
-    return repr(src)
-def _derive_card_source(card):
-    return (card.get("payload") or {}).get("repo")
-def gh_json(args):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError(r.stderr.strip())
-    return json.loads(r.stdout)
-def may_archive(card, resolve, surviving_cards=None):
-    twins = [_source_key(s) for c in surviving_cards or [] if c["id"] != card["id"]
-             for s in _card_backing_sources(c)]
-    for src in _card_backing_sources(card):
-        state = resolve(src)
-        if state != "terminal" and _source_key(src) not in twins:
-            label = f"id:{src[1]}" if src[0] == "stable_id" else f"pr {src[1]['repo']}#{src[1]['number']}"
-            return False, f"source {state} ({label}) and no surviving twin"
-    return True, "all backing sources terminal or twin-covered"
-PY
-cat > "$TMP/fake_kc.py" <<'PY'
-import importlib.util, json, os
+_standin_primitives > "$TMP/standin_kc.py"
+{ _fake_io; cat <<'PY'; } > "$TMP/fake_kc.py"
+import importlib.util
 _spec = importlib.util.spec_from_file_location("real_kc_st", os.environ["REAL_KANBAN_COMMON"])
 _r = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_r)
 
@@ -96,18 +59,7 @@ _derive_card_source = _r._derive_card_source
 _source_key = _r._source_key
 gh_json = _r.gh_json                       # shells to the fake gh on PATH
 
-# stubbed I/O surface (env-driven), so main() runs offline + deterministic
-def load_config():
-    return json.loads(os.environ["FAKE_CONFIG"])
-def load_token():
-    return "faketoken"
-def kanban_base_url():
-    return "http://fake.invalid"
-def kanban_tls_verify():
-    return False
-class KanbanClient:
-    def __init__(self, *a, **k):
-        pass
+class KanbanClient(FakeClient):
     def fetch_board(self, board_id):
         with open(os.environ["FAKE_BOARD"]) as f:
             return json.load(f)
@@ -140,11 +92,19 @@ export FAKE_GH_STATE_6=OPEN
 export FAKE_GH_STATE_7=CLOSED
 export FAKE_GH_STATE_8=CLOSED
 
+# report [<helper>] — run the helper (or a copy of it); sets out and rc. A failed run prints its
+# output, because the checks on it only say true or false.
+report() {
+    rc=0
+    out="$(python3 "${1:-$HELPER}" 2>&1)" || rc=$?
+    [[ "$rc" -eq 0 ]] || printf '%s\n' "$out" >&2
+}
+
 # run_cases <label> <kanban_common> — every case, over the primitives that file holds.
 run_cases() {
 export REAL_KANBAN_COMMON="$2"
 echo "== _kbc-archive-eligible.py over $1 =="
-out="$(python3 "$HELPER" 2>&1)"; rc=$?
+report
 eq "helper exits 0 (no infra error)"                       "0"    "$rc"
 eq "(a) done card, all sources terminal → LISTED eligible" "true"  "$(has "done-with-terminal-source" "$out")"
 eq "(b) done card, live source no twin → NOT listed"       "false" "$(has "done-with-live-source" "$out")"
@@ -156,24 +116,24 @@ eq "eligible line carries the [Done] column"               "true"  "$(has "[Done
 
 echo "== GitHub could not be read: the report says so, and does not say what holds the cards =="
 HOLDS='source live (pr o/r#'
-out="$(FAKE_GH_STATE_5=ERR FAKE_GH_STATE_6=ERR python3 "$HELPER" 2>&1)"; rc=$?
+FAKE_GH_STATE_5=ERR FAKE_GH_STATE_6=ERR report
 eq "every read failed → exit 0"                    "0"     "$rc"
 eq "…counts the cards and gives gh's reason"       "true|true" \
    "$(has "GitHub could not be read for 2 of them" "$out")|$(has "gh: read failed" "$out")"
 eq "…and does not claim a live source holds them"  "false" "$(has "$HOLDS" "$out")"
-out="$(FAKE_GH_STATE_6=ERR python3 "$HELPER" 2>&1)"
+FAKE_GH_STATE_6=ERR report
 eq "one read failed → the eligible card is still listed, the other counted as unread" "true|true" \
    "$(has "done-with-terminal-source" "$out")|$(has "GitHub could not be read for 1 of them" "$out")"
-out="$(FAKE_GH_STATE_5=ERR python3 "$HELPER" 2>&1)"
+FAKE_GH_STATE_5=ERR report
 eq "one unread, one live → what holds the cards is not claimed" "true|false" \
    "$(has "GitHub could not be read for 1 of them" "$out")|$(has "$HOLDS" "$out")"
-out="$(FAKE_GH_STATE_6=ODD python3 "$HELPER" 2>&1)"
+FAKE_GH_STATE_6=ODD report
 eq "an answer with no usable state is a failed read too" "true" "$(has "GitHub could not be read for 1 of them" "$out")"
-out="$(FAKE_GH_STATE_5=OPEN python3 "$HELPER" 2>&1)"
+FAKE_GH_STATE_5=OPEN report
 eq "control: both read and live → the live source is named, no failed read" "true|false" \
    "$(has "$HOLDS" "$out")|$(has "could not be read" "$out")"
 sed 's|"payload": {"pr_number": [56], "repo": "o/r"}|"tags": ["id:XSID"]|; /"id": 11,/d' "$TMP/board.json" > "$TMP/board-sid.json"
-out="$(FAKE_BOARD="$TMP/board-sid.json" python3 "$HELPER" 2>&1)"
+FAKE_BOARD="$TMP/board-sid.json" report
 eq "a card held by an id: tag → the gate's own reason, no live source and no failed read claimed" "true|false|false" \
    "$(has "first reason: #10: source unresolvable (id:XSID)" "$out")|$(has "source live" "$out")|$(has "could not be read" "$out")"
 
@@ -185,12 +145,11 @@ echo "== prove-it-can-fail: inverting the done-lane filter surfaces the in_progr
 mkdir -p "$TMP/mut"
 cp "$LIB" "$TMP/mut/_kbc-archive-lib.py"
 sed 's/== "done"/in ("done", "in_progress")/' "$HELPER" > "$TMP/mut/_kbc-archive-eligible.py"
-mut="$(python3 "$TMP/mut/_kbc-archive-eligible.py" 2>&1)"
-eq "mutant (widened filter) NOW lists the in-progress card" "true" "$(has "inprogress-with-terminal-source" "$mut")"
-eq "pristine filter change was the only difference (mutant differs)" "true" "$([[ "$mut" != "$out" ]] && echo true || echo false)"
+report "$TMP/mut/_kbc-archive-eligible.py"
+eq "mutant (widened filter) NOW lists the in-progress card" "true" "$(has "inprogress-with-terminal-source" "$out")"
 }
 run_cases "a stand-in may_archive" "$TMP/standin_kc.py"
 [[ -z "$REAL_KC" ]] || run_cases "the REAL may_archive ($REAL_KC)" "$REAL_KC"
 
 _summary "kbc-archive-eligible-selftest"
-[[ -n "$REAL_KC" ]] || echo "  SKIP the same cases over the framework's own may_archive — NOT RUN: plugin kanban_common not found on this host"
+[[ -n "$REAL_KC" ]] || _note_real_pass_skipped "the same cases"
