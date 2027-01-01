@@ -243,7 +243,7 @@ register "$USER_SETTINGS" '"Agent"' '"\"$CLAUDE_PROJECT_DIR\"/tk/agent-dispatch-
 run -- --project "$TMP/p q" "$TMP/r1"
 eq "…and double-quoted it is one word → LIVE" "true" "$(has 'agent-dispatch-card-start: LIVE' "$OUT")"
 # The word reader's accept-sets are ASCII ranges under a function-local LC_ALL=C. A bracket range is
-# a COLLATION range under a UTF-8 locale (card#5409), so the pin is watched here by BEHAVIOUR: an
+# a COLLATION range under a UTF-8 locale, so the pin is watched here by BEHAVIOUR: an
 # unquoted U+00E9 is outside the plain-path set whatever the caller's locale — and the same path
 # double-quoted is one word, so LIVE (the positive control). Skipped loudly where the runner's
 # en_US.UTF-8 does not widen [A-Za-z], because then this proves nothing.

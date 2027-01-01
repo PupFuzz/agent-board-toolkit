@@ -282,8 +282,8 @@ if command -v git >/dev/null 2>&1; then
     # Reached through the card-id FALLBACK: the branch names DL-1 and card 4242, DL-1 now selects
     # nothing, so the run falls through to the card id and the stamp step compares the card's own
     # dl_number against the branch DL. Both arms there are write-free — the stamp is only written
-    # when the card carries NONE — so all that a compare of the
-    # first digit run costs is that the operator is not told.
+    # when the card carries NONE — so all that a compare of the first digit run costs is that the
+    # operator is not told.
     BCS_BOARD='{"data":[
       {"id":4242,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"1.5"}}
     ],"meta":{"last_page":1,"total":1}}'
@@ -297,9 +297,9 @@ if command -v git >/dev/null 2>&1; then
     eq "…and NO payload stamp was written"            "false" "$(has 'dl_number' "$(patched_body 4242)")"
     eq "…while the card itself still moves"           "true"  "$(has '"workflow_stage_id":84' "$(patched_body 4242)")"
 
-    # A second spelling of the same defect, because ONE case here is one case: a compare of
-    # the first digit run is silent on any stamp whose FIRST RUN equals the branch DL, and a
-    # date-shaped stamp is one that boards do hold.
+    # A second spelling of the same defect, because ONE case here is one case: a compare of the first
+    # digit run is silent on any stamp whose FIRST RUN equals the branch DL, and a date-shaped stamp
+    # is one that boards do hold.
     BCS_BOARD='{"data":[
       {"id":4243,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"2026-08-23"}}
     ],"meta":{"last_page":1,"total":1}}'
