@@ -734,8 +734,9 @@
 #     without --apply to re-measure.
 #     rc: 0; 2 for a bad flag or a coord config that is not a readable JSON object (no request);
 #     1 when the board read is incomplete, or under --apply when any write was refused, not
-#     applied, or skipped on an unreadable card; 3 when every write was sent but one or more
-#     could not be read back.
+#     applied, or skipped on an unreadable card; 3 when none of that happened but it is not
+#     known whether one or more writes were saved: no answer came back, the board answered
+#     with a server error (5xx), or the read-back could not be read.
 # @verb search  find cards by their text
 #   kbcard search <query> [--column COL] [--type TYPE] [--brief | --count]
 #     READ: the server's own free-text search over this board, printed as one BLOCK per hit —
