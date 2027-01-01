@@ -173,7 +173,7 @@ source "$KB_LIB"
 KB_PROG="gh-code-search"
 
 # --- the write rule ---------------------------------------------------------
-# Apart from the missing-lib refusal above, every byte goes out through one of these two functions,
+# Apart from the missing-lib refusal above, every write in this file goes through one of these two,
 # as a string that is already complete: build it in a `$( … )` first, never pipe into stdout.
 # The verdict is the exit code, so a failed write must not change it: untolerated, `set -e` would
 # end the run at rc 1, which means ERROR here.
