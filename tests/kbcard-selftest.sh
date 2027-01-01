@@ -50,10 +50,11 @@ unset KB_STAGE_EMPTY
 # fixed list of names.
 export KB_STAGE_TESTING=77
 eq "non-alias KB_STAGE_ var resolves" "testing" "$(stage_name 77)"
-unset KB_STAGE_TESTING
+unset KB_STAGE_TESTING KB_STAGE_BACKLOG KB_STAGE_SHIPPED_TO_DEV
 
 # ---------------------------------------------------------------------------
 echo "== _kbc_annotate_card — show's stage/column population (omit, don't null) =="
+export KB_STAGE_BACKLOG=48
 
 # THE defect (card #4387): show must map the real stage id into `stage` — parity
 # with list — and resolve `column` from the board env.
@@ -115,7 +116,7 @@ eq "serializer null assignee DELETED when unresolvable"     "false" \
    "$(annot '{"id":1,"workflow_stage_id":48,"assigned_user_id":555,"assignee":null}' 'has("assignee")')"
 unset KB_USER_KANBAN_SOLO KB_USER_SOLA_PM
 
-unset KB_STAGE_BACKLOG KB_STAGE_SHIPPED_TO_DEV
+unset KB_STAGE_BACKLOG
 
 echo "== _kbc_write_echo: payload rides only when the serializer sent the key (card #4390) =="
 # It takes the RESPONSE as an argument (card#6426) rather than reading stdin, because it now
@@ -702,7 +703,7 @@ echo "== cmd_create_card --swimlane — birth a card ON a lane (card#5671, round
 _CC_POSTED="$(mktemp)"; trap 'rm -f "$_CC_POSTED"' EXIT
 kb_api() { printf 'yes' > "$_CC_POSTED"; printf '%s' "$3"; }
 _stand_ins
-export KB_BOARD_ID=12 KB_STAGE_BACKLOG=48 KB_TYPE_TASK=21
+export KB_BOARD_ID=12 KB_STAGE_BACKLOG=48 KB_TYPE_TASK=21 KB_SWIMLANE_1=device KB_SWIMLANE_2=backend
 cc() { : > "$_CC_POSTED"; cmd_create_card --type task --name x "$@" 2>/dev/null | jq -c '.'; }
 
 eq "create --swimlane by name → resolved id"       "2" "$(cc --swimlane backend | jq -c '.swimlane_id')"
