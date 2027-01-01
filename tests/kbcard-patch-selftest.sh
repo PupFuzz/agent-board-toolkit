@@ -211,7 +211,7 @@ echo "== payload free-text flags — a visually blank value is refused, not sent
 # pr_url or issue_url also detaches the card from its repo, so a release promote skips it.
 #
 # THE POPULATION IS DERIVED, NOT TYPED. `_payload_flags` reads each verb's own
-# `_kbc_build_payload` call and resolves every variable it passes back to the case arm that sets
+# `_kbc_build_payload` call (patch makes it in its step `_kbc_patch_build_payload`) and resolves every variable it passes back to the case arm that sets
 # it. The two lists below are the CLASSIFICATION of that set — free text, or a correlation ref
 # with a dedicated validator — and the parity leg reds in both directions, so a payload flag
 # added to either verb cannot land without being classified (and so driven) here.
@@ -220,7 +220,8 @@ PAYLOAD_TEXT_FLAGS=(--issue-url --origin --pr-url --version)
 PAYLOAD_REF_FLAGS=(--dl --issue --pr)   # each has its own validator, driven in kbcard-selftest.sh
 PAYLOAD_CLEAR_FLAGS=(--clear)           # patch ONLY — the clearer, driven in its own block below
 
-# _payload_flags <bin> <function> — the flags whose values <function> hands to _kbc_build_payload.
+# _payload_flags <bin> <functions-ere> — the flags whose values the functions of one verb hand to
+# _kbc_build_payload.
 _payload_flags() {
     awk -v fn="$2" '
     $0 ~ "^" fn "[(][)] [{]" { inside = 1; next }
@@ -242,7 +243,9 @@ _payload_flags() {
 }
 _pf_classified="$(printf '%s\n' "${PAYLOAD_TEXT_FLAGS[@]}" "${PAYLOAD_REF_FLAGS[@]}" | LC_ALL=C sort | tr '\n' ' ')"
 for _verb in create-card patch; do
-    _pf_derived="$(_payload_flags "$BIN" "cmd_${_verb//-/_}" | tr '\n' ' ')"
+    _pf_fns="cmd_${_verb//-/_}"
+    [[ "$_verb" != patch ]] || _pf_fns="(cmd_patch|_kbc_patch_build_payload)"
+    _pf_derived="$(_payload_flags "$BIN" "$_pf_fns" | tr '\n' ' ')"
     _pf_expect="$_pf_classified"
     [[ "$_verb" == patch ]] && _pf_expect="$(printf '%s\n' "${PAYLOAD_TEXT_FLAGS[@]}" "${PAYLOAD_REF_FLAGS[@]}" \
         "${PAYLOAD_CLEAR_FLAGS[@]}" | LC_ALL=C sort | tr '\n' ' ')"

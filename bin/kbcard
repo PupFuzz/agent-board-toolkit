@@ -1216,14 +1216,6 @@ stage_name() {
     [[ -n "$found" ]] || return 1
     printf '%s' "$found"
 }
-# Resolve a --type alias to the board's NATIVE card_type_id, config-driven from
-# KB_TYPE_<ALIAS> in the board env — ANY alias, not a hardcoded six (so a board's
-# own taxonomy, e.g. KB_TYPE_TECH_DEBT, types all its cards). Prints the id ONLY
-# when the board has a real native type for the alias; prints nothing when the
-# caller should fall back to a `type:<alias>` tag — i.e. the alias is unset/`000`,
-# or KB_TYPING_MODE=tags forces tag mode. NEVER fails: a board with no native types
-# (all-tag) or only some (mixed) is a supported shape, not an error. This
-# generalizes the BR-3.3 field-skip (version_target) from custom fields to types.
 # _kbc_env_var <KIND> <name>: the board-env VARIABLE NAME a config-driven <name> resolves
 # through — KB_TYPE_<ALIAS> for a card type, KB_USER_<SEAT> for a seat. ONE owner for that
 # spelling (upcase; hyphen → underscore, because an env-var suffix cannot hold a hyphen while
@@ -1234,6 +1226,14 @@ _kbc_env_var() {
     printf 'KB_%s_%s' "$1" "$(printf '%s' "$2" | tr '[:lower:]-' '[:upper:]_')"
 }
 
+# native_type_id <alias>: a --type alias to the board's NATIVE card_type_id, config-driven from
+# KB_TYPE_<ALIAS> in the board env — ANY alias, not a hardcoded six (so a board's
+# own taxonomy, e.g. KB_TYPE_TECH_DEBT, types all its cards). Prints the id ONLY
+# when the board has a real native type for the alias; prints nothing when the
+# caller should fall back to a `type:<alias>` tag — i.e. the alias is unset/`000`,
+# or KB_TYPING_MODE=tags forces tag mode. NEVER fails: a board with no native types
+# (all-tag) or only some (mixed) is a supported shape, not an error. This
+# generalizes the BR-3.3 field-skip (version_target) from custom fields to types.
 native_type_id() {
     [[ "${KB_TYPING_MODE:-}" == "tags" ]] && return 0   # forced tag mode → no native id
     local var id
@@ -1423,6 +1423,60 @@ resolve_task() {
     echo "$ref"
 }
 
+# _kbc_read_card <task>: one card as the board holds it now — the `.data` object, compact, on stdout.
+# It prints no message of its own: what an unread card means differs per verb, so the caller words it.
+#   rc 1  the request failed (kb_api has printed the status)
+#   rc 2  the board answered 2xx and no card object could be read out of the body
+# Less strict than _kbc_one_card: bytes after a complete card text do not refuse the read.
+_kbc_read_card() {
+    local resp data
+    resp="$(kb_api GET "/tasks/$1.json")" || return 1
+    data="$(kb_parse_resp "$resp" -c '.data | select(type == "object")')"
+    [[ -n "$data" ]] || return 2
+    printf '%s\n' "$data"
+}
+
+# _kbc_board_cards <board, as the message names it> <end of the message> [<query>]: every card of
+# the loaded board, from all its pages, or those matching <query>, as one JSON array on stdout. rc 1, with the message on
+# stderr, on EVERY non-zero rc of fetch_board_cards: a cut-off list must not pass for the whole one,
+# so the caller uses no card of a failed read. The message names the rc and no cause, by the wording
+# rule at fetch_board_cards' header; KB_FETCH_LOUD is set, so the line that knows the cause prints
+# directly above it.
+_kbc_board_cards() {
+    local rc=0
+    (kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}" "${3:-}") || rc=$?
+    [[ "$rc" -eq 0 ]] && return 0
+    echo "kbcard: $1 did not return a complete card list${3:+ for this search} (fetch rc=$rc)$2" >&2
+    return 1
+}
+
+# _kbc_decline_nulls [<payload-json>]: the payload with a null for each correlation stamp it does
+# not set. Declining a card (→ wont_do) clears those stamps in the SAME PATCH: a stale
+# dl_number/pr_url left on a declined card can later match a recycled DL/PR and resurrect it in a
+# release-promote scan (a bare pr_number promotes nothing, but is cleared too).
+# issue_number/issue_url are deliberately NOT nulled: bin/promote-released-cards never matches on
+# issue_number, so a stale one resurrects nothing. The kanban v3 payload PATCH merges per-key — an
+# explicit JSON null DELETES a key, an omitted key is untouched. Merge order makes an
+# explicitly-passed ref flag win over the null (right-hand precedence), so a caller who stamps a
+# ref while declining keeps what they explicitly set. Shared by BOTH decline call-sites (move +
+# patch --column wont_do) so the hygiene invariant has one owner.
+_kbc_decline_nulls() {
+    # NB: not `${1:-{}}` — bash ends the expansion at the FIRST `}`, mangling a
+    # supplied argument into `<arg>}` (invalid JSON).
+    local p="${1:-}"
+    [[ -n "$p" ]] || p='{}'
+    jq -n --argjson p "$p" '{dl_number: null, pr_number: null, pr_url: null} + $p'
+}
+
+# _kbc_clearable: THE ONE DECLARATION of the payload fields `patch --clear` may null — one
+# `<field> <payload key>` line each, <field> spelled as its setter flag without the `--`. Both the
+# key a clear writes and the accepted set a refusal prints are read from here. A field added here
+# must reach _kbc_build_payload as a local named <field> with `-` as `_`: the setter exclusion
+# reads the setter's value by that name.
+_kbc_clearable() {
+    printf '%s\n' 'origin origin' 'version version_target' 'pr pr_number' 'pr-url pr_url' 'issue-url issue_url'
+}
+
 # _kbc_build_payload <dl> <pr> <pr_url> <version> <issue> <issue_url> [origin] [clear]: assemble
 # the task.payload object shared by create-card and patch from the optional card-metadata
 # flags. Prints a JSON object (`{}` when nothing is set) on stdout; returns 2, before any
@@ -1450,32 +1504,6 @@ resolve_task() {
 # untouched. <clear> trails origin for the same reason: it is patch's raw --clear comma list, and
 # create-card has no such flag. A value must flow through this single assembler rather than be
 # appended by the caller, which would re-duplicate the per-key typing this helper exists to own.
-# Declining a card (→ wont_do) clears its correlation stamps in the SAME PATCH: a stale
-# dl_number/pr_url left on a declined card can later match a recycled DL/PR and
-# resurrect it in a release-promote scan (a bare pr_number promotes nothing, but is cleared too). issue_number/issue_url are deliberately NOT nulled:
-# bin/promote-released-cards never matches on issue_number, so a stale one resurrects nothing.
-# The kanban v3 payload PATCH merges per-key —
-# an explicit JSON null DELETES a key, an omitted key is untouched. Merge order makes an
-# explicitly-passed ref flag win over the null (right-hand precedence), so a caller who
-# stamps a ref while declining keeps what they explicitly set. Shared by BOTH decline
-# call-sites (move + patch --column wont_do) so the hygiene invariant has one owner.
-_kbc_decline_nulls() {
-    # NB: not `${1:-{}}` — bash ends the expansion at the FIRST `}`, mangling a
-    # supplied argument into `<arg>}` (invalid JSON).
-    local p="${1:-}"
-    [[ -n "$p" ]] || p='{}'
-    jq -n --argjson p "$p" '{dl_number: null, pr_number: null, pr_url: null} + $p'
-}
-
-# _kbc_clearable: THE ONE DECLARATION of the payload fields `patch --clear` may null — one
-# `<field> <payload key>` line each, <field> spelled as its setter flag without the `--`. Both the
-# key a clear writes and the accepted set a refusal prints are read from here. A field added here
-# must reach _kbc_build_payload as a local named <field> with `-` as `_`: the setter exclusion
-# reads the setter's value by that name.
-_kbc_clearable() {
-    printf '%s\n' 'origin origin' 'version version_target' 'pr pr_number' 'pr-url pr_url' 'issue-url issue_url'
-}
-
 _kbc_build_payload() {
     local dl="$1" pr="$2" pr_url="$3" version="$4" issue="${5:-}" issue_url="${6:-}" origin="${7:-}" clear="${8:-}"
     # The free-text payload values take the blank refusal every free-text flag takes, from the
@@ -1524,14 +1552,16 @@ _kbc_build_payload() {
     # (its id declared as KB_CF_VERSION_TARGET in the board env) — else the write
     # 422s (kanban gates payload keys to registered fields). Warn, don't drop
     # silently, so a misconfigured board surfaces instead of vanishing the value.
-    if [[ -n "$version" ]] && [[ -z "${KB_CF_VERSION_TARGET:-}" || "${KB_CF_VERSION_TARGET}" == "000" ]]; then
-        echo "kbcard: --version ignored — this board has no version_target field (declare KB_CF_VERSION_TARGET in its board env to enable)" >&2
-        version=""
-    fi
     # A clear is a write of the key too, so the same gate holds it — with the same warning.
-    if [[ " $clear_keys " == *" version_target "* ]] && [[ -z "${KB_CF_VERSION_TARGET:-}" || "${KB_CF_VERSION_TARGET}" == "000" ]]; then
-        echo "kbcard: --clear version ignored — this board has no version_target field (declare KB_CF_VERSION_TARGET in its board env to enable)" >&2
-        clear_keys=" $clear_keys "; clear_keys="${clear_keys/ version_target / }"
+    if [[ -z "${KB_CF_VERSION_TARGET:-}" || "${KB_CF_VERSION_TARGET}" == "000" ]]; then
+        if [[ -n "$version" ]]; then
+            echo "kbcard: --version ignored — this board has no version_target field (declare KB_CF_VERSION_TARGET in its board env to enable)" >&2
+            version=""
+        fi
+        if [[ " $clear_keys " == *" version_target "* ]]; then
+            echo "kbcard: --clear version ignored — this board has no version_target field (declare KB_CF_VERSION_TARGET in its board env to enable)" >&2
+            clear_keys=" $clear_keys "; clear_keys="${clear_keys/ version_target / }"
+        fi
     fi
 
     # An empty value is an unset flag (every validator above refuses a blank one), so it is
@@ -2033,9 +2063,8 @@ _kbc_twin_score() {
 # refuses rather than passes. rc 2 when the scoring fails (a token_ere jq cannot compile, or a
 # card row with no title), for the same reason.
 _kbc_twin_board_rows() {
-    local label="$1" title="$2" rule="$3" cards frc scored id sid name col
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" \
-        || { frc=$?; echo "kbcard: create-card: board $label did not return a complete card list (fetch rc=$frc), so the twin check cannot say the title is new. Nothing was sent." >&2; return 1; }
+    local label="$1" title="$2" rule="$3" cards scored id sid name col
+    cards="$(_kbc_board_cards "create-card: board $label" ", so the twin check cannot say the title is new. Nothing was sent.")" || return 1
     scored="$(_kbc_twin_score "$title" "$rule" <<<"$cards")" \
         || { echo "kbcard: create-card: the twin check could not score the cards of board $label against the twin section of $KBC_TEXT_RULES (jq failed above). Nothing was sent." >&2; return 2; }
     [[ -n "$scored" ]] || return 0
@@ -2683,9 +2712,14 @@ _kbc_partial_preflight() {
 # say — the rc-2-after-a-read shape _kbc_ref_pair_guard uses); rc 1 the card could not be read, so
 # nothing is written.
 _kbc_partial_current_guard() {
-    local task="$1" resp sid col
-    resp="$(kb_api GET "/tasks/$task.json")" || { echo "kbcard: patch --partial on task $task: the card's current column could not be read, so nothing here can say it is finished — nothing written" >&2; return 1; }
-    sid="$(kb_parse_resp "$resp" -r '.data | select(type == "object") | .workflow_stage_id // empty')"
+    local task="$1" data rrc=0 sid col
+    data="$(_kbc_read_card "$task")" || rrc=$?
+    if [[ "$rrc" -eq 1 ]]; then
+        echo "kbcard: patch --partial on task $task: the card's current column could not be read, so nothing here can say it is finished — nothing written" >&2
+        return 1
+    fi
+    # Empty after a body with no card in it too, which the same line below refuses.
+    sid="$(jq -r '.workflow_stage_id // empty' <<<"$data")"
     [[ -n "$sid" ]] || { echo "kbcard: patch --partial on task $task: the read returned success but no workflow_stage_id could be read out of its body — nothing written" >&2; return 1; }
     col="$(stage_name "$sid")" || col=""
     _kbc_finished_column "$col" && return 0
@@ -2823,18 +2857,17 @@ _kbc_write_fault() {
 # those two apart. --steal is the opt-out of the CHECK, so it proceeds — saying plainly that
 # what it is overwriting went unread.
 _kbc_assign_guard() {
-    local task="$1" target="$2" steal="$3" resp data holder
-    if ! resp="$(kb_api GET "/tasks/$task.json")"; then
+    local task="$1" target="$2" steal="$3" data rrc=0 holder
+    data="$(_kbc_read_card "$task")" || rrc=$?
+    if [[ "$rrc" -eq 1 ]]; then
         [[ "$target" == "null" ]] && { echo "kbcard: --unassign on task $task: the card's current assignment could not be READ, so this run cannot say whose claim it is clearing — clearing it anyway (an unassign takes nothing for itself)" >&2; return 0; }
         [[ -n "$steal" ]] && { echo "kbcard: --steal on task $task: the card's current assignment could not be READ, so nothing here can name the holder it is taking from — overwriting an assignment this run never saw" >&2; return 0; }
         echo "kbcard: patch on task $task: the card's current assignment could NOT be read, so nothing here can say whether this write would take another seat's claim — refusing before the write. Re-run when the board reads, or pass --steal to overwrite regardless." >&2
         return 1
     fi
-    # Two steps, not `.data.assigned_user_id // empty`: an unreadable body and an UNASSIGNED
-    # card both project empty through that filter, and they are opposite answers here — the
-    # first must refuse, the second must proceed.
-    data="$(kb_parse_resp "$resp" -c '.data | select(type == "object")')"
-    if [[ -z "$data" ]]; then
+    # Apart from an UNASSIGNED card, which has no assignee to read either: they are opposite answers
+    # here — this one must refuse, that one must proceed.
+    if [[ "$rrc" -ne 0 ]]; then
         [[ "$target" == "null" ]] && { echo "kbcard: --unassign on task $task: the read returned success but no card could be read out of its body, so the holder being cleared is unknown — clearing it anyway (an unassign takes nothing for itself)" >&2; return 0; }
         [[ -n "$steal" ]] && { echo "kbcard: --steal on task $task: the read returned success but no card could be read out of its body — overwriting an assignment this run never saw" >&2; return 0; }
         echo "kbcard: patch on task $task: the assignment read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether the write would take another seat's claim, and refuses before the write." >&2
@@ -2925,36 +2958,13 @@ _kbc_assign_guard() {
 # which cannot hold a userinfo, and a number only as `norm` printed it; a notice points at
 # `kbcard show` for the stored value itself.
 _kbc_ref_pair_guard() {
-    local task="$1" payload="$2" pairs="$3" pr="$4" issue="$5" pr_need="${6:-}" resp data verdicts
+    local task="$1" payload="$2" pairs="$3" pr="$4" issue="$5" pr_need="${6:-}" data rrc=0 verdicts
     local r side disp kind num repo stored nflag uflag nkey ukey noun given
     local refusals=() notices=() lrc=0 pr_refused="" named_rc=0
     [[ -n "$pairs" || -n "$pr_need" ]] || return 0
-    # The invariant's own unread line, printed only where no pr line above already says the same.
-    local pr_unread=""
-    [[ -n "$pr_need" && $'\n'"$pairs" != *$'\n'pr$'\t'* ]] && pr_unread=1
-    if ! resp="$(kb_api GET "/tasks/$task.json")"; then
-        while IFS=$'\t' read -r r side; do
-            _kbc_ref_pair_names "$r" "$side"
-            if [[ "$side" == number ]]; then
-                echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether $given diverges from the $ukey it already carries — refusing before the write. Re-run when the board reads, or pass $uflag with $nflag." >&2
-            else
-                echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether $given diverges from the $nkey it already carries — refusing before the write. Re-run when the board reads, or pass $nflag with $uflag." >&2
-            fi
-        done < <([[ -z "$pairs" ]] || printf '%s\n' "$pairs")
-        [[ -z "$pr_unread" ]] || echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether this write leaves a pr_number that no pr_url names — refusing before the write. Re-run when the board reads, or pass --pr with --pr-url." >&2
-        return 1
-    fi
-    data="$(kb_parse_resp "$resp" -c '.data | select(type == "object")')"
-    if [[ -z "$data" ]]; then
-        while IFS=$'\t' read -r r side; do
-            _kbc_ref_pair_names "$r" "$side"
-            if [[ "$side" == number ]]; then
-                echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether $given diverges from the card's $ukey, and refuses before the write." >&2
-            else
-                echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether $given diverges from the card's $nkey, and refuses before the write." >&2
-            fi
-        done < <([[ -z "$pairs" ]] || printf '%s\n' "$pairs")
-        [[ -z "$pr_unread" ]] || echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether this write leaves a pr_number that no pr_url names, and refuses before the write." >&2
+    data="$(_kbc_read_card "$task")" || rrc=$?
+    if [[ "$rrc" -ne 0 ]]; then
+        _kbc_ref_pair_unread "$task" "$rrc" "$pairs" "$pr_need"
         return 1
     fi
     verdicts="$(kb_ref_pair_verdicts "$data" "$payload" "$pairs")" || lrc=$?
@@ -2996,6 +3006,29 @@ _kbc_ref_pair_guard() {
     (( named_rc == 0 )) || return 2
     (( ${#notices[@]} )) && printf '%s\n' "${notices[@]}" >&2
     return 0
+}
+
+# _kbc_ref_pair_unread <task> <_kbc_read_card rc> <pairs> <pr-need>: _kbc_ref_pair_guard's lines for a
+# card it could not read — one for each pair it could not check, then the invariant's own, unless a pr
+# line already says the same. Reads the guard's pr / issue, as _kbc_ref_pair_names does.
+_kbc_ref_pair_unread() {
+    local task="$1" rrc="$2" pairs="$3" pr_need="$4" r side stored both
+    local nflag uflag nkey ukey noun given
+    while IFS=$'\t' read -r r side; do
+        _kbc_ref_pair_names "$r" "$side"
+        if [[ "$side" == number ]]; then stored="$ukey" both="$uflag with $nflag"; else stored="$nkey" both="$nflag with $uflag"; fi
+        if [[ "$rrc" -eq 1 ]]; then
+            echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether $given diverges from the $stored it already carries — refusing before the write. Re-run when the board reads, or pass $both." >&2
+        else
+            echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether $given diverges from the card's $stored, and refuses before the write." >&2
+        fi
+    done < <([[ -z "$pairs" ]] || printf '%s\n' "$pairs")
+    [[ -n "$pr_need" && $'\n'"$pairs" != *$'\n'pr$'\t'* ]] || return 0
+    if [[ "$rrc" -eq 1 ]]; then
+        echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether this write leaves a pr_number that no pr_url names — refusing before the write. Re-run when the board reads, or pass --pr with --pr-url." >&2
+    else
+        echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether this write leaves a pr_number that no pr_url names, and refuses before the write." >&2
+    fi
 }
 
 # _kbc_pr_named_guard <context> <stored-payload-json|null> <write-payload-json>: what kbcard DOES
@@ -3316,6 +3349,7 @@ _kbc_tags_missing() {
 # refuses on both in its own words. Re-deriving either here would need reads this verb does not
 # take and would put a second copy of the board's stage rules in a client — the divergence this
 # card exists to prevent one layer up.
+
 # _kbc_reorder_anchor_offline <anchor-id> <ids-csv> <as-typed> <flag>: rc 1, with the diagnostic,
 # when the anchor is itself one of the cards being moved. The CALLER owns the exit status.
 #
@@ -3335,33 +3369,17 @@ _kbc_reorder_anchor_offline() {
     esac
 }
 
-cmd_reorder() {
-    local ids_raw="" placement="" before_ref="" after_ref=""
-    local task_ref="" up="" down="" push="" within_tag=""
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --ids)         kb_require_value "$1" "${2:-}" || return 2; ids_raw="$2"; shift 2 ;;
-            --placement)   kb_require_value "$1" "${2:-}" || return 2; placement="$2"; shift 2 ;;
-            --before-task) kb_require_value "$1" "${2:-}" || return 2; before_ref="$2"; shift 2 ;;
-            --after-task)  kb_require_value "$1" "${2:-}" || return 2; after_ref="$2"; shift 2 ;;
-            --task)        kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
-            --up)          kb_require_value "$1" "${2:-}" || return 2; up="$2"; shift 2 ;;
-            --down)        kb_require_value "$1" "${2:-}" || return 2; down="$2"; shift 2 ;;
-            --within-tag)  kb_require_value "$1" "${2:-}" || return 2; within_tag="$2"; shift 2 ;;
-            --push)        push=1; shift ;;
-            *) _kbc_unknown_arg reorder "$1"; return 2 ;;
-        esac
-    done
-    [[ -n "$ids_raw" || -n "$task_ref" ]] || {
-        echo "kbcard: reorder requires --ids \"<card-number>[,<card-number>...]\" — the cards to rank, in the order they should end up in — or --task <card-number> with --up N / --down N / --push to move ONE card relative to where it is" >&2
-        return 2
-    }
+# What follows is cmd_reorder in steps. They read its locals by name and take no arguments, except
+# _kbc_reorder_within; a step that sets one of them says so. A step is called with `|| return $?`,
+# which turns errexit off inside it, so each command there that can fail returns its own rc.
 
-    # EXACTLY ONE PLACEMENT, decided before anything is resolved or sent. --placement,
-    # --before-task, --after-task, --up, --down and --push are each a different way to say WHERE
-    # the card(s) land, so a call naming two states two different positions and a call naming none
-    # states no position at all — neither is a request this tool can complete, and relaying either
-    # to the server would spend a round trip to be told what is already knowable from argv.
+# _kbc_reorder_check_placement: rc 2 unless the call names exactly one placement, and a valid one.
+# EXACTLY ONE PLACEMENT, decided before anything is resolved or sent. --placement,
+# --before-task, --after-task, --up, --down and --push are each a different way to say WHERE
+# the card(s) land, so a call naming two states two different positions and a call naming none
+# states no position at all — neither is a request this tool can complete, and relaying either
+# to the server would spend a round trip to be told what is already knowable from argv.
+_kbc_reorder_check_placement() {
     local given="" n_given=0
     [[ -n "$placement" ]]  && { given="$given --placement";   n_given=$((n_given + 1)); }
     [[ -n "$before_ref" ]] && { given="$given --before-task"; n_given=$((n_given + 1)); }
@@ -3381,16 +3399,18 @@ cmd_reorder() {
         echo "kbcard: reorder --placement takes top or bottom, got '$placement' — to land the block against a particular card use --before-task/--after-task <card-number>" >&2
         return 2
     fi
+}
 
-    # THE TWO FAMILIES TAKE DIFFERENT SUBJECTS. The anchor forms place a BLOCK (--ids); the
-    # relative forms move ONE card from where it is now (--task) — the board's `steps` refuses
-    # more than one id, and a block has no single "where it is now" to count places from.
-    local relative="" rel_flag=""
+# _kbc_reorder_check_subject: rc 2 when the placement is given the other family's subject or scope.
+# Sets rel_flag to the relative flag given, or leaves it empty.
+# THE TWO FAMILIES TAKE DIFFERENT SUBJECTS. The anchor forms place a BLOCK (--ids); the
+# relative forms move ONE card from where it is now (--task) — the board's `steps` refuses
+# more than one id, and a block has no single "where it is now" to count places from.
+_kbc_reorder_check_subject() {
     [[ -n "$up" ]]   && rel_flag="--up"
     [[ -n "$down" ]] && rel_flag="--down"
     [[ -n "$push" ]] && rel_flag="--push"
-    [[ -n "$rel_flag" ]] && relative=1
-    if [[ -n "$relative" ]]; then
+    if [[ -n "$rel_flag" ]]; then
         if [[ -n "$ids_raw" ]]; then
             echo "kbcard: reorder $rel_flag moves ONE card and takes --task <card-number>, not --ids — to rank a block use --ids with --placement/--before-task/--after-task. Nothing was sent" >&2
             return 2
@@ -3405,36 +3425,37 @@ cmd_reorder() {
             return 2
         fi
     fi
+}
 
-    # --within-tag T becomes the board's `within: tags:"T"` — the search grammar's quoted tag
-    # token, which has no escape for a `"`. A tag carrying one cannot be spelled as a scope at all,
-    # so it is refused here rather than sent as a filter that means something else. ⛔ CHECKED
-    # BEFORE the --up 0 / --down 0 no-op below is reached: a malformed scope is a caller mistake
-    # about WHAT is being asked, independent of whether the count asked for happens to be zero, so
-    # `--up 0 --within-tag 'a"b'` is rc 2 (nothing sent), never rc 0 (a no-op that quietly accepted
-    # an unspellable scope).
+# _kbc_reorder_within <tag>: the `within` scope for the request on stdout, nothing without a tag.
+# --within-tag T becomes the board's `within: tags:"T"` — the search grammar's quoted tag
+# token, which has no escape for a `"`. A tag carrying one cannot be spelled as a scope at all,
+# so it is refused here rather than sent as a filter that means something else. ⛔ CHECKED
+# BEFORE the --up 0 / --down 0 no-op of _kbc_reorder_read_steps is reached: a malformed scope is a caller mistake
+# about WHAT is being asked, independent of whether the count asked for happens to be zero, so
+# `--up 0 --within-tag 'a"b'` is rc 2 (nothing sent), never rc 0 (a no-op that quietly accepted
+# an unspellable scope).
+_kbc_reorder_within() {
     local within=""
-    if [[ -n "$within_tag" ]]; then
-        if [[ "$within_tag" == *'"'* ]]; then
-            echo "kbcard: reorder --within-tag '$within_tag' contains a double quote, which the board's tags:\"…\" filter cannot carry. Nothing was sent" >&2
+    if [[ -n "$1" ]]; then
+        if [[ "$1" == *'"'* ]]; then
+            echo "kbcard: reorder --within-tag '$1' contains a double quote, which the board's tags:\"…\" filter cannot carry. Nothing was sent" >&2
             return 2
         fi
-        within="tags:\"$within_tag\""
+        within="tags:\"$1\""
     fi
+    printf '%s' "$within"
+}
 
-    # A relative form has no list: its one card is --task, read before the zero-step no-op below
-    # can answer for a call that names no card.
-    local ids_csv=""
-    if [[ -n "$relative" ]]; then
-        ids_csv="$(resolve_task "$task_ref")" || return 2
-    fi
-
-    # --up/--down N: a count of places, so a non-negative decimal integer and nothing else. A sign
-    # is refused rather than read — `--up -2` would otherwise mean "down 2" under a flag that says
-    # up. Nine digits is past any column's length (the board clamps at the edge anyway); the cap
-    # keeps the value an integer jq and the board both hold exactly. kb_ere_match, not a bare
-    # `=~`: a bracket range outside the C locale is not ASCII digits on every seat.
-    local steps="" n_raw="${up:-$down}"
+# _kbc_reorder_read_steps: sets steps from --up / --down, negative for up. A count of 0 places sets
+# it to 0 and says that nothing was sent; the caller stops there.
+# --up/--down N: a count of places, so a non-negative decimal integer and nothing else. A sign
+# is refused rather than read — `--up -2` would otherwise mean "down 2" under a flag that says
+# up. Nine digits is past any column's length (the board clamps at the edge anyway); the cap
+# keeps the value an integer jq and the board both hold exactly. kb_ere_match, not a bare
+# `=~`: a bracket range outside the C locale is not ASCII digits on every seat.
+_kbc_reorder_read_steps() {
+    local n_raw="${up:-$down}"
     if [[ -n "$up" || -n "$down" ]]; then
         if ! kb_ere_match "$n_raw" '^[0-9]+$'; then
             echo "kbcard: reorder $rel_flag takes a number of places (0 or more, digits only), got '$n_raw'. Nothing was sent" >&2
@@ -3456,16 +3477,20 @@ cmd_reorder() {
         fi
         if [[ -z "$n_raw" ]]; then
             echo "kbcard: reorder: $rel_flag 0 moves card '$task_ref' by 0 places — nothing to do, so nothing was sent." >&2
+            steps=0
             return 0
         fi
         if [[ -n "$up" ]]; then steps="-$n_raw"; else steps="$n_raw"; fi
     fi
+}
 
-    # A blank member ("5,,6") is refused like any other that is not a card number, never dropped:
-    # it is a mistake about WHICH cards are being ranked, and dropping it lands a DIFFERENT order
-    # at rc 0. A relative form has its card already, and the loop is skipped.
+# _kbc_reorder_read_ids: sets ids_csv from --ids.
+# A blank member ("5,,6") is refused like any other that is not a card number, never dropped:
+# it is a mistake about WHICH cards are being ranked, and dropping it lands a DIFFERENT order
+# at rc 0.
+_kbc_reorder_read_ids() {
     local rest="$ids_raw" id
-    while [[ -z "$relative" ]]; do
+    while :; do
         id="$(resolve_task "${rest%%,*}")" || return 2
         case ",$ids_csv," in
             *",$id,"*)
@@ -3476,75 +3501,68 @@ cmd_reorder() {
         [[ "$rest" == *,* ]] || break
         rest="${rest#*,}"
     done
+}
 
-    # --push IS placement top among its scope's cards, so it is sent as exactly that and ruled on
-    # by the same gates below; it is its own flag because it names ONE card (--task) and takes a
-    # scope. --up/--down are the board's `steps`, negative up.
+# _kbc_reorder_build_body: sets body to the request, anchor to the card of --before-task /
+# --after-task, and placement to top for --push.
+# --push IS placement top among its scope's cards, so it is sent as exactly that and ruled on
+# by the same gates below; it is its own flag because it names ONE card (--task) and takes a
+# scope. --up/--down are the board's `steps`, negative up.
+_kbc_reorder_build_body() {
     [[ -n "$push" ]] && placement="top"
-    local body anchor=""
     if [[ -n "$steps" ]]; then
         body="$(jq -n --arg ids "$ids_csv" --argjson s "$steps" --arg w "$within" \
-            '{ids: $ids, steps: $s} + (if $w == "" then {} else {within: $w} end)')"
+            '{ids: $ids, steps: $s} + (if $w == "" then {} else {within: $w} end)')" || return $?
     elif [[ -n "$placement" ]]; then
         body="$(jq -n --arg ids "$ids_csv" --arg p "$placement" --arg w "$within" \
-            '{ids: $ids, placement: $p} + (if $w == "" then {} else {within: $w} end)')"
+            '{ids: $ids, placement: $p} + (if $w == "" then {} else {within: $w} end)')" || return $?
     elif [[ -n "$before_ref" ]]; then
         anchor="$(resolve_task "$before_ref")" || return 2
         _kbc_reorder_anchor_offline "$anchor" "$ids_csv" "$before_ref" --before-task || return 2
-        body="$(jq -n --arg ids "$ids_csv" --argjson a "$anchor" '{ids: $ids, before_task_id: $a}')"
+        body="$(jq -n --arg ids "$ids_csv" --argjson a "$anchor" '{ids: $ids, before_task_id: $a}')" || return $?
     else
         anchor="$(resolve_task "$after_ref")" || return 2
         _kbc_reorder_anchor_offline "$anchor" "$ids_csv" "$after_ref" --after-task || return 2
-        body="$(jq -n --arg ids "$ids_csv" --argjson a "$anchor" '{ids: $ids, after_task_id: $a}')"
+        body="$(jq -n --arg ids "$ids_csv" --argjson a "$anchor" '{ids: $ids, after_task_id: $a}')" || return $?
     fi
+}
 
-    local resp ranked meta
-    resp="$(_kbc_write reorder "on ids $ids_csv" "" kb_api PUT "/tasks/reorder.json" "$body")" || return $?
-    # `select(type == "array")` on the near side of any default, per the rule the tag read
-    # learned the hard way: a `.data` that is not a list must reach the UNVERIFIED arm, not be
-    # folded into an empty one that reads as "the server ranked nothing".
-    ranked="$(kb_parse_resp "$resp" -c '.data | select(type == "array") | map({id, name, workflow_stage_id, swimlane_id, position})')"
-    [[ -n "$ranked" ]] || _kbc_unverified reorder "on ids $ids_csv" "The PUT answered 2xx and no ranked-card list could be read out of its body, so where those cards now sit is UNMEASURED." || return $?
-    meta="$(kb_parse_resp "$resp" -c '.meta | select(type == "object")')"
-    [[ -n "$meta" ]] || _kbc_unverified reorder "on ids $ids_csv" "The PUT answered 2xx with a ranked-card list and no meta block, so the ACHIEVED placement — which card the block landed between — is UNMEASURED." || return $?
-
-    # Bare jq from here: both values came through the tolerant parse and a non-empty guard.
-    #
-    # GATE 1 — a CONSISTENCY check on WHICH cards came back, and it is deliberately not offered
-    # as evidence of the achieved order. The board builds the returned collection as
-    # `collect($orderedIds)->map(…)`, straight from the request's own ordered id list, so this
-    # echo AGREES WITH THE REQUEST BY CONSTRUCTION: it can only disagree on a server that has
-    # already gone wrong about something much larger than ordering. That is worth catching and
-    # is not worth calling a read-back. GATE 2 below is the one that measures.
+# Gate 1: a CONSISTENCY check on WHICH cards came back, and it is deliberately not offered
+# as evidence of the achieved order. The board builds the returned collection as
+# `collect($orderedIds)->map(…)`, straight from the request's own ordered id list, so this
+# echo AGREES WITH THE REQUEST BY CONSTRUCTION: it can only disagree on a server that has
+# already gone wrong about something much larger than ordering. That is worth catching and
+# is not worth calling a read-back. Gate 2 is the one that measures.
+_kbc_reorder_gate_cards() {
     local got_ids
-    got_ids="$(jq -r '[.[].id] | join(",")' <<<"$ranked")"
+    got_ids="$(jq -r '[.[].id] | join(",")' <<<"$ranked")" || return $?
     if [[ "$got_ids" != "$ids_csv" ]]; then
         echo "kbcard: reorder on ids $ids_csv: HARD FAILURE — the PUT answered 2xx and the cards the board returned, in the order it returned them, are '$got_ids'. The status is not the rank; the read-back is. The write DID go out, so the column may have been ranked some other way — re-read it before re-issuing." >&2
         return 1
     fi
+}
 
-    # ⭐ GATE 2 — THE ONLY GATE THAT MEASURES THE ORDER INSIDE THE BLOCK, and the reason
-    # GATE 1 and GATE 3 cannot. `--ids` states a TARGET ORDER; gate 1 restates the request (above) and
-    # gate 3 rules on where the block landed AS A WHOLE (the brackets). Neither says anything
-    # about the order of the cards WITHIN it. `position` is the one value in this response that
-    # the request never supplied at any point — it is computed from the column's live coordinates
-    # and written — so it is the only field here that CAN contradict what was asked, which makes
-    # it the only field worth calling a read-back. Printing it and not comparing it was the
-    # defect: a response that is the request's own id list plus a correct meta block, with the
-    # positions descending or absent, is exactly the echo this verb exists to refuse, and it
-    # passed at rc 0 under a success line that said "read back from the board".
-    #
-    # THE TWO OUTCOMES ARE DIFFERENT ANSWERS AND TAKE DIFFERENT rcs. Positions that ARE numbers
-    # and are not strictly increasing is a MEASUREMENT that the rank is wrong (rc 1). A row with
-    # no numeric position is not a wrong ordering — it is no ordering that can be READ, which is
-    # the rc 3 case by this file's own ladder, and folding it into rc 1 would assert an ordering
-    # nobody measured. Ties count as not-increasing: two cards on one coordinate leave the order
-    # between them to be broken by something this response does not carry.
+# Gate 2: THE ONLY GATE THAT MEASURES THE ORDER INSIDE THE BLOCK. `--ids` states a TARGET ORDER;
+# gate 1 restates the request and gate 3 rules on where the block landed AS A WHOLE, so neither
+# says anything about the order of the cards WITHIN it. `position` is the one value in this
+# response that the request never supplied at any point — it is computed from the column's live
+# coordinates and written — so it is the only field here that CAN contradict what was asked, which
+# makes it the only field worth calling a read-back. A response that is the request's own id list
+# plus a correct meta block, with the positions descending or absent, is exactly the echo this verb
+# exists to refuse.
+#
+# THE TWO OUTCOMES ARE DIFFERENT ANSWERS AND TAKE DIFFERENT rcs. Positions that ARE numbers
+# and are not strictly increasing is a MEASUREMENT that the rank is wrong (rc 1). A row with
+# no numeric position is not a wrong ordering — it is no ordering that can be READ, which is
+# the rc 3 case by this file's own ladder, and folding it into rc 1 would assert an ordering
+# nobody measured. Ties count as not-increasing: two cards on one coordinate leave the order
+# between them to be broken by something this response does not carry.
+_kbc_reorder_gate_order() {
     local pos_verdict
     pos_verdict="$(jq -r '[.[].position] as $p
         | if ([$p[] | select(type != "number")] | length) > 0 then "not-numeric"
           elif $p != ($p | sort) or (($p | unique | length) != ($p | length)) then "not-ascending"
-          else "ok" end' <<<"$ranked")"
+          else "ok" end' <<<"$ranked")" || return $?
     case "$pos_verdict" in
         ok) ;;
         not-numeric)
@@ -3553,21 +3571,17 @@ cmd_reorder() {
             echo "kbcard: reorder on ids $ids_csv: HARD FAILURE — the PUT answered 2xx and the positions the board wrote are not strictly increasing in the order it returned them (got $(jq -c '[.[].position]' <<<"$ranked")), so the block is NOT ranked in the order --ids asked for. The status is not the rank; the read-back is. The cards WERE ranked — just not in that order — so re-read the column before re-issuing." >&2
             return 1 ;;
     esac
+}
 
-    # GATE 3 — where the block landed AS A WHOLE, against the untouched cards bracketing it.
-    # ⚠ card#10922 review round 3 (MINOR M2): THE TWO SKIPPED CASES DO NOT SKIP FOR THE SAME
-    # REASON OR LAND ON THE SAME RULING, and the comment here used to blur them together.
-    #   --up / --down (steps is set, scoped or not) name no target neighbour to compare a bracket
-    #     against at all — GATE 3 is skipped and GATE 4 below rules on `meta.moved`/`meta.clamped`
-    #     instead, which --push never sends.
-    #   A SCOPED --push (within is set, steps is NOT) has out-of-scope cards that may legitimately
-    #     sit above its first in-scope card, so `before_task_id` can name one with nothing to
-    #     compare it to — GATE 3 is skipped, but there is no GATE 4 ruling to swap it for either:
-    #     the bracket is merely REPORTED (the `--push`-scoped stderr line below), never compared.
-    #   AN UNSCOPED --push (steps and within both empty) is NOT skipped — `[[ -z "$steps" &&
-    #     -z "$within" ]]` is true for it too, so it is held to the top bracket exactly like
-    #     `--placement top`, and the test suite's "a card left above it IS a HARD FAILURE" leg is
-    #     this gate firing on a push, not an anchor form.
+# Gate 3: where the block landed AS A WHOLE, against the untouched cards bracketing it. Two forms
+# are not ruled on here, for two reasons:
+#   --up / --down (steps is set, scoped or not) name no target neighbour to compare a bracket to.
+#     _kbc_reorder_gate_moved rules on them instead, by meta.moved / meta.clamped.
+#   A SCOPED --push (within is set, steps is not) can have out-of-scope cards above its first
+#     in-scope card, so `before_task_id` may name one with nothing to compare it to, and the board
+#     sends a --push no meta.moved: the bracket is only REPORTED (_kbc_reorder_report).
+# An UNSCOPED --push (both empty) IS ruled on: it is held to the top bracket, like --placement top.
+_kbc_reorder_gate_bracket() {
     local want_side="" want_val="" got_val=""
     if [[ -z "$steps" && -z "$within" ]]; then
         case "${placement:-anchor}" in
@@ -3576,48 +3590,56 @@ cmd_reorder() {
             *)      if [[ -n "$before_ref" ]]; then want_side="after_task_id"; else want_side="before_task_id"; fi
                     want_val="$anchor" ;;
         esac
-        got_val="$(jq -r --arg k "$want_side" '.[$k] // "null"' <<<"$meta")"
+        got_val="$(jq -r --arg k "$want_side" '.[$k] // "null"' <<<"$meta")" || return $?
     fi
     if [[ -n "$want_side" && "$got_val" != "$want_val" ]]; then
         echo "kbcard: reorder on ids $ids_csv: HARD FAILURE — the PUT answered 2xx and the board reports the block landed with $want_side=$got_val, where this call asked for $want_side=$want_val. The status is not the placement; the read-back is. The cards WERE ranked — they are just not where this call asked — so re-read the column before re-issuing. The board's own meta: $meta" >&2
         return 1
     fi
+}
 
-    # GATE 4 — a RELATIVE move, ruled on the `meta.moved` / `meta.clamped` the board answers a
-    # `steps` request with (signed like `steps`). They are the only record of how far the card
-    # went: absent or not an integer/boolean is rc 3, and a displacement in the wrong direction or
-    # past the one asked for is a measurement that the card did NOT move as asked — rc 1. A clamp
-    # is not a failure: the board lands the card at the edge of its scope and says so, and so does
-    # this line (rc 0).
-    #
-    # ⭐ THE FOURTH BRANCH IS NOT A MEASUREMENT OF THE MOVE — IT IS AN INVARIANT OF THE REPLY
-    # ITSELF. `BoardPositionService::resolveRelative` sets `clamped = (moved != steps)` — it is
-    # the ONE place that value is computed, so any reply where that equation does not hold is one
-    # the board's own code cannot produce. That is not "the card moved wrong" (rc 1, a claim
-    # about the WRITE); it is "this reply cannot be trusted to say what the write did" (rc 3,
-    # UNVERIFIED), because whichever half is wrong — clamped or moved — is not knowable from here.
-    # Checked AFTER overrun, not before: overrun is a stronger, more specific claim (the board
-    # reported a displacement outside what was asked at all), and a reply failing both is reported
-    # as the more specific failure rather than the generic self-contradiction.
-    if [[ -n "$steps" ]]; then
-        local rel_verdict
-        rel_verdict="$(jq -r --argjson s "$steps" '
+# Gate 4: a RELATIVE move, ruled on the `meta.moved` / `meta.clamped` the board answers a
+# `steps` request with (signed like `steps`). They are the only record of how far the card
+# went: absent or not an integer/boolean is rc 3, and a displacement in the wrong direction or
+# past the one asked for is a measurement that the card did NOT move as asked — rc 1. A clamp
+# is not a failure: the board lands the card at the edge of its scope and says so, and so does
+# this line (rc 0).
+#
+# ⭐ THE FOURTH BRANCH IS NOT A MEASUREMENT OF THE MOVE — IT IS AN INVARIANT OF THE REPLY
+# ITSELF. `BoardPositionService::resolveRelative` sets `clamped = (moved != steps)` — it is
+# the ONE place that value is computed, so any reply where that equation does not hold is one
+# the board's own code cannot produce. That is not "the card moved wrong" (rc 1, a claim
+# about the WRITE); it is "this reply cannot be trusted to say what the write did" (rc 3,
+# UNVERIFIED), because whichever half is wrong — clamped or moved — is not knowable from here.
+# Checked AFTER overrun, not before: overrun is a stronger, more specific claim (the board
+# reported a displacement outside what was asked at all), and a reply failing both is reported
+# as the more specific failure rather than the generic self-contradiction.
+_kbc_reorder_gate_moved() {
+    [[ -n "$steps" ]] || return 0
+    local rel_verdict
+    rel_verdict="$(jq -r --argjson s "$steps" '
             if (.moved | type) != "number" or (.clamped | type) != "boolean" then "unread"
             elif (.moved | . != floor) then "unread"
             elif ($s < 0 and (.moved > 0 or .moved < $s)) or ($s > 0 and (.moved < 0 or .moved > $s)) then "overrun"
             elif .clamped != (.moved != $s) then "contradiction"
-            else "ok" end' <<<"$meta")"
-        case "$rel_verdict" in
-            ok) ;;
-            unread)
-                _kbc_unverified reorder "on task $ids_csv" "The PUT answered 2xx and its meta carries no integer moved and boolean clamped (got $(jq -c '{moved, clamped}' <<<"$meta")), so how far the card moved is UNMEASURED." || return $? ;;
-            contradiction)
-                _kbc_unverified reorder "on task $ids_csv" "The PUT answered 2xx and its meta is self-contradictory: clamped=$(jq -r '.clamped' <<<"$meta") but moved=$(jq -r '.moved' <<<"$meta") against steps=$steps, and the board's own rule is clamped = (moved != steps) — this reply is one BoardPositionService::resolveRelative cannot produce, so how far the card moved is UNMEASURED." || return $? ;;
-            overrun)
-                echo "kbcard: reorder $rel_flag on task $ids_csv: HARD FAILURE — the PUT answered 2xx and the board reports moved=$(jq -r '.moved' <<<"$meta"), where this call asked for steps=$steps (at most that many places, in that direction). The status is not the move; the read-back is. Re-read the column before re-issuing. The board's own meta: $meta" >&2
-                return 1 ;;
-        esac
-        local dir="down" edge="last" n_asked="$steps" n_moved scope="its column"
+            else "ok" end' <<<"$meta")" || return $?
+    case "$rel_verdict" in
+        ok) ;;
+        unread)
+            _kbc_unverified reorder "on task $ids_csv" "The PUT answered 2xx and its meta carries no integer moved and boolean clamped (got $(jq -c '{moved, clamped}' <<<"$meta")), so how far the card moved is UNMEASURED." || return $? ;;
+        contradiction)
+            _kbc_unverified reorder "on task $ids_csv" "The PUT answered 2xx and its meta is self-contradictory: clamped=$(jq -r '.clamped' <<<"$meta") but moved=$(jq -r '.moved' <<<"$meta") against steps=$steps, and the board's own rule is clamped = (moved != steps) — this reply is one BoardPositionService::resolveRelative cannot produce, so how far the card moved is UNMEASURED." || return $? ;;
+        overrun)
+            echo "kbcard: reorder $rel_flag on task $ids_csv: HARD FAILURE — the PUT answered 2xx and the board reports moved=$(jq -r '.moved' <<<"$meta"), where this call asked for steps=$steps (at most that many places, in that direction). The status is not the move; the read-back is. Re-read the column before re-issuing. The board's own meta: $meta" >&2
+            return 1 ;;
+    esac
+}
+
+# _kbc_reorder_report: what the answer says happened, on stderr, once every gate has passed.
+_kbc_reorder_report() {
+    local n_moved=""
+    if [[ -n "$steps" ]]; then
+        local dir="down" edge="last" n_asked="$steps" scope="its column"
         [[ "$steps" == -* ]] && { dir="up"; edge="first"; n_asked="${steps#-}"; }
         n_moved="$(jq -r 'if .moved < 0 then -.moved else .moved end' <<<"$meta")"
         [[ -n "$within_tag" ]] && scope="the cards of its column tagged '$within_tag'"
@@ -3650,6 +3672,59 @@ cmd_reorder() {
     else
         echo "kbcard: reorder: $(jq 'length' <<<"$ranked") card(s) ranked in stage $(jq -r '.workflow_stage_id' <<<"$meta") — read back from the board's own returned collection, landing between card $(jq -r '.before_task_id // "none"' <<<"$meta") and card $(jq -r '.after_task_id // "none"' <<<"$meta")." >&2
     fi
+}
+
+cmd_reorder() {
+    local ids_raw="" placement="" before_ref="" after_ref=""
+    local task_ref="" up="" down="" push="" within_tag=""
+    # Set by the steps above.
+    local rel_flag="" within steps="" ids_csv="" body anchor="" resp ranked meta
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --ids)         kb_require_value "$1" "${2:-}" || return 2; ids_raw="$2"; shift 2 ;;
+            --placement)   kb_require_value "$1" "${2:-}" || return 2; placement="$2"; shift 2 ;;
+            --before-task) kb_require_value "$1" "${2:-}" || return 2; before_ref="$2"; shift 2 ;;
+            --after-task)  kb_require_value "$1" "${2:-}" || return 2; after_ref="$2"; shift 2 ;;
+            --task)        kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
+            --up)          kb_require_value "$1" "${2:-}" || return 2; up="$2"; shift 2 ;;
+            --down)        kb_require_value "$1" "${2:-}" || return 2; down="$2"; shift 2 ;;
+            --within-tag)  kb_require_value "$1" "${2:-}" || return 2; within_tag="$2"; shift 2 ;;
+            --push)        push=1; shift ;;
+            *) _kbc_unknown_arg reorder "$1"; return 2 ;;
+        esac
+    done
+    [[ -n "$ids_raw" || -n "$task_ref" ]] || {
+        echo "kbcard: reorder requires --ids \"<card-number>[,<card-number>...]\" — the cards to rank, in the order they should end up in — or --task <card-number> with --up N / --down N / --push to move ONE card relative to where it is" >&2
+        return 2
+    }
+
+    _kbc_reorder_check_placement || return $?
+    _kbc_reorder_check_subject || return $?
+    within="$(_kbc_reorder_within "$within_tag")" || return $?
+    # A relative form has no list: its one card is --task, read before the zero-step no-op below
+    # can answer for a call that names no card.
+    if [[ -n "$rel_flag" ]]; then ids_csv="$(resolve_task "$task_ref")" || return 2; fi
+    _kbc_reorder_read_steps || return $?
+    [[ "$steps" != 0 ]] || return 0
+    if [[ -z "$rel_flag" ]]; then _kbc_reorder_read_ids || return $?; fi
+    _kbc_reorder_build_body || return $?
+
+    resp="$(_kbc_write reorder "on ids $ids_csv" "" kb_api PUT "/tasks/reorder.json" "$body")" || return $?
+    # `select(type == "array")` on the near side of any default, per the rule the tag read
+    # learned the hard way: a `.data` that is not a list must reach the UNVERIFIED arm, not be
+    # folded into an empty one that reads as "the server ranked nothing".
+    ranked="$(kb_parse_resp "$resp" -c '.data | select(type == "array") | map({id, name, workflow_stage_id, swimlane_id, position})')"
+    [[ -n "$ranked" ]] || _kbc_unverified reorder "on ids $ids_csv" "The PUT answered 2xx and no ranked-card list could be read out of its body, so where those cards now sit is UNMEASURED." || return $?
+    meta="$(kb_parse_resp "$resp" -c '.meta | select(type == "object")')"
+    [[ -n "$meta" ]] || _kbc_unverified reorder "on ids $ids_csv" "The PUT answered 2xx with a ranked-card list and no meta block, so the ACHIEVED placement — which card the block landed between — is UNMEASURED." || return $?
+
+    # Each gate rules on one thing the answer says; the first that fails ends the verb.
+    _kbc_reorder_gate_cards || return $?
+    _kbc_reorder_gate_order || return $?
+    _kbc_reorder_gate_bracket || return $?
+    _kbc_reorder_gate_moved || return $?
+    # A plain statement, not `|| return`: errexit stays on inside it.
+    _kbc_reorder_report
     # Assembled then `printf`-ed, the spelling every other verb here ends on — not a `jq` writing
     # straight to stdout. Two reasons, and neither is style: the write's own emission is then on
     # the same line-oriented idiom the rest of this file uses, and `readback-before-success
@@ -3895,56 +3970,18 @@ cmd_move_board() {
     printf '%s\n' "$out"
 }
 
-cmd_patch() {
-    local task_ref="" pr="" pr_url="" issue="" issue_url="" version="" column="" desc="" desc_file="" desc_clear="" dl="" triaged="" swimlane="" keep_refs=""
-    local name="" name_file="" tags="" type="" ext_id="" origin="" add_tags="" remove_tags=""
-    local assign="" unassign="" steal=""
-    local block="" block_file="" unblock="" clear="" partial=""
-    local component="" risk=""
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --task) kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
-            --pr) kb_require_value "$1" "${2:-}" || return 2; pr="$2"; shift 2 ;;
-            --pr-url) kb_require_value "$1" "${2:-}" || return 2; pr_url="$2"; shift 2 ;;
-            --issue) kb_require_value "$1" "${2:-}" || return 2; issue="$2"; shift 2 ;;
-            --issue-url) kb_require_value "$1" "${2:-}" || return 2; issue_url="$2"; shift 2 ;;
-            --version) kb_require_value "$1" "${2:-}" || return 2; version="$2"; shift 2 ;;
-            --column) kb_require_value "$1" "${2:-}" || return 2; column="$2"; shift 2 ;;
-            --swimlane) kb_require_value "$1" "${2:-}" || return 2; swimlane="$2"; shift 2 ;;
-            --description) kb_require_value "$1" "${2:-}" || return 2; desc="$2"; shift 2 ;;
-            --description-file) kb_require_value "$1" "${2:-}" || return 2; desc_file="$2"; shift 2 ;;
-            --clear-description) desc_clear=1; shift ;;
-            --clear) kb_require_value "$1" "${2:-}" || return 2; [[ -z "$clear" ]] || { echo "kbcard: --clear was passed twice — name every field in ONE comma list (--clear origin,version)" >&2; return 2; }; clear="$2"; shift 2 ;;
-            --dl) kb_require_value "$1" "${2:-}" || return 2; dl="$2"; shift 2 ;;
-            --name) kb_require_value "$1" "${2:-}" || return 2; name="$2"; shift 2 ;;
-            --name-file) kb_require_value "$1" "${2:-}" || return 2; name_file="$2"; shift 2 ;;
-            --tags) kb_require_value "$1" "${2:-}" || return 2; tags="$2"; shift 2 ;;
-            --add-tags) kb_require_value "$1" "${2:-}" || return 2; add_tags="$2"; shift 2 ;;
-            --remove-tags) kb_require_value "$1" "${2:-}" || return 2; remove_tags="$2"; shift 2 ;;
-            --partial) kb_require_value "$1" "${2:-}" || return 2; partial="$2"; shift 2 ;;
-            --type) kb_require_value "$1" "${2:-}" || return 2; type="$2"; shift 2 ;;
-            --external-id) kb_require_value "$1" "${2:-}" || return 2; ext_id="$2"; shift 2 ;;
-            --origin) kb_require_value "$1" "${2:-}" || return 2; origin="$2"; shift 2 ;;
-            --component) kb_require_value "$1" "${2:-}" || return 2; component="$2"; shift 2 ;;
-            --risk) kb_require_value "$1" "${2:-}" || return 2; risk="$2"; shift 2 ;;
-            --assign) kb_require_value "$1" "${2:-}" || return 2; assign="$2"; shift 2 ;;
-            --block-reason) kb_require_value "$1" "${2:-}" || return 2; block="$2"; shift 2 ;;
-            --block-reason-file) kb_require_value "$1" "${2:-}" || return 2; block_file="$2"; shift 2 ;;
-            --unblock) unblock=1; shift ;;
-            --unassign) unassign=1; shift ;;
-            --steal) steal=1; shift ;;
-            --triaged) triaged=1; shift ;;
-            --keep-refs) keep_refs=1; shift ;;
-            *) _kbc_unknown_arg patch "$1"; return 2 ;;
-        esac
-    done
-    [[ -z "$task_ref" ]] && { echo "kbcard: --task required" >&2; return 2; }
+# What follows is cmd_patch in steps. They read its locals by name and take no arguments; a step that
+# sets one of them says so. Everything resolvable WITHOUT the network is resolved first, so a typo'd
+# --type / --external-id / --column / --swimlane fails rc 2 having issued no request at all — not
+# even the tag read of _kbc_patch_write, and never a half-applied PATCH. The steps before the write
+# are called with `|| return $?`, which turns errexit off inside them, so each command there that can
+# fail returns its own rc.
 
-    # Everything resolvable WITHOUT the network is resolved first, so a typo'd --type /
-    # --external-id / --column / --swimlane fails rc 2 having issued no request at all —
-    # not even the tag read below, and never a half-applied PATCH. The text flags belong
-    # in that set for the same reason: a `-`, an absent or an unreadable file is a bad
-    # invocation, and a bad invocation must cost no traffic.
+# _kbc_patch_check_texts: the text flags, read and held to the text rules. Offline too: a `-`, an
+# absent or an unreadable file is a bad invocation, and a bad invocation must cost no traffic.
+# Sets name, desc, block, tags, add_tags, remove_tags, component and risk to the text to send, and
+# derived / derived_note from the description.
+_kbc_patch_check_texts() {
     _kbc_text_arg name name "" "$name" "$name_file" verbatim || return 2
     _kbc_text_arg desc description "" "$desc" "$desc_file" verbatim || return 2
     _kbc_text_arg block block-reason "" "$block" "$block_file" || return 2
@@ -3959,21 +3996,25 @@ cmd_patch() {
     if [[ -n "$name" ]]; then _kbc_title_bar patch "$name" || return 2; fi
     if [[ -n "$desc" ]]; then _kbc_mint_bar "$desc" patch || return 2; fi
     # Only a description this call writes earns a derived tag; one without the line removes none.
-    local derived="" derived_note=""
     if [[ -n "$desc" ]]; then
         _kbc_derived_tags patch "$desc" "$remove_tags" || return 2
         derived="$_KBC_DERIVED"; derived_note="$_KBC_DERIVED_NOTE"
     fi
-    # RAW, before --partial / --triaged join add_tags below: those are this verb's own tags.
+    # RAW, before _kbc_patch_tag_delta adds --partial's tag and `triaged` to add_tags: those are this verb's own tags.
     _kbc_tag_guard --tags "$tags" || return 2
     _kbc_tag_guard --add-tags "$add_tags" || return 2
     _kbc_partial_preflight patch "$column" "$partial" || return 2
-    # The delta is the SERVER's to apply (kanban card#10923) and the board refuses `tags` beside
-    # it, so a flag that rewrites the whole list cannot share the call. --triaged only ever adds,
-    # so it joins the delta instead of forcing the read-merge-write the delta exists to replace.
-    # --partial's tag is one more member of add_tags (the rule is above _kbc_partial_preflight),
-    # so it takes the delta's exclusions; the refusal names the flag the caller typed.
-    local tag_delta="" _td_flag="--add-tags"
+}
+
+# _kbc_patch_tag_delta: sets tag_delta to the add_tags / remove_tags of the request, or leaves it
+# empty. With a delta, derived and triaged have joined it and are empty after this.
+# The delta is the SERVER's to apply (kanban card#10923) and the board refuses `tags` beside
+# it, so a flag that rewrites the whole list cannot share the call. --triaged only ever adds,
+# so it joins the delta instead of forcing the read-merge-write the delta exists to replace.
+# --partial's tag is one more member of add_tags (the rule is above _kbc_partial_preflight),
+# so it takes the delta's exclusions; the refusal names the flag the caller typed.
+_kbc_patch_tag_delta() {
+    local _td_flag="--add-tags"
     [[ -n "$add_tags" ]] || _td_flag="--remove-tags"
     [[ -n "$add_tags" || -n "$remove_tags" ]] || _td_flag="--partial"
     [[ -z "$partial" ]] || add_tags="${add_tags:+$add_tags,}$KB_PARTIAL_TAG"
@@ -3993,22 +4034,24 @@ cmd_patch() {
             '{} + (if $a != "" then {add_tags: ($a | split(","))} else {} end)
                 + (if $r != "" then {remove_tags: ($r | split(","))} else {} end)')" || return 2
     fi
+}
+
+# _kbc_patch_resolve_fields: sets stage, swim_json, assign_set / assign_json and block_set /
+# block_json, and refuses each pair of flags that exclude one another.
+_kbc_patch_resolve_fields() {
     if [[ -n "$type" ]];   then _kbc_require_type_alias "$type" || return 2; fi
     if [[ -n "$ext_id" ]]; then _kbc_require_ext_id "$ext_id" || return 2; fi
-    local stage=""
     if [[ -n "$column" ]]; then stage="$(stage_id "$column")" || return 2; fi
     # swimlane_id is a top-level column (not a payload key), so it rides the inner task
     # object like workflow_stage_id — not the payload merge. The ref→JSON rule (none/0 →
     # null, else resolve) is shared with create-card in _kbc_swimlane_value.
-    local swim_json=""
     if [[ -n "$swimlane" ]]; then swim_json="$(_kbc_swimlane_value "$swimlane")" || return 2; fi
-    # The assignment resolves in that same offline preflight, for the same reason: an unknown
+    # The assignment resolves offline for the same reason as the fields above: an unknown
     # SEAT NAME is a config gap, and a config gap must cost no request at all. The two
     # directions are mutually exclusive — a call naming both says nothing about what the card
     # should end up holding, and silently picking one is the quiet-wrong this verb removes —
     # and --steal means nothing without one of them, so it is refused rather than ignored (a
     # flag accepted and not acted on reads as a flag that worked).
-    local assign_set="" assign_json=""
     if [[ -n "$assign" && -n "$unassign" ]]; then
         echo "kbcard: --assign and --unassign are mutually exclusive — pass exactly one" >&2; return 2
     fi
@@ -4023,25 +4066,24 @@ cmd_patch() {
         assign_set=1
     fi
 
+    # --clear-description is --unblock's shape on `description`, decided offline too and refused the
+    # same way: a call naming the setter AND the clearer states no end
+    # state at all, and silently picking one is the quiet-wrong both pairs exist to remove. The
+    # message names the half the caller actually passed — `$desc` here already holds whichever of
+    # the two _kbc_patch_check_texts read, so ONE check covers both halves of the pair.
+    if [[ -n "$desc" && -n "$desc_clear" ]]; then
+        echo "kbcard: --description${desc_file:+-file} and --clear-description are mutually exclusive — pass exactly one (--clear-description is the clear)" >&2; return 2
+    fi
+
     # block_reason rides the SAME set-flag/value pair swimlane_id and assigned_user_id do, for
     # the same reason: null is a REAL value here (the --unblock form), so "was a flag passed" is
     # not readable off the value. Both directions are decided offline — a call naming the setter
     # AND the clearer states no end state at all, and silently picking one is the quiet-wrong
     # this field exists to remove. The value is built with jq rather than spliced, so a reason
-    # carrying a quote or a backslash is a string and not a broken body — and that build is
-    # guarded, unlike the neighbouring jq assignments, because an EMPTY block_json here would not
-    # fail: `_kbc_task_fields` reads it as `null` while block_set still says a flag was passed,
-    # so a failure at this one line would silently INVERT a set into a clear.
-    # --clear-description is --unblock's shape on `description`, decided in the same offline
-    # preflight and refused the same way: a call naming the setter AND the clearer states no end
-    # state at all, and silently picking one is the quiet-wrong both pairs exist to remove. The
-    # message names the half the caller actually passed — `$desc` here already holds whichever of
-    # the two the resolver above read, so ONE check covers both halves of the pair.
-    if [[ -n "$desc" && -n "$desc_clear" ]]; then
-        echo "kbcard: --description${desc_file:+-file} and --clear-description are mutually exclusive — pass exactly one (--clear-description is the clear)" >&2; return 2
-    fi
-
-    local block_set="" block_json=""
+    # carrying a quote or a backslash is a string and not a broken body — and that build must stay
+    # guarded, because an EMPTY block_json would not fail later: `_kbc_task_fields` reads it as
+    # `null` while block_set still says a flag was passed, so a failure at this one line would
+    # silently INVERT a set into a clear.
     if [[ -n "$block" && -n "$unblock" ]]; then
         echo "kbcard: --block-reason and --unblock are mutually exclusive — pass exactly one (--unblock is the clear)" >&2; return 2
     fi
@@ -4052,58 +4094,61 @@ cmd_patch() {
         block_json="null"
         block_set=1
     fi
+}
 
-    # Assemble task.payload from the card-metadata flags (shared with cmd_create_card).
-    # ORDER IS LOAD-BEARING: this sits with the no-network preflight, ABOVE every request,
-    # because it is where a malformed correlation value is refused (a --dl kb_dl_canon rejects,
-    # a --pr / --issue that is not one positive decorated integer). A bad invocation must cost no traffic,
-    # exactly as the --type / --external-id / --column / --swimlane refusals above do. Nothing
-    # here reads the resolved task id.
-    # pr_url sets payload.pr_url, from which the kanban derives a card's by-ref `source`
-    # (owner/repo, lowercased) unless the card's payload.repo outranks it (_kbc_ref_pair_guard's
-    # header owns that rule and it is not restated here); pr_number alone does NOT set source,
-    # and a card holding one must hold a pr_url naming it (_kbc_pr_named_guard, below). Pre-PR
-    # placeholder form is .../pull/0 (it names a repo and no pull request; the poll reconciler
-    # overwrites the URL).
-    local payload_json
+# _kbc_patch_build_payload: sets payload_json, cleared_json (the keys --clear nulls), decline_note,
+# ref_pairs and pr_need (what _kbc_ref_pair_guard has to read the card for).
+# Assemble task.payload from the card-metadata flags (shared with cmd_create_card).
+# ORDER IS LOAD-BEARING: this sits with the no-network preflight, ABOVE every request,
+# because it is where a malformed correlation value is refused (a --dl kb_dl_canon rejects,
+# a --pr / --issue that is not one positive decorated integer). A bad invocation must cost no traffic,
+# exactly as the --type / --external-id / --column / --swimlane refusals above do. Nothing
+# here reads the resolved task id.
+# pr_url sets payload.pr_url, from which the kanban derives a card's by-ref `source`
+# (owner/repo, lowercased) unless the card's payload.repo outranks it (_kbc_ref_pair_guard's
+# header owns that rule and it is not restated here); pr_number alone does NOT set source,
+# and a card holding one must hold a pr_url naming it (_kbc_pr_named_guard, below). Pre-PR
+# placeholder form is .../pull/0 (it names a repo and no pull request; the poll reconciler
+# overwrites the URL).
+_kbc_patch_build_payload() {
     payload_json="$(_kbc_build_payload "$dl" "$pr" "$pr_url" "$version" "$issue" "$issue_url" "$origin" "$clear")" || return 2
     # The keys this call CLEARS, read BEFORE the decline merge below adds nulls of its own: the
     # assembler omits an unset flag and never nulls a value, so every null it emits is a --clear.
-    local cleared_json
-    cleared_json="$(jq -c '[to_entries[] | select(.value == null) | .key]' <<<"$payload_json")"
+    cleared_json="$(jq -c '[to_entries[] | select(.value == null) | .key]' <<<"$payload_json")" || return $?
 
     # patch --column wont_do is the SECOND decline call-site — same hygiene as move
     # (canon: one owner, _kbc_decline_nulls). Explicit ref flags in this call win. The notice
     # describes the write, so it is composed here and printed beside the PATCH: a guard below
     # can still refuse this call, and then nothing was cleared or retained.
-    local decline_note=""
     if [[ "$column" == "wont_do" && -z "$keep_refs" ]]; then
-        payload_json="$(_kbc_decline_nulls "$payload_json")"
+        payload_json="$(_kbc_decline_nulls "$payload_json")" || return $?
         decline_note="kbcard: cleared correlation stamps (dl_number, pr_number, pr_url) on decline — pass --keep-refs to retain them"
     elif [[ "$column" == "wont_do" ]]; then
         # Retained = the decline's stamps minus what --clear removed in this same call.
         local retained
-        retained="$(_kbc_decline_nulls | jq -r --argjson c "$cleared_json" 'keys_unsorted - $c | join(", ")')"
+        retained="$(_kbc_decline_nulls | jq -r --argjson c "$cleared_json" 'keys_unsorted - $c | join(", ")')" || return $?
         decline_note="kbcard: --keep-refs — correlation stamps ($retained) retained"
     fi
 
     # Which number/URL pairs this call writes by half is decided HERE, offline, from the payload just
     # assembled, so a lib too old to answer refuses before any read below.
-    local ref_pairs
     ref_pairs="$(_kbc_ref_pair_preflight "$task_ref" "$payload_json")" || return 2
     # The pr_number/pr_url invariant, asked of the RESULTING state with the card not yet read: a
     # result this call's own keys decide (both halves, or a --pr beside a --clear pr-url or a
     # decline's null) is refused here, before any request; one that depends on the stored payload
     # answers `need-card`, and _kbc_ref_pair_guard reads the card once for both checks.
-    local pr_need
     pr_need="$(_kbc_pr_named_guard "patch on task $task_ref" null "$payload_json")" || return 2
-    local task; task="$(resolve_task "$task_ref")" || return 2
+}
+
+# _kbc_patch_card_guards: the checks that need a read of the board or the card, all before the write.
+# Adds the --component / --risk values to payload_json.
+_kbc_patch_card_guards() {
     # --component / --risk: one read of the board's field set, before any card read or write — a
     # value outside the option set is rc 2 and an unreadable field set rc 1, nothing written.
     if [[ -n "$component" || -n "$risk" ]]; then
         local opt_json
         opt_json="$(_kbc_option_payload "$component" "$risk")" || return $?
-        payload_json="$(jq -nc --argjson a "$payload_json" --argjson b "$opt_json" '$a + $b')"
+        payload_json="$(jq -nc --argjson a "$payload_json" --argjson b "$opt_json" '$a + $b')" || return $?
     fi
 
     # --partial with no --column marks the card where it is, so it must already be finished.
@@ -4114,7 +4159,7 @@ cmd_patch() {
     # write — it refuses at rc 1 (the write did not happen and this run KNOWS it did not),
     # never at rc 2, which in this file means a bad invocation (the number/URL pair refusal below
     # is rc 2 AFTER a read: the call itself is wrong for this card, and only a read can say so).
-    # It is its OWN read, not folded into the tag read below: --assign + --tags/--type/--triaged
+    # It is its OWN read, not folded into the tag read of _kbc_patch_write: --assign + --tags/--type/--triaged
     # therefore costs two GETs. Deliberate — the tag read is a read-merge-WRITE whose result
     # becomes the body, and merging a refusal that must happen BEFORE any write into it would
     # tie one verb's refusal to whether another flag was passed.
@@ -4125,6 +4170,11 @@ cmd_patch() {
     # its own read, for the reason the assignment read above is its own (card#9837, card#9846). rc 2
     # is the refusal, rc 1 the unread card.
     _kbc_ref_pair_guard "$task" "$payload_json" "$ref_pairs" "$pr" "$issue" "$pr_need" || return $?
+}
+
+# _kbc_patch_write: the tag read where the tag list is rewritten, the one PATCH, its echo, and the
+# --partial marker's read-back and comment.
+_kbc_patch_write() {
     # Empty when the board has no native card type for the alias — _kbc_patch_tags then
     # writes the `type:<alias>` tag instead, exactly as create-card does at birth.
     local type_id=""
@@ -4186,6 +4236,64 @@ cmd_patch() {
     _kbc_write_echo patch "on task $task" "$resp" "$echo_extra" "$stage" "$cleared_json" || return $?
     [[ -n "$partial" ]] || return 0
     _kbc_partial_after_write patch "$task" "$partial"
+}
+
+cmd_patch() {
+    local task_ref="" pr="" pr_url="" issue="" issue_url="" version="" column="" desc="" desc_file="" desc_clear="" dl="" triaged="" swimlane="" keep_refs=""
+    local name="" name_file="" tags="" type="" ext_id="" origin="" add_tags="" remove_tags=""
+    local assign="" unassign="" steal=""
+    local block="" block_file="" unblock="" clear="" partial=""
+    local component="" risk=""
+    # Set by the steps above.
+    local derived="" derived_note="" tag_delta="" stage="" swim_json="" assign_set="" assign_json="" block_set="" block_json=""
+    local payload_json cleared_json decline_note="" ref_pairs pr_need task
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --task) kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
+            --pr) kb_require_value "$1" "${2:-}" || return 2; pr="$2"; shift 2 ;;
+            --pr-url) kb_require_value "$1" "${2:-}" || return 2; pr_url="$2"; shift 2 ;;
+            --issue) kb_require_value "$1" "${2:-}" || return 2; issue="$2"; shift 2 ;;
+            --issue-url) kb_require_value "$1" "${2:-}" || return 2; issue_url="$2"; shift 2 ;;
+            --version) kb_require_value "$1" "${2:-}" || return 2; version="$2"; shift 2 ;;
+            --column) kb_require_value "$1" "${2:-}" || return 2; column="$2"; shift 2 ;;
+            --swimlane) kb_require_value "$1" "${2:-}" || return 2; swimlane="$2"; shift 2 ;;
+            --description) kb_require_value "$1" "${2:-}" || return 2; desc="$2"; shift 2 ;;
+            --description-file) kb_require_value "$1" "${2:-}" || return 2; desc_file="$2"; shift 2 ;;
+            --clear-description) desc_clear=1; shift ;;
+            --clear) kb_require_value "$1" "${2:-}" || return 2; [[ -z "$clear" ]] || { echo "kbcard: --clear was passed twice — name every field in ONE comma list (--clear origin,version)" >&2; return 2; }; clear="$2"; shift 2 ;;
+            --dl) kb_require_value "$1" "${2:-}" || return 2; dl="$2"; shift 2 ;;
+            --name) kb_require_value "$1" "${2:-}" || return 2; name="$2"; shift 2 ;;
+            --name-file) kb_require_value "$1" "${2:-}" || return 2; name_file="$2"; shift 2 ;;
+            --tags) kb_require_value "$1" "${2:-}" || return 2; tags="$2"; shift 2 ;;
+            --add-tags) kb_require_value "$1" "${2:-}" || return 2; add_tags="$2"; shift 2 ;;
+            --remove-tags) kb_require_value "$1" "${2:-}" || return 2; remove_tags="$2"; shift 2 ;;
+            --partial) kb_require_value "$1" "${2:-}" || return 2; partial="$2"; shift 2 ;;
+            --type) kb_require_value "$1" "${2:-}" || return 2; type="$2"; shift 2 ;;
+            --external-id) kb_require_value "$1" "${2:-}" || return 2; ext_id="$2"; shift 2 ;;
+            --origin) kb_require_value "$1" "${2:-}" || return 2; origin="$2"; shift 2 ;;
+            --component) kb_require_value "$1" "${2:-}" || return 2; component="$2"; shift 2 ;;
+            --risk) kb_require_value "$1" "${2:-}" || return 2; risk="$2"; shift 2 ;;
+            --assign) kb_require_value "$1" "${2:-}" || return 2; assign="$2"; shift 2 ;;
+            --block-reason) kb_require_value "$1" "${2:-}" || return 2; block="$2"; shift 2 ;;
+            --block-reason-file) kb_require_value "$1" "${2:-}" || return 2; block_file="$2"; shift 2 ;;
+            --unblock) unblock=1; shift ;;
+            --unassign) unassign=1; shift ;;
+            --steal) steal=1; shift ;;
+            --triaged) triaged=1; shift ;;
+            --keep-refs) keep_refs=1; shift ;;
+            *) _kbc_unknown_arg patch "$1"; return 2 ;;
+        esac
+    done
+    [[ -z "$task_ref" ]] && { echo "kbcard: --task required" >&2; return 2; }
+
+    _kbc_patch_check_texts || return $?
+    _kbc_patch_tag_delta || return $?
+    _kbc_patch_resolve_fields || return $?
+    _kbc_patch_build_payload || return $?
+    task="$(resolve_task "$task_ref")" || return 2
+    _kbc_patch_card_guards || return $?
+    # The last statement, not `|| return`: errexit stays on inside it, and its rc is the verb's.
+    _kbc_patch_write
 }
 
 # _kbc_card_filter <stage_filter> <type_filter> <typetag> <swimlane_filter>: the pure
@@ -4402,16 +4510,8 @@ cmd_list() {
         fi
     fi
 
-    # Whole-board fetch (paginated, accumulate-via-STDIN, dedup) is the shared
-    # fetch_board_cards primitive — reading only page 1 silently UNDERCOUNTS every
-    # column once a board exceeds one page. EVERY non-zero paginator rc — a bare `||`,
-    # so 1, 2, 3 and 4, all four measured reaching this arm — exits 1 rather than print
-    # a truncated list, and the message names the rc and no cause, per the wording rule
-    # at fetch_board_cards' header. This bin DOES set KB_FETCH_LOUD, so the paginator's
-    # own line (which is the one that knows the cause) prints directly above.
-    local cards frc
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" \
-        || { frc=$?; echo "kbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$frc)" >&2; exit 1; }
+    local cards
+    cards="$(_kbc_board_cards "board $KB_BOARD_ID" "")" || exit 1
     local out
     out="$(printf '%s' "$cards" | _kbc_list_project \
         "${stage_filter:-}" "${type_filter:-}" "${type:+type:$type}" "${swimlane_filter:-}")"
@@ -4468,9 +4568,8 @@ cmd_owner_migrate() {
         return 2
     fi
     host="$(kb_url_host "$KB_API")"
-    local cards frc
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" \
-        || { frc=$?; echo "kbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$frc)" >&2; return 1; }
+    local cards
+    cards="$(_kbc_board_cards "board $KB_BOARD_ID" "")" || return 1
     local rows
     rows="$(jq -c --slurpfile cfg "$cfg" --arg h "$host" "$KB_JQ_OWNER$KB_JQ_ROSTER"'
         ($cfg[0]) as $c
@@ -4696,16 +4795,15 @@ cmd_link() {
 # null, so a `linked_tasks` of `false` would arrive here as an empty list and read as
 # "no links", which is the shape that turns an unmeasured end into a green one.
 _kbc_link_witness() {
-    local task="$1" verb="${2:-unlink}" resp data out
-    resp="$(kb_api GET "/tasks/$task.json")" || {
-        echo "kbcard: $verb: card $task could not be read (see the status above) — its links are UNMEASURED" >&2
-        return 1
-    }
-    data="$(kb_parse_resp "$resp" -c '.data | select(type == "object")')"
-    [[ -n "$data" ]] || {
-        echo "kbcard: $verb: the read of card $task returned success but no card could be read out of its body — its links are UNMEASURED (nothing was read)" >&2
-        return 1
-    }
+    local task="$1" verb="${2:-unlink}" data rrc=0 out
+    data="$(_kbc_read_card "$task")" || rrc=$?
+    case "$rrc" in
+        0) ;;
+        1) echo "kbcard: $verb: card $task could not be read (see the status above) — its links are UNMEASURED" >&2
+           return 1 ;;
+        *) echo "kbcard: $verb: the read of card $task returned success but no card could be read out of its body — its links are UNMEASURED (nothing was read)" >&2
+           return 1 ;;
+    esac
     out="$(kb_parse_resp "$data" -c '{links: (.linked_tasks | select(type == "array")), truncated: (.linked_tasks_truncated == true)}')"
     [[ -n "$out" ]] || {
         echo "kbcard: $verb: card $task carries no linked_tasks LIST that could be read — its links are UNMEASURED (nothing was read)" >&2
@@ -5393,15 +5491,12 @@ cmd_search() {
     if [[ -n "$type" ]];   then type_filter="$(native_type_id "$type")"; fi
 
     # The match set, read through the SAME paginator `list` uses — with the query as its search
-    # term, which is the only difference between the two reads. EVERY non-zero rc it defines is
-    # a refusal (a bare `||`), because a search answer that is missing whatever was on the page
-    # that failed is indistinguishable from one where those cards do not exist: the reader would
-    # take "not in the output" as "not on the board". The message names the rc and no cause, per
-    # the wording rule at fetch_board_cards' header; this bin sets KB_FETCH_LOUD, so the
-    # paginator's own line — the one that knows the cause — prints directly above it.
-    local cards frc
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}" "$query")" \
-        || { frc=$?; echo "kbcard: board $KB_BOARD_ID did not return a complete card list for this search (fetch rc=$frc) — refusing to present a partial match set as a whole one" >&2; exit 1; }
+    # term, which is the only difference between the two reads. An incomplete read is refused: a
+    # search answer that is missing whatever was on the page that failed is indistinguishable from
+    # one where those cards do not exist, and the reader would take "not in the output" as "not on
+    # the board".
+    local cards
+    cards="$(_kbc_board_cards "board $KB_BOARD_ID" " — refusing to present a partial match set as a whole one" "$query")" || exit 1
     local hits matched total
     hits="$(printf '%s' "$cards" | _kbc_card_filter "${stage_filter:-}" "${type_filter:-}" "${type:+type:$type}" "")"
     matched="$(jq 'length' <<<"$hits")"
@@ -5508,8 +5603,8 @@ _kbc_archive_decision() {
     # leaves the shim an empty stdin, which it refuses as a card-less request. The card is
     # the FIRST text on the stream; `inputs` then yields one object per board text, exactly
     # as a board-only stdin did.
-    { printf '%s\n' "$card"; printf '%s' "$board"; } | jq -c -n --arg repo "$repo" --arg board_id "$KB_BOARD_ID" \
-            'input as $card | inputs | {card:$card, surviving_cards:., repo:$repo, board_id:$board_id}' \
+    { printf '%s\n' "$card"; printf '%s' "$board"; } | jq -c -n --arg repo "$repo" \
+            'input as $card | inputs | {card:$card, surviving_cards:., repo:$repo}' \
         | python3 "$shim"
 }
 
@@ -5810,11 +5905,11 @@ _kbc_field_opts_check() {
 }
 
 # _kbc_fetch_fields: the board's custom fields as a JSON array (.data). One read
-# surface for both sub-verbs. A non-2xx propagates loudly (kb_api prints the error
-# body — KB_API_ERRBODY=1 — and returns non-zero).
+# surface for every `field` sub-verb and for the --component / --risk check. A non-2xx
+# propagates loudly (kb_api prints the error body — KB_API_ERRBODY=1 — and returns non-zero).
 #
-# A 2xx no field set can be read out of refuses HERE rather than downstream, because both
-# sub-verbs would otherwise turn an unreadable body into a claim about the BOARD: `field list`
+# A 2xx no field set can be read out of refuses HERE rather than downstream, because its
+# callers would otherwise turn an unreadable body into a claim about the BOARD: `field list`
 # projects it (an unreadable body is not an empty field set) and set-options resolves --field
 # against it (an unreadable body is not "that field is not defined"). One owner, one refusal.
 _kbc_fetch_fields() {
@@ -5953,7 +6048,7 @@ _kbc_field_set_options() {
 
     # Options only mean something for the option-bearing types; on any other type the
     # API would STORE the array but never interpret it — a silent no-effect. Refuse.
-    if [[ "$ftype" != "enum" && "$ftype" != "multi_select" ]]; then
+    if ! _kbc_field_type_takes_options "$ftype"; then
         echo "kbcard: field '$fkey' is type '$ftype'; set-options applies only to enum / multi_select fields" >&2
         return 2
     fi
@@ -6127,15 +6222,10 @@ _kbc_field_census_population_note() {
 # _kbc_field_populated <key>: the board's cards that CARRY the payload key, as
 # `[{task_id, value}]` on stdout, with the denominator `N of M board cards carry
 # <key>` ALWAYS on stderr. The census is the whole point of both write verbs, so it
-# is FAIL-CLOSED on EVERY non-zero rc fetch_board_cards defines — 1, 2, 3 and 4, all
-# four measured reaching the arm below. The rc set is named and no CAUSE is, per the
-# wording rule at that function's header: an arm reached by four rcs shares no cause
-# with them (rc 1 alone has three, since card#6594). What they do share is the
-# outcome — the read is not a whole board — and a census over a partial board, or
+# is FAIL-CLOSED on a read that is not the whole board: a census over a partial board, or
 # over no board at all, undercounts the cards a delete would orphan. A truncated
 # denominator is not a denominator, and the one thing that must not happen is a
-# "0 of M" that reads like a safe delete. This bin sets KB_FETCH_LOUD, so the
-# paginator's own line — the only one that knows the cause — prints above this one.
+# "0 of M" that reads like a safe delete.
 #
 # THE OTHER WAY THIS DENOMINATOR IS NOT THE POPULATION is not an rc at all, so no
 # refusal can carry it: a COMPLETE read of the whole board still returns no archived and
@@ -6146,12 +6236,8 @@ _kbc_field_census_population_note() {
 # once — the previous two fixes of this shape hoisted a note and then wired it to ONE
 # consumer, leaving the other stating the same unqualified number.
 _kbc_field_populated() {
-    local key="$1" cards rc=0 rows n m
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" || rc=$?
-    if [[ "$rc" -ne 0 ]]; then
-        echo "kbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$rc) — refusing to act on a truncated denominator" >&2
-        return 1
-    fi
+    local key="$1" cards rows n m
+    cards="$(_kbc_board_cards "board $KB_BOARD_ID" " — refusing to act on a truncated denominator")" || return 1
     # `<<<`, never --argjson: a whole board is ~200KB and passing it in argv trips
     # "Argument list too long" over MAX_ARG_STRLEN (the #3091/#3362 class) — here that
     # would silently produce an EMPTY census, i.e. exactly the false "nothing carries
