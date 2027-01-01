@@ -227,7 +227,7 @@
 #
 # --cards "12,34": comma-separated numeric CARD IDS, matched against each card's own `id`. Combinable
 #   with --dls; either flag selects the explicit set, so no git range is read. Strictly numeric:
-#   `--cards "card#12"` is a config error.
+#   `--cards "card#12"` is a config error, and so is `--cards "12 34"`. Whitespace around a comma is fine.
 #
 # --base REF / --head REF: the ends of the git range, when no --dls/--cards set is given. Each must
 #   name a commit this repo has, or the run refuses at rc 2. The default head is `HEAD`. The default
@@ -346,6 +346,12 @@ PARTIAL_TAG='terminal:partial'
 # rows on which they may differ.
 uint_ok()     { local LC_ALL=C; case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; }
 uint_csv_ok() { local LC_ALL=C; case "${1:-}" in ''|*[!0-9,]*|,*|*,|*,,*) return 1 ;; esac; }
+
+# csv_trim <s>: <s> without the whitespace at its ends and around its commas. Whitespace INSIDE an item
+# stays, so uint_csv_ok refuses `12 34`: deleting it would make one valid id, 1234, that nobody named.
+csv_trim() {
+  printf '%s' "${1:-}" | tr '[:space:]' ' ' | sed -e 's/ *, */,/g' -e 's/^ *//' -e 's/ *$//'
+}
 
 # src_charset_ok <s>: true iff <s> holds only characters a GitHub `<owner>/<repo>` can hold: ASCII
 # letters, digits, `.`, `_`, `-` and `/`. The `<owner>/<repo>` SHAPE is checked separately at the call
@@ -491,7 +497,7 @@ for c in jq curl git; do command -v "$c" >/dev/null || die "$c is required"; don
 # no-guard. A whitespace-only value survives require_value and normalizes to empty here, which
 # uint_csv_ok rejects.
 if [ -n "$SHIPPED_STAGES" ]; then
-  SHIPPED_STAGES="$(printf '%s' "$SHIPPED_STAGES" | tr -d '[:space:]')"
+  SHIPPED_STAGES="$(csv_trim "$SHIPPED_STAGES")"
   uint_csv_ok "$SHIPPED_STAGES" \
     || die "--shipped-stages must be a comma-separated list of numeric stage ids (got '$SHIPPED_STAGES')"
 fi
@@ -499,7 +505,7 @@ fi
 # Same rule for --cards, and strict on purpose: junk in a --dls stream matches nothing, but junk in an
 # id list that greps down to a number would move a card nobody named.
 if [ -n "$CARDS_IN" ]; then
-  CARDS_IN="$(printf '%s' "$CARDS_IN" | tr -d '[:space:]')"
+  CARDS_IN="$(csv_trim "$CARDS_IN")"
   uint_csv_ok "$CARDS_IN" \
     || die "--cards must be a comma-separated list of numeric card ids, e.g. '5877,5874' (got '$CARDS_IN')"
 fi

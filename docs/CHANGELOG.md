@@ -18,6 +18,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
+- **card#16374** (#602) — **⚠ Input refused that was accepted before: `promote-released-cards` no longer joins two numbers that have a space between them.** `--cards "12 34"` was read as card 1234. If that card was in a shipped column, it was moved, and cards 12 and 34 were not. `--shipped-stages` had the same fault.
+  - **Now `rc 2`**, before the board is read, when a space, tab or line break stands inside a list item, such as ids copied one per line. Separate the ids with commas.
+  - **As before:** whitespace around a comma or at the ends is allowed, as in `--cards "12, 34"`.
+  - **Upgrade:** none when the lists use commas. **[vendor]** re-vendor `bin/promote-released-cards` to get it.
 - **card#16186** (#592) — **⚠ Exit status changed: `promote-released-cards` stops with an error when the search pattern in the release settings is broken.** With a mistake in `ref_token_regex` in `.release-pr.json`, such as a missing bracket (`DL-[0-9+`), it printed "no shipped refs in range — nothing to do" and ended with `rc 0`. The release looked finished, but cards found by decision number stayed in their old column.
   - **Now `rc 2` instead of `rc 0`**, before anything is sent, with a message that names `ref_token_regex`. This holds for a pattern that `grep -E` cannot use, one that is only spaces, and a value that is not text, such as a list. It also stops a run that does not need the pattern: one that gives only `--cards`, and a release whose cards are found by pull request number. With a broken pattern, those cards were still moved before.
   - **Now `rc 2` instead of `rc 5`**, with a message, when the settings file is not valid JSON, or when it or its `promote` part is not an object. `rc 5` means that cards were refused as incomplete. A file that holds two JSON objects is refused as well; it used to run.
