@@ -424,9 +424,7 @@ dl_sequence_call() (
     esac
 )
 
-# Atomic server-side claim (DL-157) — CONSUMES a number. That word is an ARGUMENT here, not a
-# description: it is what makes an unreadable 2xx, and a dead transport, a refusal rather than a
-# fallback (card#10230).
+# Claims the next number on the server, atomically. It SPENDS that number, hence `consuming`.
 board_claim() {
     dl_sequence_call POST dl-sequence/claim.json .data.value \
         "atomic claim endpoint" \
@@ -434,9 +432,8 @@ board_claim() {
         "which is not atomic and could re-mint on a shared board"
 }
 
-# Authoritative NON-CONSUMING read of the next DL (card#6232) — the whole point of the
-# preference: the offline scan maxes over DLs that reached a CARD, so only this route
-# knows a number that was claimed but never stamped.
+# Reads the next number without reserving it. Preferred over the offline scan because only the
+# counter knows a number that was claimed but never stamped on a card.
 board_peek() {
     dl_sequence_call GET dl-sequence.json .data.next \
         "DL-sequence inspect endpoint" \
@@ -444,10 +441,8 @@ board_peek() {
         "which cannot see a claimed-but-unstamped DL and would under-report"
 }
 
-# The ONE place either mode leaves the authoritative counter for the offline scan, so
-# there is one policy and one wording rather than two that must be kept in agreement.
-# The CAUSE is already on stderr from dl_sequence_call; this adds the DISPOSITION, which
-# is the half --require-counter changes.
+# The one place where either mode leaves the counter for the offline scan. dl_sequence_call has
+# already printed the cause; this adds what happens next.
 degrade_or_refuse() {   # <endpoint-label>
     if [[ $require_counter -eq 1 ]]; then
         echo "next-dl: --require-counter: refusing to mint. The offline max+1 scan is NOT atomic and cannot see a claimed-but-unstamped DL, so a number taken from it is indistinguishable from an answer by the $1 while being neither reserved nor race-free. Fix the cause above, or drop --require-counter to accept a scanned number." >&2
@@ -456,16 +451,8 @@ degrade_or_refuse() {   # <endpoint-label>
     echo "next-dl: FALLING BACK to the offline max+1 scan after the $1 gave no number. That scan is NOT ATOMIC — two allocators running now can be handed the SAME DL — and it is a FLOOR that cannot see a claimed-but-unstamped number. Pass --require-counter to refuse instead of minting one." >&2
 }
 
-# DEFAULT: prefer the atomic claim. Fall back to the offline scan ONLY when the endpoint is
-# genuinely ABSENT or this board has no config (exit 1, the rollout case — and note that on
-# THIS route "unreachable" is no longer in that set). A claim that FAILED against a PRESENT
-# endpoint (exit 3) is surfaced by board_claim and aborts here — silently degrading to the
-# non-atomic scan is what masked AIMLA's real error. exit 3's OTHER members abort on the same
-# line and for a sharper reason (card#10230): a claim that may have SPENT a number and whose
-# outcome is UNKNOWN — a 2xx carrying no number, or a transport failure — must not degrade,
-# because the scan cannot see a spent-but-unstamped DL and would mint the duplicate.
-# ⛔ AND THE FALL-THROUGH IS FAIL-CLOSED, which is the half the two rcs above do not give: the
-# degrade below is reached only on the callee's positive $NDL_NO_SPEND declaration. See the belt.
+# Default mode: the atomic claim. The offline scan follows only when dl_sequence_call declares that
+# nothing was allocated.
 if [[ $peek -eq 0 ]]; then
     if claimed="$(board_claim)"; then crc=0; else crc=$?; fi
     if [[ $crc -eq 0 ]] && kb_is_uint "$claimed"; then
@@ -474,13 +461,9 @@ if [[ $peek -eq 0 ]]; then
         exit 0
     fi
     [[ $crc -eq 3 ]] && exit 1   # endpoint present but errored → already surfaced; do NOT mint via the racy scan
-    # ⛔ THE BELT, and the thing that makes the arm-SET ruling a property of THIS PROGRAM rather
-    # than of whoever last edited the case. The POST returned. It did not hand back a usable
-    # number and it did not refuse, so a spend is POSSIBLE — and the only evidence that it is not
-    # is the callee's own $NDL_NO_SPEND declaration. Absent it, the offline scan is forbidden.
-    # ⛔ WRITTEN AS "REFUSE UNLESS DECLARED", never as a test on $crc or on $claimed's shape: those
-    # enumerate outcomes, and the population here is every arm anyone will ever write. See
-    # $NDL_NO_SPEND for the two that were planted past the enumerating version of this check.
+    # The claim returned neither a number nor a refusal, so a number may be spent unless the callee
+    # declared otherwise. Keep this as "refuse unless declared", never a test on $crc or on the shape
+    # of $claimed: such a test lists the outcomes known today and lets a new one through.
     if [[ "$claimed" != "$NDL_NO_SPEND" ]]; then
         echo "next-dl: the atomic claim endpoint RETURNED (status $crc) without a usable number and WITHOUT declaring that nothing was allocated — REFUSING to mint. A POST that returned may have spent a number, and the offline max+1 scan cannot see a claimed-but-unstamped DL, so a number from it would be at or below the one that may just have been spent: a duplicate DL, which is the one answer an allocator must never give. If this is a code path that provably allocates nothing, it must say so (see NDL_NO_SPEND in this file); otherwise fix the cause above and retry. A GAP in the sequence is expected and fine and needs NO recovery action." >&2
         exit 1
@@ -488,19 +471,9 @@ if [[ $peek -eq 0 ]]; then
     degrade_or_refuse "atomic claim endpoint"
 fi
 
-# --peek: prefer the authoritative NON-CONSUMING read, with the same fall-through
-# shape as the claim above (absent ⇒ offline scan; present-but-errored ⇒ abort, already
-# surfaced) — and TWO arms deliberately NOT the same, because this mode spends nothing: an
-# unreadable 2xx and a transport failure each reach rc 1 here and the scan answers, where the
-# claim takes rc 3 and aborts (card#10230). Kept as a sibling `if` rather than folded
-# into an if/else with the claim block: both arms fall through to the SAME offline scan
-# below, and an else-branch would have to re-state that.
-# ⛔ AND THIS ROUTE CARRIES NO BELT, deliberately — it is a THIRD deliberate difference, not an
-# omission. The belt exists because a POST may have spent; a GET spends nothing, so every way out
-# of a peek is benign by the ROUTE and there is nothing for a declaration to prove. Requiring one
-# here would make --peek refuse on exactly the boards card#7214 built the offline path for. The
-# $NDL_NO_SPEND token still arrives on two of these arms (it is printed by the arms, not by the
-# route) and is simply not a uint, so it degrades like any other unusable value.
+# --peek: the same, without the declaration check. A GET spends nothing, so everything but a number
+# and rc 3 may fall back, and requiring a declaration would make --peek refuse on the boards that need
+# the offline scan. $NDL_NO_SPEND can arrive here as well; it is not a uint, so it falls back too.
 if [[ $peek -eq 1 ]]; then
     if peeked="$(board_peek)"; then prc=0; else prc=$?; fi
     if [[ $prc -eq 0 ]] && kb_is_uint "$peeked"; then
@@ -512,22 +485,15 @@ if [[ $peek -eq 1 ]]; then
     degrade_or_refuse "DL-sequence inspect endpoint"
 fi
 
-# Offline fallback (either mode): max+1 over local headers + board-stamped dl_numbers.
+# The offline scan, for either mode: max+1 over the local headings and the board's stamped dl_numbers.
 max=0
 
-# (1) local CLAUDE_DECISIONS.md headers across all checkouts, read through the grammar
-# dl-collision-gate judges a PR by — `_decision-log.py floor`, run from beside this script — never a
-# second spelling of it. A heading indented 1-3 spaces renders as a heading and counts. What `floor`
-# counts beyond the gate's entries, and why (a heading inside a code fence, the digits of a suffixed
-# heading such as `## DL-0344a` — an over-count only leaves a gap), is owned by its `cmd_floor`
-# docstring.
-# ⛔ THIS SCAN FEEDS A max+1, SO A LOG IT CANNOT MEASURE REFUSES THE MINT rather than dropping out of
-# the max — the posture the board read below takes (card#6631). That covers a log ending inside an
-# UNCLOSED fence (the gate refuses the same log), a log that cannot be read or decoded, the grammar
-# absent (a vendored next-dl without its sibling) and no python3. The grep this replaced exited 1
-# with nothing on stderr on an unreadable log — and on a log holding no DL heading at all, which now
-# adds nothing and mints — because its no-match status killed the script under pipefail (measured).
-# Only this offline path needs the grammar or python3; the claim and the inspect read do not.
+# (1) The DL headings in each checkout's CLAUDE_DECISIONS.md, read through `_decision-log.py floor`:
+# the grammar dl-collision-gate judges a PR by, never a second spelling of it. What `floor` counts
+# beyond the gate's entries, and why, is stated at its `cmd_floor`.
+# The result feeds a max+1, so a log that cannot be measured REFUSES the mint instead of dropping out
+# of the max. That covers a log that cannot be read or decoded or that ends inside an unclosed fence,
+# and also a missing grammar or python3. The claim and the peek need neither of those two.
 local_log_max() {   # <log> → its highest DL number on stdout (empty: none); non-zero: refuse
     local grammar
     grammar="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/_decision-log.py"
@@ -545,141 +511,59 @@ for d in "${globs[@]}"; do
     [[ -n "$n" && "$n" -gt "$max" ]] && max="$n"
 done
 
-# (2) board-stamped dl_numbers — fail-soft only where no board is CONFIGURED; a
-# configured board that does not answer a whole read refuses the mint (card#6631).
+# (2) The dl_numbers stamped on the board's cards.
 #
-# ⛔ THE SIBLING OF $NDL_NO_SPEND, ONE SCREEN DOWN, AND FOR THE SAME REASON (card#10230). The call
-# site below cannot read HOW this function ended — it sees one exit code and one line of stdout —
-# and the benign outcome (this board holds no DL floor) and the malignant one (the read happened
-# but this reader could not project it) BOTH arrive as a non-zero rc with an empty capture, so an
-# rc test cannot tell them apart. MEASURED, not reasoned: a card whose `payload` is not an object
-# faults the projection jq at rc 5, which emits nothing, so max_int's grep then exits 1 and
-# pipefail hands the CALLER rc 1 — the benign channel. So the benign paths DECLARE, and the
-# call site degrades only on the declaration. ⚠ The value is deliberately not a uint: reaching the
-# floor comparison it is ignored rather than minted. And it cannot be FORGED by board data — the
-# only other thing this function ever writes to stdout is max_int's output over a stream the jq
-# `norm` above has already reduced to bare digits, so no card's contents can spell it.
-# ⚠ AND THE DECLARATION IS ONLY AS TRUE AS fetch_board_cards' rc: this function declares "no floor"
-# off an EMPTY projection, so it inherits that function's contract that rc 0 means a whole read was
-# seen. That contract has a known-open hole, already named at the call site below and owned by the
-# OPEN card#6630 — a `.data` array of NON-objects faults the paginator's own dedup jq into its
-# `2>/dev/null` and returns rc 0 with an EMPTY list — and where it is holed this declaration is
-# honestly made and still false. It is named here rather than closed here: closing it is that
-# card's, at that layer, and a second predicate at this one would be the same restatement.
+# What board_dl_max prints on stdout when this board gives no DL floor. The caller proceeds without a
+# floor only on this token, because an exit code alone could also come from a read that failed. Not a
+# uint, so it can never be taken for a floor, and no card can forge it: the function's only other
+# output is max_int's digits.
 NDL_NO_FLOOR='next-dl:this-board-holds-no-dl-floor'
 board_dl_max() (
     cfg="$(resolve_board_cfg)" || { printf '%s' "$NDL_NO_FLOOR"; exit 1; }
     IFS=$'\t' read -r api board token_file <<<"$cfg"
     kb_token_file_read tok "$token_file" || tok=""   # the empty-bearer read the note below records
-    # PAGINATE the whole board so the fallback seed sees the TRUE max, not a
-    # truncated page 1 — via the shared fetch_board_cards. Exit-code policy: EVERY
-    # non-zero paginator rc REFUSES (exit 2), because an undercount could re-mint a
-    # used DL. rc 1 was the one exception until card#6631; the policy is uniform now and
-    # ranks the rcs against each other nowhere, because the ranking would be wrong —
-    # measured, rc 2 emits nothing just as rc 1 does. The two arms stay SPLIT for their
-    # wording, not their policy, per the rule at fetch_board_cards' header: the rc-1 arm
-    # is gated to one rc so it may name that rc's three causes; the arm below catches
-    # three rcs, so it names the rc and no cause. NB: even a complete scan is NON-ATOMIC;
-    # the atomic claim endpoint is the real fix on a shared board. WHICH endpoint this
-    # branch is downstream of depends on the mode — the claim by default, the inspect
-    # endpoint under --peek, which never calls the claim at all — and it is reached when
-    # the endpoint THAT MODE consulted returned dl_sequence_call's rc 1. ITS CAUSE SET IS
-    # MODE-DEPENDENT (card#10230): absent or no config on either mode, plus UNREACHABLE and a
-    # 2xx carrying no usable value under --peek only. Those last TWO do NOT reach here on the
-    # claim — a number may already be spent in each of them, and this scan cannot see a
-    # spent-but-unstamped DL, so it would answer at or below it.
+    # EVERY non-zero rc of fetch_board_cards refuses, because an undercount could re-mint a used DL.
+    # rc 1 has its own arm for the wording only: its causes are a closed set, so the message may list
+    # them, while the other arm covers several rcs and names just the rc.
+    # Even a complete read is not atomic; on a shared board only the claim endpoint is safe.
     cards="$(kb_xtrace_off; fetch_board_cards "$api" "$tok" "$board" "${NEXT_DL_PAGE_CAP:-50}")" || {
         rc=$?
         [[ "$rc" -eq 1 ]] && { echo "next-dl: board $board could not be read at all (no response, a non-2xx status, or a 2xx carrying no card array) — refusing to mint from the local scan alone (would drop this board's DL floor and could re-mint a used DL)" >&2; exit 2; }
         echo "next-dl: board $board did not return a complete card list (fetch rc=$rc) — refusing to mint from a partial scan (could re-mint a used DL)" >&2
         exit 2
     }
-    # dl_number is stamped in MIXED forms across boards/adopters: a string "DL-093" OR a
-    # bare number 93. Each stamp is read through KB_JQ_REF_CANON, so every WELL-FORMED
-    # spelling contributes its bare integer and the scan stays honest across heterogeneous
-    # boards — distinct from kb_dl_num's single-token canon, which would reject a leaked
-    # >6-digit sentinel mid-stream and abort the whole read.
+    # Boards hold dl_number as the string "DL-093" or as a bare 93; KB_JQ_REF_CANON reads both. A
+    # stamp that is not ONE decorated integer adds nothing, as on the board itself. Taking every run
+    # of digits would let "2026-08-23" raise the floor to 2026 and skip every number below it.
+    # Not kb_dl_num: it refuses a number of more than six digits, which would end the whole read.
     #
-    # ⛔ A STAMP THAT IS NOT ONE DECORATED INTEGER CONTRIBUTES NOTHING (card#7592). This was
-    # a stream `grep -oE [0-9]+`, which SPLITS a multi-run value into its runs, so one card
-    # holding "2026-08-23" raised this board's DL floor to 2026 and burned every number
-    # under it — permanently, since the floor is shared state and the mint only ever moves
-    # up. The direction was safe (never re-mints), the cost was the allocator. Under the
-    # rule the board itself applies such a stamp derives NO ref, so it occupies no DL and
-    # must not raise the floor.
-    #
-    # ⛔ THE PROJECTION IS CAPTURED, NOT PIPED STRAIGHT INTO max_int, AND THAT IS THE FIX
-    # (card#10230). Piped, jq's own failure is INVISIBLE to this function: jq aborts the whole
-    # stream at rc 5 on the first runtime error, emits nothing, and max_int's grep then exits 1
-    # over the empty stream — so under pipefail the pipeline's rc is max_int's 1, the SAME rc a
-    # board with no stamps at all produces, and the floor was dropped at rc 0 with no refusal
-    # anywhere. `.[]?` does not prevent it: it suppresses ITERATION errors, not the `.payload`
-    # indexing that follows.
-    # ⚑ WHAT ACTUALLY REACHES IT, measured rather than assumed — and it is NOT the obvious input.
-    # A `.data` element that is not an object at all never gets this far: fetch_board_cards' dedup
-    # reads `.id` off it and faults FIRST, inside that function's own `2>/dev/null` (card#6630's
-    # known-open case, named at the call site below). What passes every check that function makes
-    # — the container predicate `.data|type == "array"` and the dedup — and faults HERE is a card
-    # that IS an object whose `payload` is not one: `{"id":9,"payload":[]}`, which is what a PHP
-    # backend emits for an empty associative array. Reproduced end-to-end against the test stub on
-    # the pre-fix binary: one such card beside a card stamped DL-0500 minted DL-0301 from the local
-    # floor, at rc 0, with no refusal.
+    # Captured, not piped into max_int. jq stops at the first card whose `payload` is not an object
+    # (a PHP backend sends `[]` for an empty one), and in a pipeline that failure would look like a
+    # board without stamps. `.[]?` does not help: it covers the iteration, not the lookup in `payload`.
     stamps="$(printf '%s' "$cards" | jq -r "$KB_JQ_REF_CANON"'.[]? | .payload.dl_number | norm | select(. != "")')" || {
         echo "next-dl: board $board answered, but this reader could not project dl_number out of the card list it returned (jq rc=$?) — refusing to mint from a scan that read NO stamp off this board (would drop this board's DL floor and could re-mint a used DL). A card whose payload is not a JSON object does this." >&2
         exit 2
     }
-    # An EMPTY stream here is the declared benign outcome and is now SAID rather than inferred
-    # from an exit code the fault path shares: no card carries a well-formed stamp, so this board
-    # names no DL and contributes no floor. Reached identically by a board with no stamps at all
-    # and by one all of whose stamps are not ONE decorated integer (card#7592, above).
+    # No card carries a well-formed stamp, so there is no floor to lose.
     [[ -n "$stamps" ]] || { printf '%s' "$NDL_NO_FLOOR"; exit 1; }
     printf '%s\n' "$stamps" | max_int
 )
-# board_dl_max's OWN exit codes, which are not the paginator's: 2 = the board did not
-# answer a whole read, or answered one this reader could not project (EVERY non-zero paginator
-# rc, 1 through 4, plus a jq runtime error on the projection) ⇒ fail loud, mint
-# nothing (an undercount could re-mint). 1 + $NDL_NO_FLOOR on stdout = no DL floor came back
-# from a board ⇒ the fail-soft posture, mint from the local sources. That pair covers TWO
-# situations, and the boundary it draws is resolve-failure vs fetch-failure, not
-# configured vs unconfigured: either resolve_board_cfg failed and no request was ever
-# issued (its exit paths are enumerated in this file's header), or the read SUCCEEDED and
-# no dl_number came out of it. Both are reachable with a named board in the config; only the
-# first is what card#6631's ruling declined to scope.
-# ⚑ THE SECOND SITUATION IS WIDER THAN "no card carries the field" (card#7592): a board every
-# one of whose stamps is not ONE decorated integer now reaches it too, because such a stamp
-# names no DL under the rule the board itself applies and so contributes no floor. That board
-# mints from the local sources, exactly as a board with no stamps at all does — which is the
-# correct answer, not a fail-soft: there is no DL up there to avoid re-minting.
-# TWO KNOWN-OPEN CASES where a mint still proceeds past a board that ANSWERED 200, named
-# rather than implied. Both are the envelope-predicate class owned by card#6630 — which stays
-# OPEN, so both stay owned — not this arm's policy: this API answers a board the token cannot
-# see with the same well-formed empty envelope as an empty board (cited by ANCHOR, not by line:
-# fetch_board_cards's parse-site comment in bin/_kb-board-lib.sh, the paragraph beginning
-# "Residual, accepted:"), and a 2xx whose .data is an array of NON-cards faults the paginator's
-# dedup jq into its own 2>/dev/null, so it returns rc 0 with EMPTY stdout. Measured: each mints
-# from the local floor at rc 0 with nothing on stderr.
-# A THIRD path is neither, and is recorded because the (a)/(b) split above does not
-# describe it: a token file that is a DIRECTORY passes kb_resolve_env's -r test, so the
-# config RESOLVES; kb_token_file_read then fails and the board is read with an EMPTY bearer. set -e does
-# not catch that — this function runs inside the `$(board_dl_max)` substitution below, and a
-# command-substitution subshell does not inherit errexit (the mechanism is measured in
-# docs/CONSOLIDATION-PLAN.md; dl_sequence_call has the same shape). The outcome is then
-# whatever the server answers an unauthenticated read with — measured against the test stub:
-# a 401 reaches the rc-1 refusal, a readable 2xx mints. Refusing an unreadable token up front
-# would change what this tool accepts, so it is recorded there rather than fixed here.
-# The `if` form is set -e-safe (a non-zero command substitution in a bare
-# assignment would otherwise exit before $? is captured).
-# ⛔ REFUSE UNLESS DECLARED, exactly as the claim's belt one screen up, and for the same reason
-# (card#10230). The test here USED to be `[[ $dlrc -eq 2 ]] && exit 1` — a blocklist, permissive by
-# default: every status but 2 minted from the local floor alone. A comment beside it argued that
-# was not live because board_dl_max's exits were enumerated, and the comment was FALSE — the
-# function's own final pipeline supplied an unenumerated ending (see the projection above), so the
-# defect this card exists to fix was live at its third copy, under a note saying it was not.
-# Enumerating a callee's outcomes is the wrong shape wherever it is written: the population is
-# every ending anyone will ever give that function, and no caller can read it. So a floor is taken
-# only from a rc-0 uint, the scan proceeds without one only on the positive $NDL_NO_FLOOR
-# declaration, and everything else — a new exit, a `set -u` death, a status nobody thought about —
-# refuses.
+# board_dl_max's exit codes, which are not fetch_board_cards':
+#   0  the floor is on stdout.
+#   1  with $NDL_NO_FLOOR on stdout: no floor, mint from the local logs. Either the config could not be
+#      resolved and no request was made, or the read succeeded and no card has a well-formed stamp.
+#   2  the board did not answer a whole read, or the answer could not be projected. Refuse: an
+#      undercount could re-mint a used DL.
+# KNOWN GAPS, in which a board that answered still gives no floor and the mint goes ahead:
+#   * The API answers a board the token cannot see exactly like an empty board (fetch_board_cards in
+#     bin/_kb-board-lib.sh, the paragraph "Residual, accepted:").
+#   * A card list that holds a bare value, such as a string, beside other rows makes fetch_board_cards
+#     return rc 0 with nothing on stdout.
+#   * A token path that is a DIRECTORY passes kb_resolve_env's readable test, and the board is then
+#     read with an empty bearer. A 401 refuses; a readable 2xx mints, without a floor if it shows no
+#     stamped card. Refusing such a path up front would change what this tool accepts.
+# Refuse unless declared, as for the claim above: a list of the bad exit codes would let a new one
+# through. The `if` form keeps `set -e` from ending the script before $? is read.
 if bmax="$(board_dl_max)"; then dlrc=0; else dlrc=$?; fi
 if [[ "$bmax" != "$NDL_NO_FLOOR" ]]; then
     if [[ "$dlrc" -ne 0 ]] || ! kb_is_uint "$bmax"; then
