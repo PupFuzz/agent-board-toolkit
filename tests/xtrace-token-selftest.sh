@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
-# xtrace-token-selftest.sh — `bash -x <tool>` must never print the board bearer token (card#11204).
+# xtrace-token-selftest.sh — `bash -x <tool>` must never print the board bearer token.
 #
-# WHAT HAPPENED. A diagnostic agent ran `bash -x kbcard …` to see why a `list` was slow, and the
-# trace printed a live board token into its transcript, which then had to be rotated (rt#592).
-# xtrace prints every simple command with its words EXPANDED: the token-file read, the
-# `kb_auth_header "$KB_TOKEN"` that builds the header, and the token argument of every
-# fetch_board_cards / kb_mask_token call all went to stderr with the value in them. The
-# herestring feeding curl was worse than visible: under kb_api's `2>&1` the trace of the
-# `$(kb_auth_header …)` it expanded landed INSIDE the captured response, so a traced kbcard also
-# misread every answer (`show` exited 1, `comment` 3).
-#
-# THE FIX this file holds is the lib's kb_xtrace_off / kb_xtrace_restore pair (its header owns the
-# rule): every line that expands the token suspends xtrace on that same line, and the caller's own
+# xtrace prints every simple command with its words EXPANDED, so a token line run with it on puts
+# the token on stderr — and, where the caller captures `2>&1`, into the captured answer, which then
+# misreads. The rule held here is the lib's kb_xtrace_off / kb_xtrace_restore pair (its header owns
+# it): every line that expands the token suspends xtrace on that same line, and the caller's own
 # trace state comes back afterwards.
 #
 # THE LEGS, each answering a question the others cannot:
@@ -32,12 +25,12 @@
 #          message line that names a token-path variable — the names DERIVED to a fixed point.
 #   § 7    The same pasted path under `bash -x`, at the board-env, host-env and ambient tiers,
 #          through every lib-sourcing bin that resolves one and the runtime check.
-#   § 8    The same pasted path under `bash -v` / `bash -xv` (card#11224): verbose mode echoes
+#   § 8    The same pasted path under `bash -v` / `bash -xv`: verbose mode echoes
 #          every line a sourced env file holds, so the pair suspends `-v` too.
-#   § 9    A REFUSAL body that echoes the token, under `bash -x` (card#12177): kbcard's move
+#   § 9    A REFUSAL body that echoes the token, under `bash -x`: kbcard's move
 #          (kb_api → kb_stage_write → kb_render_refusal_var) and next-dl's claim (resp_excerpt).
 #   § 10   ANY body read through kb_api_status, refusal or success, that echoes the token, under
-#          `bash -x` (card#15847): every kb_api_status_var caller, and every verb that captures the
+#          `bash -x`: every kb_api_status_var caller, and every verb that captures the
 #          card witness.
 #
 # WHAT A GREEN RUN DOES NOT COVER — read before citing it:
@@ -71,7 +64,7 @@
 #     nameref (`local -n`). § 7 and § 8 drive the bins they name; a token-path line on another
 #     path is held only by § 6's message rule, which does not look at traces.
 #   * A server that ECHOES the request's Authorization header into its response body (a debug
-#     error page, measured once — card#9301) hands the token back in a body. § 9 holds the
+#     error page) hands the token back in a body. § 9 holds the
 #     non-2xx body on the two paths it drives, § 10 the refusal and success bodies on the paths it
 #     drives. NOT held, and still traced:
 #       - any body the tool counts as success (1xx–3xx in promote-released-cards, 2xx in kb_api and
@@ -133,9 +126,10 @@ export -f kb_stub_route
 
 # _resumed <stderr-file> — `true` when the trace has a line AFTER its last suspension: xtrace came
 # back on once the token was handled. `false` when no suspension is in the trace at all, so a run
-# that never reached a token line cannot pass this as "resumed".
+# that never reached a token line cannot pass this as "resumed". A suspension that ends with its
+# own subshell counts as resumed by the caller's next line, restored or not.
 _resumed() {
-    awk '/^\++ kb_xtrace_off/ { last = NR } /^\++ / { if (last && NR > last) after = 1 }
+    awk '/^\++ kb_xtrace_off/ { last = NR; after = 0 } /^\++ / { if (last && NR > last) after = 1 }
          END { print (last && after) ? "true" : "false" }' "$1"
 }
 
@@ -161,8 +155,7 @@ _traced_leg() {
 }
 
 echo "== § 1. kbcard under bash -x: a read, a write, and a whole-board walk =="
-# RED on the pre-fix lib: every verb printed the token (the file read alone traces it), and the
-# `show`/`comment` rc rows red too, because the traced herestring corrupted the response.
+# The exit-code rows red on a traced herestring: its trace lands in the captured answer.
 _traced_leg "kbcard show"    "$KBC" --board dev show --task 505
 _traced_leg "kbcard comment" "$KBC" --board dev comment --task 505 --content hi
 eq "kbcard comment: control — the write was really sent" "1" "$(kb_stub_count POST /tasks/505/comments.json)"
@@ -210,10 +203,10 @@ eq "a caller WITHOUT -x does not get it turned on by a token read" "true" "$(has
 eq "…nor by a pair"                                           "true" "$(has 'untraced-after-pair=off' "$h")"
 eq "control: the in-process run printed no token"             "false" "$(_contains "$TOK" "$TMP/h.err")"
 eq "control: …and its trace was live"                         "true"  "$(grep -q '^+ ' "$TMP/h.err" && echo true || echo false)"
-# The same pair suspends `set -v` too (card#11224): verbose mode echoes every line the shell READS,
-# so a sourced env file's `KBCARD_TOKEN_FILE=…` line reaches stderr verbatim. RED on the pre-fix
-# pair: `v` stays on inside it. `say` reads `$-` outside any `$(…)`: bash clears `v` in a command
-# substitution, so a probe inside one reads `off` whatever the caller's state.
+# The same pair suspends `set -v`: verbose mode echoes every line the shell READS, so a sourced env
+# file's `KBCARD_TOKEN_FILE=…` line would reach stderr verbatim. `say` reads `$-` outside any
+# `$(…)`: bash clears `v` in a command substitution, so a probe inside one reads `off` whatever the
+# caller's state.
 # shellcheck disable=SC2016
 hv="$(bash -c '
     source "$1"
@@ -403,27 +396,7 @@ members="$(cd "$ROOT" && _xt_scan "${SHIPPED[@]}")"
 echo "  denominator — every token-expanding line in the shipped shell (re-derived each run):"
 printf '%s\n' "$members" | cut -d: -f1-3 | sed 's/^/    /'
 eq "the rule has members to hold (an empty set would pass vacuously)" "true" "$([[ -n "$members" ]] && echo true || echo false)"
-# A member whose trace prints no token, dispositioned by file and text with the reason; a
-# disposition outliving its line reds below.
-XT_DISPOSED=(
-)
-_xt_undisposed() {
-    local m d f rest t ok
-    while IFS= read -r m; do
-        [[ -n "$m" ]] || continue
-        ok=""
-        for d in "${XT_DISPOSED[@]}"; do
-            f="${d%%|*}"; rest="${d#*|}"; t="${rest%%|*}"
-            [[ "$m" == "$f:"* && "$m" == *"$t"* ]] && ok=1
-        done
-        [[ -n "$ok" ]] || printf '%s\n' "$m"
-    done
-}
-eq "every member suspends xtrace before its first expansion" "" "$(printf '%s\n' "$members" | _xt_violations | _xt_undisposed)"
-for d in "${XT_DISPOSED[@]}"; do
-    f="${d%%|*}"; rest="${d#*|}"; t="${rest%%|*}"
-    eq "§ 4 disposition still names a live member: $f" "true" "$(has "$t" "$(printf '%s\n' "$members" | grep -F "$f:" || true)")"
-done
+eq "every member suspends xtrace before its first expansion" "" "$(printf '%s\n' "$members" | _xt_violations)"
 
 # CONTROLS on the predicate, each a planted line in a scratch file.
 cat > "$TMP/plant.sh" <<'PLANT'
@@ -517,7 +490,7 @@ eq "control: a comment naming it is NOT a member"                  "false" "$(_p
 eq "control: the guarded \$( spelling is a member…"                "true"  "$(_pm 8)"
 eq "control: …and NOT a violation"                                 "false" "$(_pv 8)"
 eq "control: its own definition line is NOT a member"              "false" "$(_pm 9)"
-eq "control: release-pr-body's pre-fix line (\${KANBAN_WRITEBACK_TOKEN:-}) is a violation" "true" "$(_pv 10)"
+eq "control: an emptiness test that expands the token (\${KANBAN_WRITEBACK_TOKEN:-}) is a violation" "true" "$(_pv 10)"
 eq "control: the \${…:+set} spelling of that line is NOT a member" "false" "$(_pm 11)"
 eq "control: *_FILE, *_REGEX and \${#…} are NOT members"           "false" "$(_pm 12)"
 eq "control: a suspension AFTER the expansion is a violation"      "true"  "$(_pv 13)"
@@ -529,9 +502,8 @@ eq "control: a line inside a standalone \`case \$- …set +x\` region is ok" "fa
 eq "control: …and the line after its \`|| set -x\` is a violation"  "true"  "$(_pv 23)"
 eq "control: a same-line pair does not leave a region open"        "true"  "$(_pv 25)"
 eq "control: a bare suspension directly after \`(\` is ok"         "false" "$(_pv 26)"
-# Rows 27–60: each line below was scored ok by the previous scanner, and each but the `{ …; }`
-# group and the plain `;` control traces the token when run (the group is a shape the rule does
-# not place, scored bad on purpose).
+# Rows 27–60: each line below but the `{ …; }` group and the plain `;` control traces the token
+# when run; the group is a shape the rule does not place, scored bad on purpose.
 eq "control: a MID-LINE restore closes the region — the next token line is a violation" "true" "$(_pv 29)"
 eq "control: a region is not opened inside \`then … fi\`"         "true"  "$(_pv 31)"
 eq "control: …nor after \`&&\`"                                    "true"  "$(_pv 34)"
@@ -546,8 +518,8 @@ eq "control: inside a region, an expansion after a same-line restore is a violat
 eq "control: EVERY expansion on a line is judged, not only the first" "true" "$(_pv 57)"
 eq "control: …an expansion after a suspended \$(…) closes is a violation" "true" "$(_pv 58)"
 eq "control: …and one after the standalone form's same-line \`|| set -x\`" "true" "$(_pv 60)"
-# Rows 61–75 (card#11224). 61–67: a call in command position after `if`, `elif`, `while`,
-# `until`, `!`, `command` or `time` — none was a member before, so each traced the token unseen.
+# Rows 61–67: a call in command position after `if`, `elif`, `while`, `until`, `!`, `command` or
+# `time`.
 eq "control: a call after \`if\` is a violation"                    "true"  "$(_pv 61)"
 eq "control: a call after \`elif\` is a violation"                  "true"  "$(_pv 62)"
 eq "control: a call after \`while\` is a violation"                 "true"  "$(_pv 63)"
@@ -569,8 +541,7 @@ eq "control: a suspension after \`;\` inside \`do … done\` does not count (the
 eq "control: a suspension after \`;\` inside \`|| { …; }\` does not count (the [{}()|&] test)" "true" "$(_pv 75)"
 
 echo "== § 5. KBCARD_DEBUG=1: the request a trace would show, without the token =="
-# The alternative this card offers to reaching for `-x`: one stderr line per request. RED when the
-# line is missing, carries the bearer, or prints when the knob is unset.
+# The alternative to reaching for `-x`: one stderr line per request.
 kb_stub_reset
 rc=0; KBCARD_DEBUG=1 bash "$KBC" --board dev show --task 505 >/dev/null 2>"$TMP/dbg.err" || rc=$?
 eq "debug: the verb still succeeds"                       "0"     "$rc"
@@ -587,13 +558,12 @@ kb_stub_reset
 bash "$KBC" --board dev show --task 505 >/dev/null 2>"$TMP/nodbg.err" || true
 eq "control: without the knob there is no debug line"     "false" "$(_contains 'debug:' "$TMP/nodbg.err")"
 
-echo "== § 6. a credential pasted into a token-PATH slot is not echoed by the refusal (card#11204) =="
+echo "== § 6. a credential pasted into a token-PATH slot is not echoed by the refusal =="
 # A different leak from the trace, and no `-x` is needed for it: a secret pasted where a token FILE
-# is declared was treated as a path, and the refusal that the path is unreadable printed it
-# (`token file not readable: <the secret>`). The refusals now go through the lib's kb_path_shown,
-# which prints only a value shaped like a path whose directory exists (the predicate rows below).
-# RED on the pre-fix lib: the value is in stderr. CONTROLS: the refusal still names the problem,
-# and a real path is still printed whole.
+# is declared is taken for a path, and the refusal that the path is unreadable names it. So every
+# refusal goes through the lib's kb_path_shown, which prints only a value shaped like a path whose
+# directory exists (the predicate rows below). CONTROLS: the refusal still names the problem, and a
+# real path is still printed whole.
 PASTED='FAKE-BOARD-TOKEN-NOT-SECRET-001'
 printf 'export KB_BOARD_ID=43\nexport KB_STAGE_BACKLOG=48\nexport KBCARD_TOKEN_FILE="%s"\n' "$PASTED" > "$HOME/.kanban-pasted-board.env"
 printf 'export KB_BOARD_ID=44\nexport KBCARD_TOKEN_FILE="%s"\n' "$TMP/no-such-token-file" > "$HOME/.kanban-gone-board.env"
@@ -663,7 +633,7 @@ done
 # ARGUMENT is not followed into the callee's positional parameters, and a value packed into a
 # multi-field printf (next-dl's resolve_board_cfg) is followed only to that printf.
 cat > "$TMP/xt-paths.awk" <<'XTAWK'
-# c11204 — the token-PATH name set, derived to a fixed point (see the selftest § 6 header).
+# The token-PATH name set, derived to a fixed point (see the selftest § 6 header).
 # Output modes (-v mode=…):
 #   names  "<scope>\t<name>" for every derived member (scope: * = every file, a file, or file@func)
 #   msgs   "<file>:<line>:<ok|bad|transport>:<text>" for every message line naming a member
@@ -912,11 +882,10 @@ eq "control: the derivation took more than one pass"                "true"  "$(a
 echo "== § 7. bash -x and a credential pasted into a token-PATH slot, at each declaring tier =="
 # The trace half of § 6's leak. A secret in a path slot is not a token the lib reads, so § 1–4 do
 # not see it; under `bash -x` the env's `export KBCARD_TOKEN_FILE=…` line, the tier locals, the
-# `[[ -r ]]` and the call of every helper handed the path all used to print it. Each tier is
-# driven through every lib-sourcing bin that resolves one, plus the runtime check. RED on the
-# previous head: the pasted value is in the trace. CONTROLS on every run: the run WAS traced,
-# and the refusal that follows resolution was traced too, carrying `<value not shown…>` — so
-# tracing came back after the suspended region rather than staying off.
+# `[[ -r ]]` and the call of every helper handed the path would each print it. Each tier is
+# driven through every lib-sourcing bin that resolves one, plus the runtime check. CONTROLS on every
+# run: the run WAS traced, and the refusal that follows resolution was traced too, carrying
+# `<value not shown…>` — so tracing came back after the suspended region rather than staying off.
 PB='FAKE-BOARD-TOKEN-NOT-SECRET-001'    # board-env tier (the § 6 env)
 PH='FAKE-BOARD-TOKEN-NOT-SECRET-003'    # host-env tier
 PA='FAKE-BOARD-TOKEN-NOT-SECRET-004'    # ambient tier
@@ -927,10 +896,10 @@ printf 'export KB_BOARD_ID=45\nexport KB_STAGE_BACKLOG=48\n' > "$HOME/.kanban-no
 _x7() {
     local label="$1" val="$2" henv="$3" amb="$4"; shift 4
     local all
-    kb_stub_reset
+    kb_stub_reset; : > "$TMP/bcs.log"
     ( cd "${X7_DIR:-$TMP}" && KANBAN_HOST_ENV="$henv" KBCARD_TOKEN_FILE="$amb" KB_BCS_LOG="$TMP/bcs.log" \
         bash -x "$@" ) >"$TMP/x7.out" 2>"$TMP/x7.err" || true
-    all="$(cat "$TMP/x7.out" "$TMP/x7.err" "$TMP/bcs.log" 2>/dev/null)"
+    all="$(cat "$TMP/x7.out" "$TMP/x7.err" "$TMP/bcs.log")"
     eq "$label: the pasted value is in no stream (nor the durable log)" "false" "$(has "$val" "$all")"
     eq "$label: control — the run WAS traced"                    "true" "$(grep -q '^+ ' "$TMP/x7.err" && echo true || echo false)"
     eq "$label: control — tracing came back, and traced the masked refusal" "true" \
@@ -969,7 +938,7 @@ eq "kbcard move-board: control — the run WAS traced"      "true"  "$(grep -q '
 eq "kbcard move-board: control — the target was resolved and the card read" "true" \
     "$([[ "$(kb_stub_count GET /tasks/505.json)" -ge 1 ]] && echo true || echo false)"
 # …nor on any jq argv: a process's argv is world-readable (/proc/<pid>/cmdline). A jq shim on PATH
-# records every argv and the target-building call's output. RED when the path went `--arg tok`.
+# records every argv and the target-building call's output.
 mkdir -p "$TMP/jqshim"
 printf '#!/usr/bin/env bash
 printf "%%s\n" "$*" >> "%s"
@@ -985,12 +954,19 @@ eq "kbcard move-board: control — the shim saw the target-building call" "true"
 eq "kbcard move-board: control — the target still carries that path, through the environment" "true" \
     "$(has "\"token_file\":\"$PB\"" "$(cat "$TMP/jq-target.log")")"
 # kb_path_shown's own body runs untraced, so a caller that forgets to suspend leaks the value on
-# its CALL line only, not again from the body's `local`. RED without the body's suspension (2+).
+# its CALL line only, not again from the body's `local`.
 h7="$(bash -c 'source "$1"; set -x; kb_path_shown "$2" >/dev/null' _ "$LIB" "$PB" 2>&1)"
 eq "kb_path_shown: an unsuspended call traces the value once, on the call line" "1" "$(grep -c "$PB" <<<"$h7" || true)"
 eq "kb_path_shown: control — that one line IS the call"       "true" "$(grep -q "^+ kb_path_shown $PB\$" <<<"$h7" && echo true || echo false)"
-# The runtime check is a standalone bin; it walks every declaring tier in one run.
-( KANBAN_HOST_ENV="$TMP/host-pasted.env" KBCARD_TOKEN_FILE="$PA" bash -x "$ROOT/bin/agent-board-toolkit-runtime-check" ) \
+# The runtime check is a standalone bin; it walks every declaring tier in one run. It fetches tags
+# in every toolkit checkout that PATH leads to, so this git refuses a fetch and logs it.
+mkdir -p "$TMP/gitshim"
+printf '#!/usr/bin/env bash
+if [[ " $* " == *" fetch "* ]]; then printf "%%s\n" "$*" >> "%s"; exit 1; fi
+exec %s "$@"
+' "$TMP/git-fetch.log" "$(command -v git)" > "$TMP/gitshim/git"
+chmod +x "$TMP/gitshim/git"
+( PATH="$TMP/gitshim:$PATH" KANBAN_HOST_ENV="$TMP/host-pasted.env" KBCARD_TOKEN_FILE="$PA" bash -x "$ROOT/bin/agent-board-toolkit-runtime-check" ) \
     >"$TMP/rc.out" 2>"$TMP/rc.err" || true
 rcall="$(cat "$TMP/rc.out" "$TMP/rc.err")"
 for v in "$PB" "$PH" "$PA"; do
@@ -1000,23 +976,25 @@ eq "runtime-check: control — the run WAS traced"           "true" "$(grep -q '
 eq "runtime-check: control — it judged the pasted declarations (and named them as credential-shaped)" "true" \
     "$(has 'SHAPE OF A CREDENTIAL' "$rcall")"
 
-echo "== § 8. bash -v / -xv and a credential pasted into a token-PATH slot (card#11224) =="
-# Verbose mode echoes every line the shell READS, so sourcing an env file printed its
-# `export KBCARD_TOKEN_FILE="<pasted secret>"` line verbatim, whatever xtrace did. The pair now
-# suspends `v` with `x`. RED on the pre-fix pair: the pasted value is in stderr. The ambient tier
-# is not driven: an ambient value is never read as shell input, so `-v` cannot echo it. CONTROLS:
-# the run WAS verbose (the bin's own source text is in stderr), and it reached the refusal that
-# follows resolution.
+echo "== § 8. bash -v / -xv and a credential pasted into a token-PATH slot =="
+# Verbose mode echoes every line the shell READS, so sourcing an env file would print its
+# `export KBCARD_TOKEN_FILE="<pasted secret>"` line verbatim, whatever xtrace does; the pair
+# suspends `v` with `x`. The ambient tier is not driven: an ambient value is never read as shell
+# input, so `-v` cannot echo it. CONTROLS: the run WAS verbose (the bin's own source text is in
+# stderr), and it reached the refusal that follows resolution.
 # _v8 <label> <flags> <value> <host env> <cmd…> — one run under `bash <flags>`, from $X7_DIR
 _v8() {
     local label="$1" flags="$2" val="$3" henv="$4"; shift 4
-    kb_stub_reset
+    local all
+    kb_stub_reset; : > "$TMP/bcs.log"
     ( cd "${X7_DIR:-$TMP}" && KANBAN_HOST_ENV="$henv" KBCARD_TOKEN_FILE="" KB_BCS_LOG="$TMP/bcs.log" \
         bash "$flags" "$@" ) >"$TMP/v8.out" 2>"$TMP/v8.err" || true
-    eq "$label: the pasted value is in no stream" "false" "$(has "$val" "$(cat "$TMP/v8.out" "$TMP/v8.err" "$TMP/bcs.log" 2>/dev/null)")"
+    all="$(cat "$TMP/v8.out" "$TMP/v8.err" "$TMP/bcs.log")"
+    eq "$label: the pasted value is in no stream" "false" "$(has "$val" "$all")"
     eq "$label: control — the run WAS verbose"    "true"  "$(_contains 'source "$KB_LIB"' "$TMP/v8.err")"
+    # With the words before it: `-v` echoes the lib's own source, which holds the placeholder alone.
     eq "$label: control — it reached the refusal" "true" \
-        "$(has '<value not shown: not a path>' "$(cat "$TMP/v8.out" "$TMP/v8.err" "$TMP/bcs.log" 2>/dev/null)")"
+        "$(grep -qE '(not readable|unreadable): <value not shown: not a path>' <<<"$all" && echo true || echo false)"
 }
 for fl in -v -xv; do
     _v8 "kbcard $fl, board-env tier"   "$fl" "$PB" "$KANBAN_HOST_ENV"     "$KBC" --board pasted show --task 505
@@ -1024,7 +1002,7 @@ for fl in -v -xv; do
     # board-stats reads a board env, and move-board its target env, inside a process or command
     # substitution, which bash runs with `-v` cleared — so these rows go red only when such a read
     # moves out of the substitution AND the pair stops suspending `v` (and, for board-stats, the
-    # source loses its `2>/dev/null`); each was shown red that way.
+    # source loses its `2>/dev/null`).
     _v8 "board-stats $fl, board-env tier" "$fl" "$PB" "$KANBAN_HOST_ENV"     "$ROOT/bin/board-stats" --board pasted
     _v8 "board-stats $fl, host-env tier"  "$fl" "$PH" "$TMP/host-pasted.env" "$ROOT/bin/board-stats" --board notok
     # move-board reads the target env --no-token, so no refusal follows; its control is that the
@@ -1061,16 +1039,14 @@ eq "in-process -v: kb_load_host_env does not echo the host env's pasted value" "
 eq "in-process -v: control — a file sourced after them IS echoed (verbose resumed)" "true" \
     "$(_contains 'echo marker-after-resolve' "$TMP/v8in.err")"
 
-echo "== § 9. a REFUSAL body that echoes the token is not traced (card#12177) =="
+echo "== § 9. a REFUSAL body that echoes the token is not traced =="
 # A server that echoes the request's Authorization header into its error body hands the token
-# back. Before card#12177 that body was traced raw: kb_api's `out=`, `resp=` and
-# `KB_API_ERR_RESP=`, kb_render_refusal's call line and `local`, and next-dl's `resp=`, `body=`
-# and `resp_excerpt` call line. Each leg drives a 401 carrying the token through the real bin
-# under `bash -x` and counts the token over stdout and stderr together. THE CONTROLS: the refusal
-# was rendered with the token MASKED (so the body was read and rendered); the renderer's call line
-# is in the trace, carrying the variable NAME — which proves tracing resumed after the capture in
-# the SAME shell (the write runs inside a `$(…)`, so a later line from the parent would not); and
-# the traced run exits as the plain one does.
+# back, and every assignment or call line that holds that body would trace it. Each leg drives a 401
+# carrying the token through the real bin under `bash -x` and counts the token over stdout and stderr
+# together. THE CONTROLS: the refusal was rendered with the token MASKED (so the body was read and
+# rendered); the renderer's call line is in the trace, carrying the variable NAME — which proves
+# tracing resumed after the capture in the SAME shell (the write runs inside a `$(…)`, so a later
+# line from the parent would not); and the traced run exits as the plain one does.
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_IN_PROGRESS=84'
 printf '%s\n' "$TOK" > "$KB_STUB_TOKEN_FILE"
 export X9_ECHO="{\"message\":\"Unauthenticated.\",\"headers\":{\"Authorization\":\"Bearer $TOK\"}}"
@@ -1083,7 +1059,10 @@ kb_stub_route() {
     esac
 }
 export -f kb_stub_route
-# _x9_leg <label> <rendered-needle> <traced-call-line> <bin> <args…>
+# _x9_traced <ere> — `true` when the traced run printed a trace line that is exactly <ere>.
+_x9_traced() { grep -qxE "\\++ $1" "$TMP/x9.all" && echo true || echo false; }
+# _x9_leg <label> <rendered-needle> <traced-line> <bin> <args…> — <traced-line> must be one that
+# only the code after the last capture of a body can trace, in the shell that handles the body.
 _x9_leg() {
     local label="$1" needle="$2" call="$3" bin="$4"; shift 4
     local rc_plain=0 rc_x=0 n
@@ -1095,7 +1074,7 @@ _x9_leg() {
     eq "$label: the token appears 0 times in the traced run's stdout+stderr" "0" "$n"
     eq "$label: control — the answer was read (its line was printed, any token in it masked)" "true" "$(_contains "$needle" "$TMP/x9.all")"
     eq "$label: control — tracing resumed after the capture: \`$call\` is traced" "true" \
-        "$(grep -qxE "\\++ $call" "$TMP/x9.all" && echo true || echo false)"
+        "$(_x9_traced "$call")"
     eq "$label: the traced run exits as the plain one does ($rc_plain)" "$rc_plain" "$rc_x"
 }
 _x9_leg "kbcard move (kb_stage_write)" 'answered HTTP 401, server said: {"message":"Unauthenticated.","headers":{"Authorization":"Bearer ***"}}' \
@@ -1106,12 +1085,11 @@ _x9_leg "next-dl claim" 'Response: {"message":"Unauthenticated.","headers":{"Aut
     'resp_excerpt body' "$ROOT/bin/next-dl" --board dev
 eq "next-dl claim: control — the claim was really sent" "1" "$(kb_stub_count POST /boards/42/dl-sequence/claim.json)"
 
-echo "== § 10. a body read through kb_api_status is not traced, refusal or success (card#15847) =="
+echo "== § 10. a body read through kb_api_status is not traced, refusal or success =="
 # The same echoing server, on the paths that read a status AND a body: kb_api_status_var's callers,
-# and the card witness every confirmed write is re-read through. Each leg is _x9_leg, whose <call>
-# is the capture's own trace line, so a run that never reached the request cannot pass. The token
-# sits inside `.data` as well as beside it, so a success leg also holds the card object the witness
-# prints. Bodies read through kb_api are clean here: a 2xx one IS traced (file header).
+# and the card witness every confirmed write is re-read through. The token sits inside `.data` as
+# well as beside it, so a success leg also holds the card object the witness prints. Bodies read
+# through kb_api are clean here: a 2xx one IS traced (file header).
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_PRIORITIZED=49' \
     'export KB_STAGE_IN_PROGRESS=84'
 kb_stub_board_config other 43 'export KB_STAGE_BACKLOG=58'
@@ -1157,46 +1135,59 @@ export -f kb_stub_route kb_stub_count kb_stub_lines
 X10_MASKED='server said: {"message":"Unauthenticated.","headers":{"Authorization":"Bearer ***"}}'
 # _x10_call <method> <path-ere> — the capture's trace line, whichever variables it fills.
 _x10_call() { printf 'kb_api_status_var [^ ]+ [^ ]+ %s %s( .*)?' "$1" "$2"; }
+# _x10_leg <label> <rendered-needle> <capture-line> <traced-line> <bin> <args…> — _x9_leg, plus the
+# capture's own call line, so a run that never sent that request cannot pass. The call line is
+# traced before the body is read, so it says nothing about tracing afterwards: <traced-line> does.
+_x10_leg() {
+    local label="$1" needle="$2" capture="$3" resumed="$4"; shift 4
+    _x9_leg "$label" "$needle" "$resumed" "$@"
+    eq "$label: control — the body was captured: \`$capture\` is traced" "true" "$(_x9_traced "$capture")"
+}
 X10_CARD="$(_x10_call GET /tasks/505.json)"
 X10_CLAIM="$(_x10_call PATCH /tasks/505.json)"
 X10_TYPE="$(_x10_call POST /custom_fields/91/change-type.json)"
+# The owner stamp's last act, after its last request.
+X10_STAMPED='KB_OWNER_NOTE=.*505.*'
 
 _x10_reset; X10_ASSIGN="$X10_401"
-_x9_leg "owner-migrate, refused assignment" "card 505 NOT assigned — HTTP 401, $X10_MASKED" "$X10_CLAIM" \
-    "$KBC" --board dev owner-migrate --apply
+_x10_leg "owner-migrate, refused assignment" "card 505 NOT assigned — HTTP 401, $X10_MASKED" "$X10_CLAIM" \
+    'oc=.*"505":"refused".*' "$KBC" --board dev owner-migrate --apply
 _x10_reset; X10_WITNESS="$(_x10_card '{"assigned_user_id":7}')"
-_x9_leg "owner-migrate, success bodies" '"assigned": 1' "$X10_CLAIM" "$KBC" --board dev owner-migrate --apply
+_x10_leg "owner-migrate, success bodies" '"assigned": 1' "$X10_CLAIM" \
+    'oc=.*"505":"assigned".*' "$KBC" --board dev owner-migrate --apply
 
 _x10_reset; X10_READ="$X10_403"
-_x9_leg "move --card-start, refused read" 'the card could NOT be read (HTTP 403)' "$X10_CARD" \
+_x10_leg "move --card-start, refused read" 'the card could NOT be read (HTTP 403)' "$X10_CARD" csv=2 \
     "$KBC" --board dev move --task 505 --column in_progress --card-start
 _x10_reset; X10_ASSIGN="$X10_401"
-_x9_leg "move --card-start --stamp-owner, card read then refused claim" \
-    "HTTP 401, $X10_MASKED" "$X10_CARD" \
+_x10_leg "move --card-start --stamp-owner, card read then refused claim" \
+    "HTTP 401, $X10_MASKED" "$X10_CARD" "$X10_STAMPED" \
     "$KBC" --board dev move --task 505 --column in_progress --card-start --stamp-owner
 _x10_reset; X10_READ="$(_x10_card '{"assigned_user_id":9}')"
 X10_WITNESS="$(_x10_card '{"assigned_user_id":7}')"; X10_COMMENT="$X10_403"
-_x9_leg "--stamp-owner takeover, refused comment" "HTTP 403, $X10_MASKED" \
-    "$(_x10_call POST /tasks/505/comments.json)" "$KBC" --board dev move --task 505 --column in_progress --stamp-owner
+_x10_leg "--stamp-owner takeover, refused comment" "HTTP 403, $X10_MASKED" \
+    "$(_x10_call POST /tasks/505/comments.json)" "$X10_STAMPED" \
+    "$KBC" --board dev move --task 505 --column in_progress --stamp-owner
 X10_COMMENT="$(_x10_card '{"id":13}')"
 X10_WITNESS="$(_x10_card '{"assigned_user_id":7,"comments":[{"id":13}]}')"
-_x9_leg "--stamp-owner takeover, success bodies" 'owner comment 13 on' \
-    "$(_x10_call POST /tasks/505/comments.json)" "$KBC" --board dev move --task 505 --column in_progress --stamp-owner
+_x10_leg "--stamp-owner takeover, success bodies" 'owner comment 13 on' \
+    "$(_x10_call POST /tasks/505/comments.json)" "$X10_STAMPED" \
+    "$KBC" --board dev move --task 505 --column in_progress --stamp-owner
 X10_WITNESS="$X10_403"
-_x9_leg "--stamp-owner, refused read-back" 'owner assignment UNVERIFIED on' "$X10_CLAIM" \
+_x10_leg "--stamp-owner, refused read-back" 'owner assignment UNVERIFIED on' "$X10_CLAIM" "$X10_STAMPED" \
     "$KBC" --board dev move --task 505 --column in_progress --stamp-owner
 
 _x10_reset
 X10_READ=$'200\n{"data":{"id":505,"linked_tasks":[{"id":506,"task_link_id":9,"relation_type":"blocks","direction":"outgoing"}],"linked_tasks_truncated":false}}'
-_x9_leg "unlink, refused delete" "$X10_MASKED" "$(_x10_call DELETE /task_links/9.json)" \
-    "$KBC" --board dev unlink --link-id 9 --on 505
+_x10_leg "unlink, refused delete" "$X10_MASKED" "$(_x10_call DELETE /task_links/9.json)" \
+    "echo 'kbcard:   server said: .*" "$KBC" --board dev unlink --link-id 9 --on 505
 
 _x10_reset
-_x9_leg "field retype, refused" '"Authorization":"Bearer ***"' "$X10_TYPE" \
+_x10_leg "field retype, refused" '"Authorization":"Bearer ***"' "$X10_TYPE" wrc=1 \
     "$KBC" --board dev field retype --field probe --to string
 X10_CONVERT=$'422\n'"$(jq -cn --arg t "Bearer $TOK" '{message: "refs move", echo: $t, meta: {offender_count: 1,
     offenders: [{task_id: 505, category: "ref_impact", reason: "moves", value: "1"}], ref_impact_task_ids: [505]}}')"
-_x9_leg "field retype, acknowledged and refused again" '1 card value(s) block this conversion' "$X10_TYPE" \
+_x10_leg "field retype, acknowledged and refused again" '1 card value(s) block this conversion' "$X10_TYPE" wrc=1 \
     "$KBC" --board dev field retype --field probe --to string --accept-ref-impact
 _x10_converted() {
     printf '200\n'
@@ -1204,21 +1195,27 @@ _x10_converted() {
         {data: {id: 91, key: "probe", label: "Probe", type: "string", options: null, echo: $t}, meta: $meta, echo: $t}'
 }
 X10_CONVERT="$(_x10_converted '{"from_type":"number","to_type":"string","converted_task_count":1}')"
-_x9_leg "field retype, success body" 'converted number -> string' "$X10_TYPE" \
+_x10_leg "field retype, success body" 'converted number -> string' "$X10_TYPE" now_t=string \
     "$KBC" --board dev field retype --field probe --to string
 X10_CONVERT="$(_x10_converted null)"
-_x9_leg "field retype, success body carrying no conversion" 'nothing could be read out of its body' "$X10_TYPE" \
-    "$KBC" --board dev field retype --field probe --to string
+_x10_leg "field retype, success body carrying no conversion" 'nothing could be read out of its body' "$X10_TYPE" \
+    "_kbc_unverified 'field retype' .*" "$KBC" --board dev field retype --field probe --to string
 
 _x10_reset
-_x9_leg "dl-a1-register-field, refused registration" \
+_x10_leg "dl-a1-register-field, refused registration" \
     'The response body was: {"message":"Unauthenticated.","headers":{"Authorization":"Bearer ***"}}' \
-    "$(_x10_call POST /boards/42/custom_fields.json)" "$ROOT/bin/dl-a1-register-field" --board dev
+    "$(_x10_call POST /boards/42/custom_fields.json)" \
+    "echo .*dl-a1-register-field: FATAL register: HTTP 422.*" "$ROOT/bin/dl-a1-register-field" --board dev
 
 # The verbs that capture the witness object, which is a whole card. They run that call untraced, so
-# <call> here is the ruling on its rc, the first line traced after it, and the request is counted.
+# <traced-line> here is the ruling on its rc, the first line traced after it. Two verbs trace such a
+# ruling twice, and the first cannot speak for the second, so the rulings are counted.
 X10_RULED='\[\[ [01] -eq 3 \]\]'
-_x10_witnessed() { eq "$1: control — the card was re-read" "$2" "$(kb_stub_count GET '/tasks/505.json?trashed=1')"; }
+# _x10_witnessed <label> <n> — after an _x9_leg: <n> witness reads, and <n> rulings traced.
+_x10_witnessed() {
+    eq "$1: control — the card was re-read" "$2" "$(kb_stub_count GET '/tasks/505.json?trashed=1')"
+    eq "$1: control — every ruling on an rc is traced" "$2" "$(grep -cxE "\\++ $X10_RULED" "$TMP/x9.all" || true)"
+}
 _x10_reset; X10_WITNESS="$(_x10_card '{"archived_at":"t","deleted_at":"t"}')"
 X10_READ=$'200\n{"data":{"id":505,"name":"probe","board_id":42,"workflow_stage_id":48,"tags":[]}}'
 _x9_leg "archive, read-back" 'task 505 archived' "$X10_RULED" "$KBC" --board dev archive --task 505 --force
@@ -1233,24 +1230,20 @@ _x9_leg "move-board, card read and read-back" 'still re-reads on board 42' "$X10
     "$KBC" --board dev move-board --task 505 --to-board other --column backlog --yes
 _x10_witnessed "move-board" 2
 
-if command -v git >/dev/null 2>&1; then
-    git init -q "$TMP/bcs-repo"
-    git -C "$TMP/bcs-repo" config kanban.board-id 42
-    export KB_BCS_LOG="$TMP/bcs.log"
-    cd "$TMP/bcs-repo" || exit 1
-    _x10_reset; X10_READ="$X10_403"
-    _x9_leg "board-card-start, refused read" 'the kanban API rejected the token' "$X10_CARD" \
-        "$ROOT/bin/board-card-start" fix/card-505-dl-77-x
-    _x10_reset; X10_WITNESS="$(_x10_card '{"workflow_stage_id":84}')"; X10_ASSIGN="$X10_401"
-    _x9_leg "board-card-start, card read, move read-back, refused claim" "HTTP 401, $X10_MASKED" "$X10_CARD" \
-        "$ROOT/bin/board-card-start" fix/card-505-dl-77-x
-    eq "board-card-start: control — the move was read back and confirmed" "true" \
-        "$(_contains 'In Progress (read back: workflow_stage_id=84)' "$TMP/x9.all")"
-    cd "$ROOT" || exit 1
-    unset KB_BCS_LOG
-else
-    echo "  skip board-card-start (git not on PATH)"
-fi
+git init -q "$TMP/bcs-repo"
+git -C "$TMP/bcs-repo" config kanban.board-id 42
+export KB_BCS_LOG="$TMP/bcs.log"
+cd "$TMP/bcs-repo" || exit 1
+_x10_reset; X10_READ="$X10_403"
+_x10_leg "board-card-start, refused read" 'the kanban API rejected the token' "$X10_CARD" 'bcs_skip .*card #505 could not be read.*' \
+    "$ROOT/bin/board-card-start" fix/card-505-dl-77-x
+_x10_reset; X10_WITNESS="$(_x10_card '{"workflow_stage_id":84}')"; X10_ASSIGN="$X10_401"
+_x10_leg "board-card-start, card read, move read-back, refused claim" "HTTP 401, $X10_MASKED" "$X10_CARD" "$X10_STAMPED" \
+    "$ROOT/bin/board-card-start" fix/card-505-dl-77-x
+eq "board-card-start: control — the move was read back and confirmed" "true" \
+    "$(_contains 'In Progress (read back: workflow_stage_id=84)' "$TMP/x9.all")"
+cd "$ROOT" || exit 1
+unset KB_BCS_LOG
 
 # IN-PROCESS: what a caller gets back, and its own trace state after each way the call can return.
 # `curl` is a function here, so one arm can be a transfer cut off after part of the body arrived.
@@ -1301,7 +1294,7 @@ eq "kb_api_status prints <http>, a newline and the body" "403|{\"e\":\"Bearer $T
 eq "…and for a failed curl 000 and the reason, without the part of the answer already read" \
    "000|curl: (28) the request timed out" "$(paste -sd'|' "$TMP/direct.out")"
 
-unset -f _x9_leg _x10_card _x10_converted _x10_reset _x10_call _x10_rows _x10_witnessed
+unset -f _x9_leg _x9_traced _x10_leg _x10_card _x10_converted _x10_reset _x10_call _x10_rows _x10_witnessed
 unset X9_ECHO ${!X10_@} COORD_CONFIG COORD_AGENT
 
 _summary "xtrace-token-selftest"
