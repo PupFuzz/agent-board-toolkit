@@ -32,136 +32,29 @@
 # to produce on demand — an unreadable envelope, a mistyped field, a secondary-rate-limit
 # body, a non-zero `gh` exit carrying a body that WOULD have parsed.
 #
-# A LIVE LEG EXISTS ANYWAY, opt-in, at the bottom of this file (canon #9 — a synthetic test is
-# not the first real exercise of a boundary). It is OFF unless `GH_CODE_SEARCH_LIVE=1`, it
-# bakes in NO repository (the toolkit is vendored onto other people's hosts and may assume
-# none — the caller names both repos), and when it is off it SAYS so on stderr rather than
-# passing silently, because a skipped leg that reports nothing is indistinguishable from one
-# that ran.
+# A LIVE LEG EXISTS ANYWAY, opt-in, at the bottom of this file. It is OFF unless
+# `GH_CODE_SEARCH_LIVE=1`, it bakes in NO repository (the toolkit is vendored onto other people's
+# hosts and may assume none — the caller names both repos), and when it is off it says so, because
+# a skipped leg that reports nothing looks like one that ran.
 #
-# THE SEEN-TO-FAIL RECORD (canon #9 — a pass is evidence only if failure was possible). Eighteen
-# mutations were applied to `bin/gh-code-search`, run, and reverted byte-identically (verified by
-# `cmp` against a pre-mutation copy, not by `git checkout` — the file was untracked when this was
-# done, and a checkout restore would have silently deleted it). Red counts as measured:
-#   17  the ERROR verdict claims `total_count=0 incomplete_results=false` instead of UNKNOWN
-#   15  UNANSWERED loses its `-eq 0` test, so a flagged zero falls through to PARTIAL — the whole
-#       defect restored
-#   13  the ERROR wording stops branching on the `gh` rc
-#    8  the readability gate loses its item-shape clause
-#    6  …its `total_count` type clause · 6  …its `incomplete_results` type clause
-#    6  the UNANSWERED refusal stops naming the fallback
-#    3  …its `items`-is-an-array clause · 3  the withheld emitter gains an `items` key
-#    3  the withheld emitter prints `items_returned=0` · 3  UNANSWERED emits the item lines
-#    2  PARTIAL exits 0 · 2  `items_truncated` pinned false · 2  the whitespace-query guard removed
-#    2  `--per-page` loses its range test · 2  the query stops reaching the wire
-#    1  `kb_is_uint` dropped from the `--per-page` guard
-#    1  a single-dash typo becomes the query again
+# ⛔ NEVER ASSERT `rc 141`. A writer whose reader has gone ends as 128+13 = 141 only where SIGPIPE
+# is at its default. Where an ancestor set `SIG_IGN` — the GitHub Actions runner does, and every
+# child inherits it — the write fails with an ordinary non-zero status instead. An assertion on 141
+# passes locally and reds in CI. The tool itself answers alike on both hosts, because its `trap ''
+# PIPE` forces the ignored case, so the statuses asserted here hold on both.
+# `tests/pipeline-free-match-selftest.sh` owns the measurement of the two renderings.
 #
-# THREE OF THOSE EIGHTEEN STARTED AT **ZERO** RED. Two were defects in the TOOL and one a gap in
-# THIS FILE — recorded because the useful output of the exercise was not the green run:
-#   * `if [[ "$gh_rc" -ne 0 || -z "$envelope" ]]` — mutating the rc clause away changed nothing,
-#     because the parse that fills `envelope` runs only when `gh` exited 0. The clause was an
-#     unfalsifiable defence against a state that cannot happen; it was REMOVED from the tool
-#     rather than tested (canon #6). The rc still selects the wording, where it is observable —
-#     that is the 13 above.
-#   * "UNANSWERED emits the item lines anyway" — the real `unanswered` body carries no item, so
-#     the assertion that no item line leaks out could not fail against it. The
-#     `unanswered-with-item` fixture below exists for exactly that, and it is a FIXTURE, not a
-#     handled case (see its own note).
-#   * the unknown-flag arm matched `--*`, so `gh-code-search -v '<query>'` took `-v` as the QUERY
-#     and sent it to GitHub as a search term. The arm is now `-*` and the case below is what
-#     holds it there.
+# WHAT A GREEN RUN HERE PROVES: that the tool maps a given `gh` (rc, stdout, stderr) triple to the
+# documented (rc, stdout, stderr) triple, that it sends one request, which carries the query and
+# per_page it was given, and that a reader that stops reading cannot change any of that — for
+# `head -n 1` and `head -n 0`, on stdout alone and on the merged stream, for one payload past the
+# pipe buffer, and for a stderr that cannot be written at all. It proves nothing about what the real
+# `search/code` returns.
 #
-# ⛔ EVERY `rc 141` BELOW IS A PRE-FIX MEASUREMENT AT SIGPIPE'S **DEFAULT** DISPOSITION, AND
-# NONE OF THEM IS A NUMBER TO ASSERT ON (card#7175). A writer whose reader has gone renders as
-# 128+13 = 141 only where SIGPIPE is at its default; where an ancestor set `SIG_IGN` — which the
-# GitHub Actions runner does, and `SIG_IGN` survives `execve` into every child — nothing is
-# killed: `write()` returns EPIPE and the failure surfaces as an ordinary non-zero status. So a
-# test written against `141` passes locally and REDS IN CI, which is the exact propagation this
-# card exists to stop. What generalises in each figure below is the EMPTY STDERR and the
-# destroyed verdict, never the rc.
-#
-# ⚑ THE ASSERTIONS IN THIS FILE ARE DISPOSITION-INDEPENDENT, and by construction rather than by
-# luck: they run the POST-fix bin, which sets `trap '' PIPE` as its first statement after `set`,
-# forcing the ignored case on every host — so the 3 / 4 / 1 they pin hold under either ambient
-# disposition. What that DOES cost is stated at the one leg where it bites: the lib-less
-# `2>&1 | head` case near the end of this file discriminates only at SIGPIPE's default, because
-# the pre-fix shape it guards ALSO answers rc 1 under `SIG_IGN` — measured, both shapes, both
-# dispositions, at that leg. Two assertion labels here used to read `…, not 141`; they now name
-# the property instead, because a label is a claim about the world and that one was true on only
-# one of the two hosts this suite runs on.
-# `tests/pipeline-free-match-selftest.sh` owns the two-rendering measurement and pins both cells.
-#
-# TEN MORE, for the defects an adversarial review returned before merge. Same discipline —
-# applied, run, restored by COPY and verified with `cmp` against a pre-mutation snapshot. Red
-# counts as measured; a harness control (an identity mutation ⇒ 0 red, `PARTIAL exits 0` ⇒ 5 red)
-# ran first, because a mutation harness that cannot see red certifies every mutation below:
-#   11  the readability gate loses its integer-RENDERING clause, so `0.0` and `1e2` are envelopes
-#       again (the flagged-float-zero case is what turns that from cosmetic into this tool's own
-#       subject: it went to PARTIAL rc 3 WITH its item line)
-#    8  the `--` terminator arm removed — no query beginning with `-` is expressible at all
-#    8  `--per-page` loses its base-10 normalisation: `010` compares equal to 8, so a genuinely
-#       FULL page reads as a short one at rc 0 with no warning, and `08` leaks a raw
-#       `[[: 08: value too great for base` before refusing
-#    6  `trap '' PIPE` removed — every state answers an EMPTY stderr to a reader that stops
-#       reading (rc 141 on the default-disposition host it was measured on; caveat above)
-#    6  the item lines go back down a `… | jq` stdout pipeline
-#    5  `_put` loses its tolerated write — the kill becomes a `set -e` death at rc 1, i.e. a
-#       WRONG VERDICT rather than a crash, which is why both properties are asserted separately
-#    5  the gate's "exactly one document" clause weakened to `>= 1`
-#    2  the withheld object's `reason` blanked · 2  its `total_count_is_estimate` dropped
-#    1  `--help` writes to stdout directly again
-#
-# EIGHT MORE, for a SECOND adversarial pass — whose first finding was that the pass above had
-# closed the SIGPIPE class while leaving two un-audited direct writers behind it. Same
-# discipline, same harness controls re-run first (identity ⇒ 0 red, `PARTIAL exits 0` ⇒ 8 red):
-#   18  `trap '' PIPE` removed outright
-#   12  UNANSWERED discriminates on `total_count` ALONE again, so a flagged NON-ZERO count with
-#       an EMPTY item set answers `PARTIAL … items_returned=0` at rc 3 — the empty result set
-#       this tool exists to withhold, wearing a count that reads as an answer
-#   11  `_put_err` loses its tolerated write · 10  `_put` loses its tolerated write
-#    5  the `<query> is required` refusal goes back to a raw `echo "$USAGE" >&2`, which under
-#       `trap '' PIPE` RETURNS 1 on an unwritable stderr and hands that to `set -e` before `die`
-#       runs: rc 1 — the RETRYABLE ERROR in this tool's own table — for a wrong command line
-#    4  the flagged-zero leg dropped from the withholding union, so a flagged zero that carries
-#       an item emits it again
-#    2  the withheld emitter hardcodes `total_count=0` instead of the count it was handed
-#    1  `trap '' PIPE` moved back below the lib source, which leaves the lib-missing refusal in
-#       FRONT of it: `--help 2>&1 | head -n 0` on a lib-less copy answers an empty stderr (rc 141
-#       as measured; the number is the host), in the one state where that message is the whole
-#       product
-#
-# A NINTH STARTED AT ZERO RED, and it is recorded here rather than fixed by
-# adding an assertion, because the assertion could not fail: dropping the inline
-# `2>/dev/null || true` from the lib-missing refusal changes no rc. `set -e` is live inside the
-# `{ }` following the final `||`, so the failed write exits with status 1 — the same 1 the
-# refusal intends. The tolerance stays (see its own note at the lib-less case below); what does
-# not stay is a check that would have certified it.
-#
-# THE LIVE LEG WAS ALSO SEEN TO FAIL, on the real endpoint against a real private repository:
-# with the first mutation above in place the tool answered
-# `PARTIAL total_count=0 … incomplete_results=true items_returned=0` at rc 3 and the leg went
-# red. That run is what motivated the leg's current predicate — an earlier spelling tested rc 0
-# alone and would have PASSED on that output, certifying the defect at a different exit code.
-#
-# WHAT A GREEN RUN HERE ACTUALLY PROVES — the weakest property the assertions support: that
-# the tool maps a given `gh` (rc, stdout, stderr) triple to the documented (rc, stdout, stderr)
-# triple, that its one request carries the query and per_page it was given, and that a CONSUMER
-# which stops reading stdout cannot change any of that. It proves nothing about what the real
-# `search/code` returns for any query, and nothing about the accuracy of the prose in either
-# file's header. The truncating-reader legs prove it for the two readers they use (`head -n 1`
-# and `head -n 0`), for one payload past the pipe buffer, and — since the second review pass —
-# for the MERGED stream (`2>&1 | head`) and for an unwritable stderr reached without any pipe at
-# all (`2>/dev/full`, `2>&-`). The merged stream was listed here as a way a consumer can go away
-# that these legs did not cover; it is covered now, and covering it is what found the two
-# un-audited direct writers, so the disclosure earned its keep.
-#
-# WHAT IS STILL NOT COVERED, named rather than implied: a reader killed MID-read (as opposed to
-# one that never reads or stops after N lines), and a full filesystem on STDOUT. The second is
-# not merely untested but deliberately unguarded — `_put`'s tolerance is untargeted, so a
-# COMPLETE payload that cannot be written is lost at rc 0 with no diagnostic (measured;
-# `bin/gh-code-search`'s own write-rule section states the boundary). The rc still answers
-# whether the SEARCH could be stood behind, which is the property this tool sells.
+# NOT COVERED: a reader killed in the middle of a read, and a full filesystem on STDOUT. The second
+# is deliberately unguarded in the tool: `_put` tolerates every failed write, so a complete payload
+# that cannot be written is lost at rc 0. The rc still answers whether the SEARCH could be stood
+# behind.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -265,12 +158,16 @@ printf '{"total_count":0.0,"incomplete_results":true,"items":[%s]}' "$(_item acm
 # ---------------------------------------------------------------------------
 GRC=0; GERR=""; BODY=""
 
+# _tool <tool-args…> — the bin as a process, with the stub first on PATH and the current fixture.
+_tool() {
+    env PATH="$STUB:$UB" GCS_BODY="$BODY" GCS_RC="$GRC" GCS_STDERR="$GERR" GCS_ARGV="$ARGV" "$BIN" "$@"
+}
+
 # run <tool-args…> — drive the bin as a process with the current fixture selection.
 run() {
     RC=0
     : > "$ARGV"
-    env PATH="$STUB:$UB" GCS_BODY="$BODY" GCS_RC="$GRC" GCS_STDERR="$GERR" GCS_ARGV="$ARGV" \
-        "$BIN" "$@" >"$OUTF" 2>"$ERRF" || RC=$?
+    _tool "$@" >"$OUTF" 2>"$ERRF" || RC=$?
     OUT="$(cat "$OUTF")"; ERR="$(cat "$ERRF")"
 }
 
@@ -289,8 +186,7 @@ run_piped() {
     shift
     : > "$ARGV"; : > "$RCF"
     { local irc=0
-      env PATH="$STUB:$UB" GCS_BODY="$BODY" GCS_RC="$GRC" GCS_STDERR="$GERR" GCS_ARGV="$ARGV" \
-          "$BIN" "$@" 2>"$ERRF" || irc=$?
+      _tool "$@" 2>"$ERRF" || irc=$?
       printf '%s' "$irc" > "$RCF"
     } | "${reader[@]}" >"$OUTF" 2>/dev/null || true
     RC="$(cat "$RCF")"; OUT="$(cat "$OUTF")"; ERR="$(cat "$ERRF")"
@@ -312,8 +208,7 @@ run_merged() {
     shift
     : > "$ARGV"; : > "$RCF"
     { local irc=0
-      env PATH="$STUB:$UB" GCS_BODY="$BODY" GCS_RC="$GRC" GCS_STDERR="$GERR" GCS_ARGV="$ARGV" \
-          "$BIN" "$@" 2>&1 || irc=$?
+      _tool "$@" 2>&1 || irc=$?
       printf '%s' "$irc" > "$RCF"
     } | "${reader[@]}" >"$OUTF" 2>/dev/null || true
     RC="$(cat "$RCF")"; OUT="$(cat "$OUTF")"; ERR=""
@@ -400,9 +295,9 @@ eq "stderr names the git/trees fallback"           "true"  "$(has 'git/trees/<re
 eq "stderr names the contents fallback"            "true"  "$(has '/contents/<path>' "$ERR")"
 eq "…with the repo resolved out of the query"      "true"  "$(has 'repos/acme/app/git/trees' "$ERR")"
 # ⛔ NO STABILITY HEURISTIC — measured, not grepped. The confounded "a `false` flag comes with a
-# stable count" hypothesis would be implemented as a re-run; exactly one request is issued, so
-# there is no retry loop to have encoded it in.
-eq "exactly ONE gh invocation — no retry loop"     "true"  "$(has 'search/code' "$(cat "$ARGV")")"
+# stable count" hypothesis would be implemented as a re-run. The stub records EVERY invocation, so
+# a second one is counted even when the tool throws its answer away.
+eq "exactly ONE search request — no retry loop"    "1"     "$(grep -c '^search/code$' "$ARGV")"
 eq "…and that invocation carried one q="           "1"     "$(grep -c "^q=$Q\$" "$ARGV")"
 
 case_body unanswered-with-item
@@ -643,17 +538,12 @@ eq "--help through a reader that never reads: rc 0"      "0"    "$RC"
 # ---------------------------------------------------------------------------
 # THE MERGED STREAM — `2>&1 | head`, where the refusal meets the closed pipe TOO.
 #
-# The legs above route stderr to a file, so they exercise one writer. This section is the other
-# half of the population, and it is not a theoretical reader: `gh-code-search $QUERY 2>&1 | head`
-# with `QUERY` unset is the unexpanded-variable shape the usage refusals exist for. Measured
-# before this section existed, on this same stub:
-#     no query   2>&1 | head -n 0   rc 1   (direct: 2)
-#     bare --    2>&1 | head -n 0   rc 1   (direct: 2)
-# rc 1 is ERROR in this tool's own table — the RETRYABLE one — for a command line that is wrong
-# and will never clear on retry. Cause: a raw `echo "$USAGE" >&2` as the last command of an `||`
-# list. With `trap '' PIPE` in force an unwritable stderr makes it RETURN 1 instead of dying, and
-# `set -e` took that status before `die` could set the real one. Every state is covered here
-# because the fix is one shared writer and a mutation to it must red more than one case.
+# The legs above route stderr to a file, so they exercise one writer; this section is the other.
+# `gh-code-search $QUERY 2>&1 | head` with `QUERY` unset is the unexpanded-variable shape that the
+# usage refusals exist for. With `trap '' PIPE` in force an unwritable stderr makes a raw
+# `echo "$USAGE" >&2` RETURN 1, and `set -e` would end the run on that status before `die` sets the
+# real one: rc 1, the RETRYABLE one in this tool's own table, for a command line that will never
+# clear on retry. Every state is covered here, because they share one writer.
 case_body partial-2
 run_merged head -n 0 -- "$Q"
 eq "PARTIAL, stderr merged into a dead reader: rc 3"     "3"    "$RC"
@@ -694,11 +584,9 @@ _rc_stderr() {
     local redir="$1"; shift
     local rc=0
     if [[ "$redir" == full ]]; then
-        env PATH="$STUB:$UB" GCS_BODY="$BODY" GCS_RC="$GRC" GCS_STDERR="$GERR" GCS_ARGV="$ARGV" \
-            "$BIN" "$@" >/dev/null 2>/dev/full || rc=$?
+        _tool "$@" >/dev/null 2>/dev/full || rc=$?
     else
-        env PATH="$STUB:$UB" GCS_BODY="$BODY" GCS_RC="$GRC" GCS_STDERR="$GERR" GCS_ARGV="$ARGV" \
-            "$BIN" "$@" >/dev/null 2>&- || rc=$?
+        _tool "$@" >/dev/null 2>&- || rc=$?
     fi
     printf '%s' "$rc"
 }
@@ -741,8 +629,8 @@ eq "--per-page 101"                     "2" "$(_usage_rc --per-page 101 "$Q")"
 eq "--per-page 100 is accepted"         "0" "$(_usage_rc --per-page 100 "$Q")"
 eq "--format with no value"             "2" "$(_usage_rc "$Q" --format)"
 eq "--format bogus"                     "2" "$(_usage_rc --format yaml "$Q")"
-# A non-ASCII digit must not satisfy the numeric guard — `kb_is_uint` matches under LC_ALL=C,
-# and this is the assertion that keeps it doing so from here.
+# A non-ASCII digit must not satisfy the numeric guard. The tool matches with `kb_ere_match`, which
+# pins LC_ALL=C; under a UTF-8 locale a bare `[0-9]` can accept this one.
 eq "--per-page with an Arabic-Indic digit" "2" "$(LC_ALL=en_US.UTF-8 _usage_rc --per-page '٣' "$Q")"
 
 run --bogus "$Q"
@@ -751,13 +639,8 @@ eq "…and nothing on stdout"                  "0"    "$(_lines "$OUT")"
 
 # ---------------------------------------------------------------------------
 echo "== \`--\` — the end-of-options terminator =="
-# Without it NO query beginning with `-` was expressible AT ALL: the `--` itself matched the
-# `-*` arm and came back rc 2 naming the wrong thing. The comment justifying that arm asserted
-# such a query could not exist ("code search needs at least one non-negated term"). It can, and
-# it answers — measured on the live endpoint, one call:
-#     gh api --method GET search/code -f 'q=-path:tests repo:laravel/framework class' -f per_page=1
-#     → {"incomplete_results":false,"total_count":1536}
-# so the arm was refusing real queries and the comment was a false claim about the world.
+# Without it NO query beginning with `-` can be expressed: the `-*` arm reads it as an unknown flag.
+# GitHub does answer such a query, for example `-path:tests repo:laravel/framework class`.
 case_body complete-2
 DASHQ='-path:tests repo:acme/app class'
 run -- "$DASHQ"
@@ -841,18 +724,11 @@ RC=0
 { env PATH="$STUB:$UB" "$TMP/lonely/bin/gh-code-search" --help 2>&1 || RC=$?
   printf '%s' "$RC" > "$RCF"; } | head -n 0 >/dev/null 2>&1 || true
 eq "…and through \`2>&1 | head\`: the refusal's own rc 1, not a destroyed one" "1" "$(cat "$RCF")"
-# ⛔ THAT ASSERTION ONLY DISCRIMINATES AT SIGPIPE'S **DEFAULT**, AND CI RUNS THE OTHER HALF
-# (card#7175). Measured on the pre-fix shape (the refusal in FRONT of the trap, no inline write
-# tolerance) and on the current one, at both dispositions:
-#     pre-fix, SIGPIPE default → rc 141   ← the defect, visible
-#     pre-fix, SIGPIPE ignored → rc 1     ← the defect, INVISIBLE: same rc the refusal intends
-#     current, either          → rc 1
-# So on a GitHub runner — which inherits `SIG_IGN` from the runner's Node process — this leg
-# passes against the broken shape too. It is kept because it is exact on a default-disposition
-# host, which is where a maintainer runs it, and because the STDERR half asserted two lines above
-# is what the defect actually destroyed; but it must not be cited as the CI-side guard for the
-# trap's POSITION. The label previously read "rc 1, not 141", which asserted that discrimination
-# in the one environment that cannot make it.
+# ⛔ THAT ASSERTION ONLY DISCRIMINATES AT SIGPIPE'S **DEFAULT**. A refusal that stood in FRONT of the
+# trap, without its own tolerated write, would end at rc 141 there, but at rc 1 where SIGPIPE is
+# ignored — the same rc that the refusal intends. So on a GitHub runner this leg passes over that
+# fault too: it is no CI-side guard for the trap's POSITION. Nor is the stderr text: the piped leg
+# asserts only the rc, and the text above is asserted on a run without a pipe.
 #
 # ⛔ NO `2>/dev/full` CASE HERE, DELIBERATELY, AND THE ABSENCE IS THE FINDING. The refusal
 # carries its own inline `2>/dev/null || true` (it cannot call `_put_err`, which does not exist
