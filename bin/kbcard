@@ -1443,8 +1443,8 @@ _kbc_read_card() {
 # rule at fetch_board_cards' header; KB_FETCH_LOUD is set, so the line that knows the cause prints
 # directly above it.
 _kbc_board_cards() {
-    local rc=0 _kbx
-    kb_xtrace_off _kbx; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}" "${3:-}" || rc=$?; kb_xtrace_restore _kbx
+    local rc=0
+    (kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}" "${3:-}") || rc=$?
     [[ "$rc" -eq 0 ]] && return 0
     echo "kbcard: $1 did not return a complete card list${3:+ for this search} (fetch rc=$rc)$2" >&2
     return 1
