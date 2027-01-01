@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# board-hooks-check-selftest.sh — network-free tests for bin/board-hooks-check (card#10374).
+# board-hooks-check-selftest.sh — network-free tests for bin/board-hooks-check.
 #
 # The subject answers "is each toolkit hook LIVE on this seat" with THREE verdicts — LIVE,
 # NOT-LIVE (determined), UNMEASURED (indeterminate) — and an exit status that keeps the last two
@@ -7,33 +7,9 @@
 # operator reads, not only on the rc, because an rc alone passes a tool that prints the wrong
 # reason.
 #
-# The first two blocks are the card's "seen to fail on a deliberately-unwired seat": a scratch
-# HOME with no settings and a repo with no hooks must read NOT-LIVE, and the SAME fixtures must
-# flip to LIVE once registered, wired and armed — so the LIVE arm is shown to be reachable and
-# the NOT-LIVE arm is shown not to be a constant.
-#
-# MUTANTS each watched red against this file when it was written (reproduce by applying one to
-# bin/board-hooks-check and re-running): `_bhc_arm_state` returning 0 unconditionally; the
-# unreadable-settings arm `continue`-ing without recording UNMEASURED; the matcher's rc-1
-# (does-not-cover) arm disabled; the `board-card-start`-not-on-PATH leg dropped; the final
-# `return 1` removed; the final `return 4` removed; the per-entry shape check (`all(...)`) and
-# the extraction's failure arm reverted to `|| tsv=""` — which read a file holding a non-object
-# PreToolUse entry as LIVE at rc 0, not merely as NOT-REGISTERED. Added in the fix round: the
-# `args`-names-the-script gate dropped (bash+args reads NOT-REGISTERED); the handler-field gate
-# disabled (args/if/once/shell read LIVE); the `.git` split forced to UNMEASURED (a refused
-# checkout loses its NOT-LIVE). The quoting fixtures were watched red against the prior
-# strip-quotes-then-expand reader, which read each quoted form as LIVE at rc 0. Round 2: every new
-# case was watched red against the round-1 head first (a trailing CR/VT/FF read LIVE at rc 0; no
-# trust caveat; the main checkout's settings.local.json and managed-settings.d unread; no printed
-# bound). Mutants watched red: the function-local LC_ALL=C dropped from the word reader (the UTF-8
-# case reads LIVE); the user/managed exemption from the trust caveat dropped; the drop-in listing
-# emptied. Round 3, each watched red against the round-2 head first: a `$CLAUDE_PROJECT_DIR`
-# command run from a linked worktree with the file only under the worktree (read LIVE at rc 0), the
-# unverified wording of the worktree and managed-precedence caveats, and the git bound (not
-# printed). Mutants watched red: the word reader's worktree gate (rc 3) dropped; the
-# `_bhc_git_bound` call removed. Round 4, watched red against the round-3 head first: a worktree
-# `$CLAUDE_PROJECT_DIR/bin/x` symlinked to the hook read NOT-REGISTERED at rc 1, and its message
-# said "--project" when none was passed.
+# The first two blocks are a pair: a scratch HOME with no settings and a repo with no hooks must read
+# NOT-LIVE, and the SAME fixtures must flip to LIVE once registered, wired and armed — so the LIVE
+# arm is shown to be reachable and the NOT-LIVE arm is shown not to be a constant.
 #
 # Fixtures: a scratch HOME (no real settings or ~/.kanban-* file can taint a result), real
 # `git init` repos wired by the real bin/install-board-hooks, and a PATH shim dir holding
@@ -180,8 +156,9 @@ unset GIT_TEST_ASSUME_DIFFERENT_OWNER
 eq "a repository git REFUSES (dubious ownership) is NOT-LIVE, rc 1, in git's words" "1|true" \
    "$RC|$(has 'NOT-LIVE — git refuses this checkout, so no hook dispatches: fatal: detected dubious ownership' "$(line 'post-checkout:')")"
 run -- "$TMP/r1" "$TMP/r2"
-eq "NOT-LIVE outranks UNMEASURED in the exit status" "1" "$RC"
+eq "a LIVE checkout named before a NOT-LIVE one does not hide it: rc 1" "1" "$RC"
 run -- "$TMP/does-not-exist" "$TMP/r2"
+eq "NOT-LIVE outranks UNMEASURED in the exit status" "1" "$RC"
 eq "…and the per-hook lines still carry both" "true|true" \
    "$(has 'UNMEASURED — nothing exists at' "$OUT")|$(has 'post-checkout: NOT-LIVE' "$OUT")"
 
@@ -458,13 +435,12 @@ echo "== the printed bound: LIVE's definition and the runtime conditions not rea
 run -- "$TMP/r1"
 eq "LIVE's narrowed definition is printed exactly once" "1" "$(grep -c 'LIVE here means:' <<< "$OUT")"
 eq "the unread-condition list is printed exactly once" "1" "$(grep -c 'NOT read here, and able to stop a LIVE hook' <<< "$OUT")"
-for src in -- '--bare' '--safe-mode' '--restricted' '--setting-sources' '--settings' 'workspace trust' \
+for src in '--bare' '--safe-mode' '--restricted' '--setting-sources' '--settings' 'workspace trust' \
            'higher-ranked managed source' 'CLAUDE_PROJECT_DIR' 'main checkout' \
            'server-managed settings' 'MDM/OS policy' 'a policyHelper' 'the SDK managedSettings option' \
            'skill and subagent frontmatter hooks' 'plugin hooks' \
            'a registration made only there reads NOT-REGISTERED here' \
            'disableAllHooks or allowManagedHooksOnly set in a source not read here'; do
-    [[ "$src" == -- ]] && continue
     eq "the printed bound names: $src" "true" "$(has "$src" "$OUT")"
 done
 eq "the worktree \${CLAUDE_PROJECT_DIR} caveat is printed as UNVERIFIED, not as fact" "true|false" \
