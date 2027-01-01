@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
-# xtrace-token-selftest.sh — `bash -x <tool>` must never print the board bearer token (card#11204).
+# xtrace-token-selftest.sh — `bash -x <tool>` must never print the board bearer token.
 #
-# WHAT HAPPENED. A diagnostic agent ran `bash -x kbcard …` to see why a `list` was slow, and the
-# trace printed a live board token into its transcript, which then had to be rotated (rt#592).
-# xtrace prints every simple command with its words EXPANDED: the token-file read, the
-# `kb_auth_header "$KB_TOKEN"` that builds the header, and the token argument of every
-# fetch_board_cards / kb_mask_token call all went to stderr with the value in them. The
-# herestring feeding curl was worse than visible: under kb_api's `2>&1` the trace of the
-# `$(kb_auth_header …)` it expanded landed INSIDE the captured response, so a traced kbcard also
-# misread every answer (`show` exited 1, `comment` 3).
-#
-# THE FIX this file holds is the lib's kb_xtrace_off / kb_xtrace_restore pair (its header owns the
-# rule): every line that expands the token suspends xtrace on that same line, and the caller's own
+# xtrace prints every simple command with its words EXPANDED, so a token line run with it on puts
+# the token on stderr — and, where the caller captures `2>&1`, into the captured answer, which then
+# misreads. The rule held here is the lib's kb_xtrace_off / kb_xtrace_restore pair (its header owns
+# it): every line that expands the token suspends xtrace on that same line, and the caller's own
 # trace state comes back afterwards.
 #
 # THE LEGS, each answering a question the others cannot:
@@ -32,12 +25,12 @@
 #          message line that names a token-path variable — the names DERIVED to a fixed point.
 #   § 7    The same pasted path under `bash -x`, at the board-env, host-env and ambient tiers,
 #          through every lib-sourcing bin that resolves one and the runtime check.
-#   § 8    The same pasted path under `bash -v` / `bash -xv` (card#11224): verbose mode echoes
+#   § 8    The same pasted path under `bash -v` / `bash -xv`: verbose mode echoes
 #          every line a sourced env file holds, so the pair suspends `-v` too.
-#   § 9    A REFUSAL body that echoes the token, under `bash -x` (card#12177): kbcard's move
+#   § 9    A REFUSAL body that echoes the token, under `bash -x`: kbcard's move
 #          (kb_api → kb_stage_write → kb_render_refusal_var) and next-dl's claim (resp_excerpt).
 #   § 10   ANY body read through kb_api_status, refusal or success, that echoes the token, under
-#          `bash -x` (card#15847): every kb_api_status_var caller, and every verb that captures the
+#          `bash -x`: every kb_api_status_var caller, and every verb that captures the
 #          card witness.
 #
 # WHAT A GREEN RUN DOES NOT COVER — read before citing it:
@@ -71,7 +64,7 @@
 #     nameref (`local -n`). § 7 and § 8 drive the bins they name; a token-path line on another
 #     path is held only by § 6's message rule, which does not look at traces.
 #   * A server that ECHOES the request's Authorization header into its response body (a debug
-#     error page, measured once — card#9301) hands the token back in a body. § 9 holds the
+#     error page) hands the token back in a body. § 9 holds the
 #     non-2xx body on the two paths it drives, § 10 the refusal and success bodies on the paths it
 #     drives. NOT held, and still traced:
 #       - any body the tool counts as success (1xx–3xx in promote-released-cards, 2xx in kb_api and
@@ -133,7 +126,8 @@ export -f kb_stub_route
 
 # _resumed <stderr-file> — `true` when the trace has a line AFTER its last suspension: xtrace came
 # back on once the token was handled. `false` when no suspension is in the trace at all, so a run
-# that never reached a token line cannot pass this as "resumed".
+# that never reached a token line cannot pass this as "resumed". A suspension that ends with its
+# own subshell counts as resumed by the caller's next line, restored or not.
 _resumed() {
     awk '/^\++ kb_xtrace_off/ { last = NR; after = 0 } /^\++ / { if (last && NR > last) after = 1 }
          END { print (last && after) ? "true" : "false" }' "$1"
@@ -161,8 +155,7 @@ _traced_leg() {
 }
 
 echo "== § 1. kbcard under bash -x: a read, a write, and a whole-board walk =="
-# RED on the pre-fix lib: every verb printed the token (the file read alone traces it), and the
-# `show`/`comment` rc rows red too, because the traced herestring corrupted the response.
+# The exit-code rows red on a traced herestring: its trace lands in the captured answer.
 _traced_leg "kbcard show"    "$KBC" --board dev show --task 505
 _traced_leg "kbcard comment" "$KBC" --board dev comment --task 505 --content hi
 eq "kbcard comment: control — the write was really sent" "1" "$(kb_stub_count POST /tasks/505/comments.json)"
@@ -210,10 +203,10 @@ eq "a caller WITHOUT -x does not get it turned on by a token read" "true" "$(has
 eq "…nor by a pair"                                           "true" "$(has 'untraced-after-pair=off' "$h")"
 eq "control: the in-process run printed no token"             "false" "$(_contains "$TOK" "$TMP/h.err")"
 eq "control: …and its trace was live"                         "true"  "$(grep -q '^+ ' "$TMP/h.err" && echo true || echo false)"
-# The same pair suspends `set -v` too (card#11224): verbose mode echoes every line the shell READS,
-# so a sourced env file's `KBCARD_TOKEN_FILE=…` line reaches stderr verbatim. RED on the pre-fix
-# pair: `v` stays on inside it. `say` reads `$-` outside any `$(…)`: bash clears `v` in a command
-# substitution, so a probe inside one reads `off` whatever the caller's state.
+# The same pair suspends `set -v`: verbose mode echoes every line the shell READS, so a sourced env
+# file's `KBCARD_TOKEN_FILE=…` line would reach stderr verbatim. `say` reads `$-` outside any
+# `$(…)`: bash clears `v` in a command substitution, so a probe inside one reads `off` whatever the
+# caller's state.
 # shellcheck disable=SC2016
 hv="$(bash -c '
     source "$1"
@@ -497,7 +490,7 @@ eq "control: a comment naming it is NOT a member"                  "false" "$(_p
 eq "control: the guarded \$( spelling is a member…"                "true"  "$(_pm 8)"
 eq "control: …and NOT a violation"                                 "false" "$(_pv 8)"
 eq "control: its own definition line is NOT a member"              "false" "$(_pm 9)"
-eq "control: release-pr-body's pre-fix line (\${KANBAN_WRITEBACK_TOKEN:-}) is a violation" "true" "$(_pv 10)"
+eq "control: an emptiness test that expands the token (\${KANBAN_WRITEBACK_TOKEN:-}) is a violation" "true" "$(_pv 10)"
 eq "control: the \${…:+set} spelling of that line is NOT a member" "false" "$(_pm 11)"
 eq "control: *_FILE, *_REGEX and \${#…} are NOT members"           "false" "$(_pm 12)"
 eq "control: a suspension AFTER the expansion is a violation"      "true"  "$(_pv 13)"
@@ -509,9 +502,8 @@ eq "control: a line inside a standalone \`case \$- …set +x\` region is ok" "fa
 eq "control: …and the line after its \`|| set -x\` is a violation"  "true"  "$(_pv 23)"
 eq "control: a same-line pair does not leave a region open"        "true"  "$(_pv 25)"
 eq "control: a bare suspension directly after \`(\` is ok"         "false" "$(_pv 26)"
-# Rows 27–60: each line below was scored ok by the previous scanner, and each but the `{ …; }`
-# group and the plain `;` control traces the token when run (the group is a shape the rule does
-# not place, scored bad on purpose).
+# Rows 27–60: each line below but the `{ …; }` group and the plain `;` control traces the token
+# when run; the group is a shape the rule does not place, scored bad on purpose.
 eq "control: a MID-LINE restore closes the region — the next token line is a violation" "true" "$(_pv 29)"
 eq "control: a region is not opened inside \`then … fi\`"         "true"  "$(_pv 31)"
 eq "control: …nor after \`&&\`"                                    "true"  "$(_pv 34)"
@@ -526,8 +518,8 @@ eq "control: inside a region, an expansion after a same-line restore is a violat
 eq "control: EVERY expansion on a line is judged, not only the first" "true" "$(_pv 57)"
 eq "control: …an expansion after a suspended \$(…) closes is a violation" "true" "$(_pv 58)"
 eq "control: …and one after the standalone form's same-line \`|| set -x\`" "true" "$(_pv 60)"
-# Rows 61–75 (card#11224). 61–67: a call in command position after `if`, `elif`, `while`,
-# `until`, `!`, `command` or `time` — none was a member before, so each traced the token unseen.
+# Rows 61–67: a call in command position after `if`, `elif`, `while`, `until`, `!`, `command` or
+# `time`.
 eq "control: a call after \`if\` is a violation"                    "true"  "$(_pv 61)"
 eq "control: a call after \`elif\` is a violation"                  "true"  "$(_pv 62)"
 eq "control: a call after \`while\` is a violation"                 "true"  "$(_pv 63)"
@@ -549,8 +541,7 @@ eq "control: a suspension after \`;\` inside \`do … done\` does not count (the
 eq "control: a suspension after \`;\` inside \`|| { …; }\` does not count (the [{}()|&] test)" "true" "$(_pv 75)"
 
 echo "== § 5. KBCARD_DEBUG=1: the request a trace would show, without the token =="
-# The alternative this card offers to reaching for `-x`: one stderr line per request. RED when the
-# line is missing, carries the bearer, or prints when the knob is unset.
+# The alternative to reaching for `-x`: one stderr line per request.
 kb_stub_reset
 rc=0; KBCARD_DEBUG=1 bash "$KBC" --board dev show --task 505 >/dev/null 2>"$TMP/dbg.err" || rc=$?
 eq "debug: the verb still succeeds"                       "0"     "$rc"
@@ -567,13 +558,12 @@ kb_stub_reset
 bash "$KBC" --board dev show --task 505 >/dev/null 2>"$TMP/nodbg.err" || true
 eq "control: without the knob there is no debug line"     "false" "$(_contains 'debug:' "$TMP/nodbg.err")"
 
-echo "== § 6. a credential pasted into a token-PATH slot is not echoed by the refusal (card#11204) =="
+echo "== § 6. a credential pasted into a token-PATH slot is not echoed by the refusal =="
 # A different leak from the trace, and no `-x` is needed for it: a secret pasted where a token FILE
-# is declared was treated as a path, and the refusal that the path is unreadable printed it
-# (`token file not readable: <the secret>`). The refusals now go through the lib's kb_path_shown,
-# which prints only a value shaped like a path whose directory exists (the predicate rows below).
-# RED on the pre-fix lib: the value is in stderr. CONTROLS: the refusal still names the problem,
-# and a real path is still printed whole.
+# is declared is taken for a path, and the refusal that the path is unreadable names it. So every
+# refusal goes through the lib's kb_path_shown, which prints only a value shaped like a path whose
+# directory exists (the predicate rows below). CONTROLS: the refusal still names the problem, and a
+# real path is still printed whole.
 PASTED='FAKE-BOARD-TOKEN-NOT-SECRET-001'
 printf 'export KB_BOARD_ID=43\nexport KB_STAGE_BACKLOG=48\nexport KBCARD_TOKEN_FILE="%s"\n' "$PASTED" > "$HOME/.kanban-pasted-board.env"
 printf 'export KB_BOARD_ID=44\nexport KBCARD_TOKEN_FILE="%s"\n' "$TMP/no-such-token-file" > "$HOME/.kanban-gone-board.env"
@@ -892,11 +882,10 @@ eq "control: the derivation took more than one pass"                "true"  "$(a
 echo "== § 7. bash -x and a credential pasted into a token-PATH slot, at each declaring tier =="
 # The trace half of § 6's leak. A secret in a path slot is not a token the lib reads, so § 1–4 do
 # not see it; under `bash -x` the env's `export KBCARD_TOKEN_FILE=…` line, the tier locals, the
-# `[[ -r ]]` and the call of every helper handed the path all used to print it. Each tier is
-# driven through every lib-sourcing bin that resolves one, plus the runtime check. RED on the
-# previous head: the pasted value is in the trace. CONTROLS on every run: the run WAS traced,
-# and the refusal that follows resolution was traced too, carrying `<value not shown…>` — so
-# tracing came back after the suspended region rather than staying off.
+# `[[ -r ]]` and the call of every helper handed the path would each print it. Each tier is
+# driven through every lib-sourcing bin that resolves one, plus the runtime check. CONTROLS on every
+# run: the run WAS traced, and the refusal that follows resolution was traced too, carrying
+# `<value not shown…>` — so tracing came back after the suspended region rather than staying off.
 PB='FAKE-BOARD-TOKEN-NOT-SECRET-001'    # board-env tier (the § 6 env)
 PH='FAKE-BOARD-TOKEN-NOT-SECRET-003'    # host-env tier
 PA='FAKE-BOARD-TOKEN-NOT-SECRET-004'    # ambient tier
@@ -949,7 +938,7 @@ eq "kbcard move-board: control — the run WAS traced"      "true"  "$(grep -q '
 eq "kbcard move-board: control — the target was resolved and the card read" "true" \
     "$([[ "$(kb_stub_count GET /tasks/505.json)" -ge 1 ]] && echo true || echo false)"
 # …nor on any jq argv: a process's argv is world-readable (/proc/<pid>/cmdline). A jq shim on PATH
-# records every argv and the target-building call's output. RED when the path went `--arg tok`.
+# records every argv and the target-building call's output.
 mkdir -p "$TMP/jqshim"
 printf '#!/usr/bin/env bash
 printf "%%s\n" "$*" >> "%s"
@@ -965,7 +954,7 @@ eq "kbcard move-board: control — the shim saw the target-building call" "true"
 eq "kbcard move-board: control — the target still carries that path, through the environment" "true" \
     "$(has "\"token_file\":\"$PB\"" "$(cat "$TMP/jq-target.log")")"
 # kb_path_shown's own body runs untraced, so a caller that forgets to suspend leaks the value on
-# its CALL line only, not again from the body's `local`. RED without the body's suspension (2+).
+# its CALL line only, not again from the body's `local`.
 h7="$(bash -c 'source "$1"; set -x; kb_path_shown "$2" >/dev/null' _ "$LIB" "$PB" 2>&1)"
 eq "kb_path_shown: an unsuspended call traces the value once, on the call line" "1" "$(grep -c "$PB" <<<"$h7" || true)"
 eq "kb_path_shown: control — that one line IS the call"       "true" "$(grep -q "^+ kb_path_shown $PB\$" <<<"$h7" && echo true || echo false)"
@@ -980,13 +969,12 @@ eq "runtime-check: control — the run WAS traced"           "true" "$(grep -q '
 eq "runtime-check: control — it judged the pasted declarations (and named them as credential-shaped)" "true" \
     "$(has 'SHAPE OF A CREDENTIAL' "$rcall")"
 
-echo "== § 8. bash -v / -xv and a credential pasted into a token-PATH slot (card#11224) =="
-# Verbose mode echoes every line the shell READS, so sourcing an env file printed its
-# `export KBCARD_TOKEN_FILE="<pasted secret>"` line verbatim, whatever xtrace did. The pair now
-# suspends `v` with `x`. RED on the pre-fix pair: the pasted value is in stderr. The ambient tier
-# is not driven: an ambient value is never read as shell input, so `-v` cannot echo it. CONTROLS:
-# the run WAS verbose (the bin's own source text is in stderr), and it reached the refusal that
-# follows resolution.
+echo "== § 8. bash -v / -xv and a credential pasted into a token-PATH slot =="
+# Verbose mode echoes every line the shell READS, so sourcing an env file would print its
+# `export KBCARD_TOKEN_FILE="<pasted secret>"` line verbatim, whatever xtrace does; the pair
+# suspends `v` with `x`. The ambient tier is not driven: an ambient value is never read as shell
+# input, so `-v` cannot echo it. CONTROLS: the run WAS verbose (the bin's own source text is in
+# stderr), and it reached the refusal that follows resolution.
 # _v8 <label> <flags> <value> <host env> <cmd…> — one run under `bash <flags>`, from $X7_DIR
 _v8() {
     local label="$1" flags="$2" val="$3" henv="$4"; shift 4
@@ -1007,7 +995,7 @@ for fl in -v -xv; do
     # board-stats reads a board env, and move-board its target env, inside a process or command
     # substitution, which bash runs with `-v` cleared — so these rows go red only when such a read
     # moves out of the substitution AND the pair stops suspending `v` (and, for board-stats, the
-    # source loses its `2>/dev/null`); each was shown red that way.
+    # source loses its `2>/dev/null`).
     _v8 "board-stats $fl, board-env tier" "$fl" "$PB" "$KANBAN_HOST_ENV"     "$ROOT/bin/board-stats" --board pasted
     _v8 "board-stats $fl, host-env tier"  "$fl" "$PH" "$TMP/host-pasted.env" "$ROOT/bin/board-stats" --board notok
     # move-board reads the target env --no-token, so no refusal follows; its control is that the
@@ -1044,16 +1032,14 @@ eq "in-process -v: kb_load_host_env does not echo the host env's pasted value" "
 eq "in-process -v: control — a file sourced after them IS echoed (verbose resumed)" "true" \
     "$(_contains 'echo marker-after-resolve' "$TMP/v8in.err")"
 
-echo "== § 9. a REFUSAL body that echoes the token is not traced (card#12177) =="
+echo "== § 9. a REFUSAL body that echoes the token is not traced =="
 # A server that echoes the request's Authorization header into its error body hands the token
-# back. Before card#12177 that body was traced raw: kb_api's `out=`, `resp=` and
-# `KB_API_ERR_RESP=`, kb_render_refusal's call line and `local`, and next-dl's `resp=`, `body=`
-# and `resp_excerpt` call line. Each leg drives a 401 carrying the token through the real bin
-# under `bash -x` and counts the token over stdout and stderr together. THE CONTROLS: the refusal
-# was rendered with the token MASKED (so the body was read and rendered); the renderer's call line
-# is in the trace, carrying the variable NAME — which proves tracing resumed after the capture in
-# the SAME shell (the write runs inside a `$(…)`, so a later line from the parent would not); and
-# the traced run exits as the plain one does.
+# back, and every assignment or call line that holds that body would trace it. Each leg drives a 401
+# carrying the token through the real bin under `bash -x` and counts the token over stdout and stderr
+# together. THE CONTROLS: the refusal was rendered with the token MASKED (so the body was read and
+# rendered); the renderer's call line is in the trace, carrying the variable NAME — which proves
+# tracing resumed after the capture in the SAME shell (the write runs inside a `$(…)`, so a later
+# line from the parent would not); and the traced run exits as the plain one does.
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_IN_PROGRESS=84'
 printf '%s\n' "$TOK" > "$KB_STUB_TOKEN_FILE"
 export X9_ECHO="{\"message\":\"Unauthenticated.\",\"headers\":{\"Authorization\":\"Bearer $TOK\"}}"
@@ -1092,11 +1078,11 @@ _x9_leg "next-dl claim" 'Response: {"message":"Unauthenticated.","headers":{"Aut
     'resp_excerpt body' "$ROOT/bin/next-dl" --board dev
 eq "next-dl claim: control — the claim was really sent" "1" "$(kb_stub_count POST /boards/42/dl-sequence/claim.json)"
 
-echo "== § 10. a body read through kb_api_status is not traced, refusal or success (card#15847) =="
+echo "== § 10. a body read through kb_api_status is not traced, refusal or success =="
 # The same echoing server, on the paths that read a status AND a body: kb_api_status_var's callers,
-# and the card witness every confirmed write is re-read through. The token
-# sits inside `.data` as well as beside it, so a success leg also holds the card object the witness
-# prints. Bodies read through kb_api are clean here: a 2xx one IS traced (file header).
+# and the card witness every confirmed write is re-read through. The token sits inside `.data` as
+# well as beside it, so a success leg also holds the card object the witness prints. Bodies read
+# through kb_api are clean here: a 2xx one IS traced (file header).
 kb_stub_board_config dev 42 'export KB_STAGE_BACKLOG=48' 'export KB_STAGE_PRIORITIZED=49' \
     'export KB_STAGE_IN_PROGRESS=84'
 kb_stub_board_config other 43 'export KB_STAGE_BACKLOG=58'
