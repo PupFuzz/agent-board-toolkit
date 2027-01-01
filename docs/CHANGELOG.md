@@ -18,7 +18,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
-- **card#16374** (#602) — **⚠ Input refused that was accepted before: `promote-released-cards` no longer joins two numbers that have a space between them.** `--cards "12 34"` was read as card 1234. If that card was in a shipped column, it was moved, and cards 12 and 34 were not. `--shipped-stages` had the same fault.
+- **card#16374** (#602) — **⚠ Input refused that was accepted before: `promote-released-cards` no longer joins two numbers that have a space between them.** `--cards "12 34"` was read as card 1234. Card 1234 was moved if it was on the board (with `--shipped-stages`, only from one of those columns), and cards 12 and 34 were not. `--shipped-stages` had the same fault.
   - **Now `rc 2`**, before the board is read, when a space, tab or line break stands inside a list item, such as ids copied one per line. Separate the ids with commas.
   - **As before:** whitespace around a comma or at the ends is allowed, as in `--cards "12, 34"`.
   - **Upgrade:** none when the lists use commas. **[vendor]** re-vendor `bin/promote-released-cards` to get it.
