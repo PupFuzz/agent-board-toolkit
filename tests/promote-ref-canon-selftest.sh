@@ -282,10 +282,11 @@ run_with_regex '"XX-[0-9]+"' --dls "DL-253"
 eq "a valid pattern that matches nothing is a success" "0"    "$rc"
 eq "…reported as nothing to do"                        "true" "$(has 'no shipped refs in range — nothing to do' "$out")"
 
-for bad in '{"promote":' '[]' '{"promote":"x"}'; do
+for bad in '' $'\n' '{"promote":' "$GOOD_CONFIG $GOOD_CONFIG" '[]' 'null' '{"promote":"x"}' '{"promote":false}'; do
     printf '%s' "$bad" > "$TMP/release-pr.json"; : > "$GET_LOG"; run_prc --dls "DL-253"
-    eq "settings file $bad → rc 2"                  "2"     "$rc"
+    eq "settings file [${bad:0:20}] → rc 2"                  "2"     "$rc"
     eq "…naming the file"                           "true"  "$(has "promote-released-cards: cannot use $TMP/release-pr.json" "$err")"
+    eq "…and not the pattern"                       "false" "$(has 'ref_token_regex' "$err")"
     eq "…and nothing was sent"                      ""      "$(requests)"
 done
 

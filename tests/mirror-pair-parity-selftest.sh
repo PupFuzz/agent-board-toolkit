@@ -1112,8 +1112,9 @@ for _v in '"DL-[0-9]+"' '"(DL|ADR)-[0-9]+"' '"DL-[0-9]+|"' '"\u2003"' 'null' \
 done
 eq "witness: the corpus holds an accepted and a refused value" "accepted|refused" \
    "$(_rtr_check '"DL-[0-9]+"')|$(_rtr_check '"DL-[0-9+"')"
-# DECLARED DIVERGENCE: promote reads an empty or false value as absent and uses its default pattern.
-for _v in '""' 'false'; do
+# DECLARED DIVERGENCE: promote reads an empty or false value as absent and uses its default pattern. A
+# value of newlines only is empty there too, because `$(…)` drops trailing newlines.
+for _v in '""' '"\n"' 'false'; do
     eq "declared divergence on $_v: refused on the pull request, default at run time" "refused|accepted" \
        "$(_rtr_check "$_v")|$(_rtr_promote "$PRC" "$_v")"
 done

@@ -509,11 +509,12 @@ fi
 # The RESOLVED api_base, whichever source it came from, is host-validated before any token is sent.
 # Treat any api_base change in a PR as a credential-scope change.
 [ -f "$CONFIG" ] || die "no $CONFIG in this repo"
-# jq's own exit status must not become this tool's: its 5 is "refused as incomplete" in EXIT CODES.
-cfg() {
-  jq -r "$1 // empty" "$CONFIG" \
-    || die "cannot use $CONFIG — it is not valid JSON, cannot be read, or has a part of the wrong type (jq's reason is above). Nothing was promoted"
-}
+# Checked before any key is read, so no read below can fail in jq: its exit 5 would become this tool's,
+# where 5 is "refused as incomplete" (EXIT CODES). `-s` because jq reads an empty file, and a file of
+# several objects, without an error.
+jq -es 'length == 1 and (.[0] | type == "object" and (.promote | type == "object" or . == null))' "$CONFIG" >/dev/null \
+  || die "cannot use $CONFIG — it must hold exactly one JSON object, and its \`promote\` must be an object (if jq could not read the file, its reason is above). Nothing was promoted"
+cfg() { jq -r "$1 // empty" "$CONFIG"; }
 BOARD="$(cfg '.promote.board_id')"
 STAGE="$(cfg '.promote.released_stage_id')"
 REF_RE="$(cfg '.ref_token_regex')"; REF_RE="${REF_RE:-DL-[0-9]+}"
