@@ -8,7 +8,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
-- **card#16315** (#PRNUM) — **Comments that said something false about the code are corrected.** Nothing changes for users: no command, message, exit code or help text is different.
+- **card#16315** (#594) — **The comments of the tools now say what is true of the code today.** In `next-dl` and `gh-code-search` they explain the code without its history, and in 20 other files false sentences are corrected. Nothing changes for users: no command, message, exit code or help text is different. **Upgrade:** none.
 
 ### Fixed
 
