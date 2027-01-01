@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+## [0.63.0] - 2027-01-01
+
+**Minor — two checks that reported success wrongly can now fail: `promote-released-cards` stops at `rc 2` when `ref_token_regex` is broken or the settings file cannot be used (card#16186), and `gitignore-secret-family-check` no longer passes because the `.gitignore` hides the made-up folder that it uses for its own test (card#16189); the code and comments of `kbcard`, `next-dl`, `gh-code-search` and other tools are tidied (card#16315).** The PRs in `v0.62.0..v0.63.0` that carry a change are #592, #594, #595 and #596, enumerated below and in the release PR's generated `## Bundled` table. Per `VERSIONING.md` § Bump sizing this is a **minor**, for **acceptance narrowings** with no new tool or flag, each `rc 0` in v0.62.0: (1) a `promote-released-cards` run with a `ref_token_regex` that `grep -E` cannot use, that is only spaces or that is not text is now `rc 2`, and so is one whose settings file holds two JSON objects; (2) a repository that `gitignore-secret-family-check` passed can now end at `rc 1`. **Exit statuses that change without a narrowing:** another settings file that cannot be used was `rc 5` from `promote-released-cards` and is `rc 2`; when the error output is closed or full, some `kbcard patch` and `reorder` calls that send no request were `rc 1` and now give the documented code. `git log --oneline v0.62.0..v0.63.0` re-prints the range. Upgrade actions: `docs/UPGRADE.md` §6 v0.63.0.
+
 ### Changed
 
 - **card#16315** (#596) — **The comments of `kbcard` below its help text now say what the code does not show, without its history.** They are half as long as before. Nothing changes for users: no command, message, exit code or help text is different. **[vendor]** nothing to do.
