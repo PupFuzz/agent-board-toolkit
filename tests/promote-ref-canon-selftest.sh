@@ -247,4 +247,46 @@ eq "the --cards run succeeds"                          "0"     "$rc"
 eq "control: card 2 IS promoted by its own id"         "true"  "$(moved 2)"
 eq "control: card 1 is untouched"                      "false" "$(moved 1)"
 
+echo "== a settings file whose pattern or JSON is unusable refuses at rc 2, before any request =="
+# Board card 2 carries DL-253, so a run that reads the board and moves it shows the pattern was used.
+export GET_LOG="$TMP/gets.log"
+GOOD_CONFIG="$(cat "$TMP/release-pr.json")"
+# run_with_regex <json value> [<promote args>] — one run with that `ref_token_regex`.
+run_with_regex() {
+    jq --argjson v "$1" '.ref_token_regex = $v' <<<"$GOOD_CONFIG" > "$TMP/release-pr.json"; shift
+    : > "$GET_LOG"; run_prc "$@"
+}
+requests() { cat "$GET_LOG" "$PATCH_LOG"; }
+
+for value in '"DL-[0-9+"' '"-[0-9]+"' '"  "' 'true' '5' '{"a":1}' '["DL-[0-9]+"]'; do
+    run_with_regex "$value" --dls "DL-253"
+    eq "ref_token_regex $value → rc 2"              "2"     "$rc"
+    eq "…naming the setting"                        "true"  "$(has 'promote-released-cards: ref_token_regex in ' "$err")"
+    eq "…without claiming there is nothing to do"   "false" "$(has 'nothing to do' "$out")"
+    eq "…and nothing was sent"                      ""      "$(requests)"
+done
+run_with_regex '"DL-[0-9+"' --dls "DL-253"
+eq "the message quotes the pattern and grep's reason" "true" "$(has "is 'DL-[0-9+', which grep -E cannot use (grep: " "$err")"
+: > "$GET_LOG"; run_prc_git
+eq "a run over a git range refuses the same pattern" "2"    "$rc"
+eq "…naming the setting"                             "true" "$(has 'promote-released-cards: ref_token_regex in ' "$err")"
+eq "…and nothing was sent"                           ""     "$(requests)"
+
+for value in '"DL-[0-9]+"' '"dl-0*[0-9]+"' '""' 'null' 'false'; do
+    run_with_regex "$value" --dls "DL-253"
+    eq "control: ref_token_regex $value → rc 0"     "0"     "$rc"
+    eq "…and the DL-253 card is moved"              "true"  "$(moved 2)"
+    eq "…and the request log sees the board read"   "true"  "$(has '/tasks' "$(cat "$GET_LOG")")"
+done
+run_with_regex '"XX-[0-9]+"' --dls "DL-253"
+eq "a valid pattern that matches nothing is a success" "0"    "$rc"
+eq "…reported as nothing to do"                        "true" "$(has 'no shipped refs in range — nothing to do' "$out")"
+
+for bad in '{"promote":' '[]' '{"promote":"x"}'; do
+    printf '%s' "$bad" > "$TMP/release-pr.json"; : > "$GET_LOG"; run_prc --dls "DL-253"
+    eq "settings file $bad → rc 2"                  "2"     "$rc"
+    eq "…naming the file"                           "true"  "$(has "promote-released-cards: cannot use $TMP/release-pr.json" "$err")"
+    eq "…and nothing was sent"                      ""      "$(requests)"
+done
+
 _summary promote-ref-canon-selftest

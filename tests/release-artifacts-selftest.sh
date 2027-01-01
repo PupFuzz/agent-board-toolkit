@@ -1911,7 +1911,7 @@ eq "every base-tip state maps onto its own remedy, with no residual" \
    "deleted retired stale never unread unusable never" "${CELL_VERDICTS% }"
 
 echo "== a token regex that grep -E cannot compile is the SAME silent zero, and is refused =="
-# The readers pipe these values straight into `grep -oiE` behind a `|| true`, so an
+# `release-pr-body` pipes these values straight into `grep -oiE` behind a `|| true`, so an
 # uncompilable regex does not fail — it matches nothing and yields an empty manifest at rc 0.
 # Present, non-empty, and still correlating nothing: this arm is what distinguishes a presence
 # check from a guard.
