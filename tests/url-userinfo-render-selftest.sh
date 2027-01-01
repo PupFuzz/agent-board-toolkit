@@ -33,19 +33,24 @@
 #   `kb_redact_url_userinfo` / `redact_userinfo` does NOT propagate, or `api_shown` would be a
 #   member and every correctly masked message a finding.
 #
-# A FINDING is a non-comment OUTPUT statement that interpolates a BASE_ID. An output statement is
-# one that names a writer in `_UUR_WRITERS`, appends to a file (`>>`) or appends to an array
-# (`<name>+=(`, the way board-stats collects its messages). Two narrowings:
+# SANITISED SUBSTITUTIONS ARE REMOVED FIRST. `$(kb_url_host …)`, `$(kb_redact_url_userinfo …)` and
+# `$(redact_userinfo …)` are dropped from the line before the search, because a base that reaches the
+# output only through one of those is already safe. `board-snapshot`'s SKIPPED line is the live
+# example: it prints `$(kb_url_host "$API")`.
 #
-#   * SANITISED SUBSTITUTIONS ARE REMOVED FIRST. `$(kb_url_host …)`, `$(kb_redact_url_userinfo …)`
-#     and `$(redact_userinfo …)` are dropped from the line before the search, because a base
-#     that reaches the output only through one of those is already safe. `board-snapshot`'s
-#     SKIPPED line is the live example: it prints `$(kb_url_host "$API")`.
-#   * ONLY THE TEXT AFTER THE OUTPUT KEYWORD COUNTS. A bash line is often a whole `cmd && echo …`
-#     or `cmd || die …`, and the base is routinely the argument of the LEFT half — which is a
-#     wire call, not a render: `kb_require_https_host "$api" || bcs_skip "…'$api_shown'…"`,
-#     `[[ -n "$API" ]] || { echo "KBCARD_API not set …"; }`. Searching the whole line would report
-#     both.
+# A FINDING is then a non-comment line that interpolates a BASE_ID in one of two ways:
+#
+#   POSITION  The base does not stand at the START OF A WORD, whatever command or function gets it. A
+#             request begins with its base (`"$api/tasks.json"`); a message carries it after other
+#             text (`"no answer from $api"`). The start of a word is a double quote with a blank, `=`,
+#             `(` or nothing before it. The rule needs no function name, and it also reads a message
+#             on a continuation line and one that is assigned to a variable first.
+#
+#   WRITER    The line names a writer in `_UUR_WRITERS`, appends to a file (`>>`) or appends to an
+#             array (`<name>+=(`, the way board-stats collects its messages), and the base stands
+#             anywhere after that. This sees a message that BEGINS with the base. Only the text after
+#             the writer counts: the left half of `kb_require_https_host "$api" || bcs_skip "…"` is a
+#             call on the base, not a render.
 #
 # ⚠ WHAT THIS CANNOT SEE:
 #   R1  A base printed by a PYTHON helper. `bin/*.py` is not in the population: ci.yml leaves it
@@ -53,9 +58,12 @@
 #   R1b A base that is NEVER guarded and never paginated — handed straight to `curl` and printed.
 #       F1 keys on the guard, so there is nothing to key on. A form that reads `curl` arguments
 #       would match `"$tmp/$tarball"` and every other path on a curl line.
-#   R1c A function that prints its argument and is not in `_UUR_WRITERS`. The list is kept by hand:
-#       add a new message function there. Nor a call whose message stands on a continuation line,
-#       because the search reads one line at a time.
+#   R1c A base at the start of a word that no writer on the SAME line receives: `new_warn "$api gave
+#       no answer"` with a function that is not in `_UUR_WRITERS`, or that word on a continuation
+#       line. It looks like a request. The list is kept by hand: add a new message function there.
+#   R1d A base straight after a closing quote that has a blank before it, as in
+#       `new_warn "no answer from "$api`: that quote looks like the start of a word. A writer on the
+#       same line still reports it.
 #   R2  A base that reaches output through a variable it was assigned to in ANOTHER file. The
 #       closure is per-file, because these are separate processes and the lib's callers pass
 #       bases in as arguments — which F1 sees at the callee.
@@ -80,7 +88,7 @@ _mktmp_scratch
 # that print their argument or write it to a file.
 _UUR_SANITISERS='kb_redact_url_userinfo|redact_userinfo'
 _UUR_BASE_SINKS='kb_url_host|host_ok|kb_require_https_host|kb_require_known_api_host|fetch_board_cards'
-_UUR_WRITERS='echo|printf|die|bcs_skip|kb_bcs_log|kb_bcs_note|_bcs_verdict|board_unread|_kbc_board_cards|unusable|spent_refusal|degrade_or_refuse|step_summary'
+_UUR_WRITERS='echo|printf|die|bcs_skip|kb_bcs_log|kb_bcs_note|_bcs_verdict|board_unread|_kbc_board_cards|unusable|spent_refusal|degrade_or_refuse|step_summary|token_role_warn|_kbc_unverified|_kbc_lib_unruled|_kb_owner_warn'
 
 # _uur_base_ids <file> — BASE_IDS(file), one per line, C-collated. See THE PREDICATE above.
 _uur_base_ids() {
@@ -127,12 +135,25 @@ _uur_findings() {
     ids="$(_uur_base_ids "$f" | paste -sd'|' -)"
     [[ -n "$ids" ]] || return 0
     awk -v ids="$ids" -v san="$_UUR_SANITISERS" -v writers="$_UUR_WRITERS" -v f="$f" '
+    BEGIN { base = "\\$\\{?(" ids ")([^A-Za-z0-9_]|$)" }
+    # Does <text> hold a base that is not at the start of a word?
+    function inside_a_word(text,    before) {
+        before = ""
+        while (match(text, base)) {
+            before = before substr(text, 1, RSTART - 1)
+            if (before !~ /(^|[[:space:]=(])"$/) return 1
+            before = before "$"; text = substr(text, RSTART + 1)
+        }
+        return 0
+    }
+    function report() { printf "%s:%d: %s\n", f, NR, $0 }
     {
         if ($0 ~ /^[[:space:]]*#/) next
         L = $0
         # Drop every sanitised substitution before looking for a raw id: `$(kb_url_host "$API")`
         # prints a HOST, and a message built from one was never in this population.
         while (match(L, "\\$\\((" san "|kb_url_host)[^)]*\\)")) L = substr(L, 1, RSTART - 1) substr(L, RSTART + RLENGTH)
+        if (inside_a_word(L)) { report(); next }
         # Narrow to what the output statement is actually GIVEN — the text from the FIRST output
         # writer (or append) to end of line. A writer name occurring later inside the
         # message text cannot move the cut, because the first one wins.
@@ -140,7 +161,7 @@ _uur_findings() {
             if (!match(L, />>|[A-Za-z0-9_]\+=\(/)) next
         }
         L = substr(L, RSTART)
-        if (match(L, "\\$\\{?(" ids ")\\}?([^A-Za-z0-9_]|$)")) printf "%s:%d: %s\n", f, NR, $0
+        if (L ~ base) report()
     }' "$f"
 }
 
@@ -215,25 +236,76 @@ _plant "M4: reverting board-card-start's durable skip to \$api is REPORTED" bin/
 # useless. `p;d` is a sed no-op, so the copy is byte-identical to the tree.
 _plant "M5: NEGATIVE CONTROL — the untouched tree is clean" bin/_kb-board-lib.sh 'p;d' false
 
-# M6 — one raw print through each function that words or stores a message, in a file that holds a
-# base. The finding must be the planted LAST line, so one elsewhere in the file cannot stand in.
+# _findings_after <src-rel> <text> — the findings in <text>, added at the end of a copy of a shipped file
+# that holds a base. Each is "<line of <text>>: <that line>".
+_findings_after() {
+    local n; n="$(wc -l < "$ROOT/$1" | tr -d ' ')"
+    cp "$ROOT/$1" "$TMP/planted"
+    printf '%s\n' "$2" >> "$TMP/planted"
+    _uur_findings "$TMP/planted" | awk -v n="$n" -v path="$TMP/planted:" '
+        { s = substr($0, length(path) + 1); i = index(s, ":"); at = substr(s, 1, i - 1) - n
+          if (at > 0) print at substr(s, i) }'
+}
+
+# M6 — THE WRITER RULE: a row for each name in the list and for the two kinds of append. The base
+# stands at the start of its word, where the position rule does not see it.
+_CALLS=""
 while read -r src call; do
-    cp "$ROOT/$src" "$TMP/writer"
-    printf '%s\n' "$call" >> "$TMP/writer"
-    eq "M6: a raw base in \`$call\` ($src) is REPORTED" \
-       "$TMP/writer:$(wc -l < "$TMP/writer" | tr -d ' '): $call" "$(_uur_findings "$TMP/writer")"
+    _CALLS+="$call"$'\n'
+    eq "M6: a raw base at the start of a message, \`$call\` ($src), is REPORTED" \
+       "1: $call" "$(_findings_after "$src" "$call")"
 done <<'WRITERS'
-bin/board-card-start kb_bcs_log "no answer from $api"
-bin/board-card-start kb_bcs_note "no answer from $api"
-bin/board-card-start _bcs_verdict not_checked "" "no answer from $api"
-bin/board-snapshot board_unread "$label" "no answer from $API"
-bin/board-stats fails+=("no answer from $API")
-bin/kbcard cards="$(_kbc_board_cards "the board at $KB_API" "")" || exit 1
-bin/next-dl unusable "gave no answer at $api"
-bin/next-dl spent_refusal "may be spent at $api"
-bin/next-dl degrade_or_refuse "claim endpoint at $api"
-bin/promote-released-cards step_summary "no answer from $API"
+bin/_kb-board-lib.sh echo "$api gave no answer" >&2
+bin/_kb-board-lib.sh printf '%s\n' "$api gave no answer" >&2
+bin/_kb-board-lib.sh cat >> "$log" <<< "$api gave no answer"
+bin/_kb-board-lib.sh _kb_owner_warn "$api gave no answer"
+bin/board-card-start bcs_skip "$api gave no answer"
+bin/board-card-start kb_bcs_log "$api gave no answer"
+bin/board-card-start kb_bcs_note "$api gave no answer"
+bin/board-card-start _bcs_verdict not_checked "" "$api gave no answer"
+bin/board-snapshot board_unread "$label" "$API gave no answer"
+bin/board-stats fails+=("$API gave no answer")
+bin/kbcard cards="$(_kbc_board_cards "$KB_API" "")" || exit 1
+bin/kbcard _kbc_unverified patch "on task 1" "$KB_API gave no answer"
+bin/kbcard _kbc_lib_unruled "$KB_API" "the move" kb_card_pinned 127
+bin/next-dl unusable "$api gave no answer"
+bin/next-dl spent_refusal "$api gave no answer"
+bin/next-dl degrade_or_refuse "$api gave no answer"
+bin/promote-released-cards die "$API gave no answer"
+bin/promote-released-cards step_summary "$API gave no answer"
+bin/promote-released-cards token_role_warn "$API gave no answer"
 WRITERS
+_NO_ROW=""
+for _w in ${_UUR_WRITERS//|/ }; do [[ "$_CALLS" == *"$_w "* ]] || _NO_ROW+="$_w "; done
+eq "M6: every name in the list has a row" "" "$_NO_ROW"
+
+# M7 — THE POSITION RULE, with the list of writers switched off, so that only this rule can report.
+_by_position() { (_UUR_WRITERS='no_such_writer'; _findings_after "$@"); }
+while read -r src call; do
+    eq "M7: a raw base inside a message, \`$call\` ($src), is REPORTED without the list" \
+       "1: $call" "$(_by_position "$src" "$call")"
+done <<'MESSAGES'
+bin/promote-released-cards token_role_warn "no answer from $API"
+bin/kbcard _kbc_unverified patch "on task 1" "no answer from $KB_API"
+bin/kbcard _kbc_lib_unruled "patch at $KB_API" "the move" kb_card_pinned 127
+bin/_kb-board-lib.sh _kb_owner_warn "no answer from $KB_API"
+bin/board-card-start a_new_warning "api_base '${api}' failed"
+bin/board-card-start a_new_warning "$api" "no answer from $api"
+bin/board-card-start msg="no answer from $api"
+MESSAGES
+eq "M7: …and so is a message on a continuation line" '2:     "no answer from $api"' \
+   "$(_by_position bin/board-card-start $'a_new_warning \\\n    "no answer from $api"')"
+# The control: a rule that reported every base would pass all the rows above.
+while read -r call; do
+    eq "M7: CONTROL — a request that begins with the base, \`$call\`, is allowed" "" \
+       "$(_findings_after bin/board-card-start "$call")"
+done <<'REQUESTS'
+a_new_request GET "$api/tasks/1.json"
+body="$(curl -sS "${api}/tasks/1.json")"
+url="$api/tasks/1.json"
+REQUESTS
+eq "M7: CONTROL — …and on a continuation line" "" \
+   "$(_findings_after bin/board-card-start $'a_new_request GET \\\n    "$api/tasks/1.json"')"
 
 echo "== THE GATE — no shipped tool renders a URL that can carry userinfo =="
 _FOUND="$(_uur_sweep "$ROOT")"
@@ -241,7 +313,7 @@ if [[ -n "$_FOUND" ]]; then
     bad "a raw URL render reached an output stream — route it through kb_redact_url_userinfo (or redact_userinfo in a standalone) at the point the base is RESOLVED, not at the message:"
     printf '       %s\n' "$_FOUND" >&2
 else
-    ok "no line in bin/ + hooks/ ($_POP files) hands a raw base to a writer this gate knows"
+    ok "no line in bin/ + hooks/ ($_POP files) holds a raw base inside a word or after a writer this gate knows"
 fi
 
 _summary "url-userinfo-render-selftest"
