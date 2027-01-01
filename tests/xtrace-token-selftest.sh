@@ -403,27 +403,7 @@ members="$(cd "$ROOT" && _xt_scan "${SHIPPED[@]}")"
 echo "  denominator — every token-expanding line in the shipped shell (re-derived each run):"
 printf '%s\n' "$members" | cut -d: -f1-3 | sed 's/^/    /'
 eq "the rule has members to hold (an empty set would pass vacuously)" "true" "$([[ -n "$members" ]] && echo true || echo false)"
-# A member whose trace prints no token, dispositioned by file and text with the reason; a
-# disposition outliving its line reds below.
-XT_DISPOSED=(
-)
-_xt_undisposed() {
-    local m d f rest t ok
-    while IFS= read -r m; do
-        [[ -n "$m" ]] || continue
-        ok=""
-        for d in "${XT_DISPOSED[@]}"; do
-            f="${d%%|*}"; rest="${d#*|}"; t="${rest%%|*}"
-            [[ "$m" == "$f:"* && "$m" == *"$t"* ]] && ok=1
-        done
-        [[ -n "$ok" ]] || printf '%s\n' "$m"
-    done
-}
-eq "every member suspends xtrace before its first expansion" "" "$(printf '%s\n' "$members" | _xt_violations | _xt_undisposed)"
-for d in "${XT_DISPOSED[@]}"; do
-    f="${d%%|*}"; rest="${d#*|}"; t="${rest%%|*}"
-    eq "§ 4 disposition still names a live member: $f" "true" "$(has "$t" "$(printf '%s\n' "$members" | grep -F "$f:" || true)")"
-done
+eq "every member suspends xtrace before its first expansion" "" "$(printf '%s\n' "$members" | _xt_violations)"
 
 # CONTROLS on the predicate, each a planted line in a scratch file.
 cat > "$TMP/plant.sh" <<'PLANT'
