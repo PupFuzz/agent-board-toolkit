@@ -976,9 +976,9 @@ fi
 # AN EXPLICIT LEG IS STILL CHECKED FOR RESOLVABILITY — not for freshness (card#7525).
 # Honouring the handed-in ref verbatim is the point of the override, and this does NOT
 # second-guess which ref the caller meant: no fetch, no substitution, no widening. It asks
-# only whether the named ref EXISTS here, because skipping the fetch means the first thing
-# to look it up would be a git read of the whole range, which refuses a typo'd or deleted ref by
-# naming the range and not the flag it came from.
+# only whether the named ref EXISTS here, because skipping the fetch means a typo'd or deleted
+# ref would otherwise be refused only by a later git read, which names the range and not the
+# flag it came from. For `--head`, the behind-origin note below would also be skipped silently.
 #
 # `^{commit}` IS LOAD-BEARING, not decoration. `git rev-parse --verify -q <40-hex>` exits 0 for
 # a full-length hex string naming NO object — it verifies that the spelling can be turned into

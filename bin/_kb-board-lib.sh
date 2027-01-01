@@ -571,8 +571,8 @@ _kb_resolve_env() {
     KB_TOKEN_FILE=""; KB_BOARD_ENV=""
     [[ -r "$board_env" ]] || return 2
     local host_env="${KANBAN_HOST_ENV:-$HOME/.kanban-host.env}"
-    # Snapshot the AMBIENT values, then clear them so the two sources below reveal only what
-    # THEY set. The token file is restored before every return: sourcing mutates the caller's
+    # Snapshot the AMBIENT values, and clear each before the source that may set it (KBCARD_API
+    # only before the board file), so that a source reveals only what IT set. The token file is restored before every return: sourcing mutates the caller's
     # shell, so without this a second kb_resolve_env call in one shell would read the FIRST board's
     # values as its ambient tier and hand board B board A's token. Clearing without snapshotting
     # would be worse than the leak — it would silently delete the documented ambient tier.
@@ -1177,7 +1177,7 @@ kb_require_positional() {
 # operator declares; a single trailing dot (the absolute/FQDN form) is stripped, because
 # it names the same host to DNS and to curl.
 #
-# IT DOES NOT CASE-FOLD, and its callers compare its result literally. DNS names are
+# IT DOES NOT CASE-FOLD, and the callers that compare its result do so literally. DNS names are
 # case-insensitive, so `https://Kanban.Example/` against KANBAN_EXPECTED_HOST=kanban.example
 # is a FALSE REFUSAL. That is deliberate rather than overlooked, and the constraint is the
 # VENDORED MIRROR, not the two host guards in this lib — those both read their host from this one
