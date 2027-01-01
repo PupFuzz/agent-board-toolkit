@@ -688,8 +688,8 @@ FALLBACK='FALLING BACK to the offline max+1 scan'
 REFUSAL='--require-counter: refusing to mint'
 
 # --- the cause set is DERIVED FROM THE BIN, not restated here (card#10230, round 3) ------------
-# It used to be a hand-written array, so bin/next-dl's rc-1 contract — "Any new way to reach
-# exit 1 from here owes a distinct `unusable` cause" — was checked by NOTHING: this file's idea
+# It used to be a hand-written array, so bin/next-dl's rc-1 contract (each cause prints
+# its own line through `unusable`) was checked by NOTHING: this file's idea
 # of the cause set came from this file, so a FIFTH cause added to dl_sequence_call reddened not
 # one leg here. The population now comes from that function's own `unusable` call sites, is
 # re-derived on every run, and the COVERAGE leg at the very end of this file reds when a derived
@@ -1394,9 +1394,8 @@ unset KB_DL_CHECKOUT_GLOBS
 
 echo "== STRUCTURAL: every benign exit PAST THE REQUEST is guarded or DECLARED (the arm-SET rule) =="
 # ⭐ THE CONTROL FOR A GUARANTEE ABOUT CODE THAT DOES NOT EXIST YET. bin/next-dl states its ruling
-# over the arm SET — "EVERY arm in which the call may have SPENT a number and the outcome is
-# UNKNOWN refuses … they share one refusal so a new arm inherits the ruling instead of
-# re-deciding it" — and until this leg NOTHING checked it. It was falsified by doing the obvious
+# over the arm SET (see THE RULE behind the consuming arms, above `dl_sequence_call`: a call that
+# may have spent a number and whose outcome is unknown refuses) — and until this leg NOTHING checked it. It was falsified by doing the obvious
 # thing: three lines treating a gateway 502/503/504 as "temporarily down, fall back and retry
 # later", inserted before the `*)` arm, minted DL-0301 at rc 0 off the offline scan on a claim the
 # server had ANSWERED, and the whole suite stayed GREEN. card#10230's own defect, on a new arm,
@@ -1583,8 +1582,8 @@ rm -rf "$_pos" "$NDL_PLANT"
 unset -f _fixture _flagged ndl_planted
 
 echo "== COVERAGE: every cause dl_sequence_call can PRINT is driven by a leg above (the rc-1 rule) =="
-# ⭐ THE :298 GUARANTEE'S CONTROL — "Any new way to reach exit 1 from here owes a distinct
-# `unusable` cause". The population is DERIVED from the bin (see the derivation near the cause
+# ⭐ THE CONTROL of bin/next-dl's rc-1 contract: each cause prints its own line through
+# `unusable`. The population is DERIVED from the bin (see the derivation near the cause
 # matrix above), so a FIFTH cause added to dl_sequence_call lands here with nothing driving it and
 # reds, where under the old hand-written array it reddened nothing at all.
 # ⛔ A NEW CAUSE OWES MORE THAN A LEG HERE: it is described per cause, not as a count, in

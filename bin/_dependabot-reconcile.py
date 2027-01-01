@@ -285,13 +285,6 @@ def gh_alerts(state) -> list:
         raise InstrumentError(
             f"gh api ({label}) returned {type(data).__name__}, not a JSON array — an alert "
             f"population is an array, and anything else is an error document at HTTP 200")
-    # GENERIC BOUNDARY VALIDATION, not a defence against a specific observed bug: the filter is
-    # an instruction to a remote server, and every disposition below is a claim about the
-    # population it returned, so each response is asserted to be the one that was asked for
-    # rather than trusted to be. No live shape is known that violates this today — that is the
-    # point of a boundary check, and finding out by reading a wrong population would be worse
-    # than the loop costs. (`state=None` is the deliberate no-filter query and has nothing to
-    # re-assert.)
     # ELEMENT SHAPE, asserted here so nothing downstream has to. An array whose ELEMENTS are
     # not objects satisfies the array check above and then kills the first `.get` it reaches —
     # an AttributeError traceback, no INSTRUMENT FAILURE framing, and no artifact, which
@@ -316,6 +309,13 @@ def gh_alerts(state) -> list:
                 f"gh api ({label}) returned a {type(number).__name__} `number` ({number!r}) "
                 f"at index {i}, not an integer — alert numbers are sorted and rendered as "
                 f"identities, and a population mixing types cannot even be ordered")
+    # GENERIC BOUNDARY VALIDATION, not a defence against a specific observed bug: the filter is
+    # an instruction to a remote server, and every disposition below is a claim about the
+    # population it returned, so each response is asserted to be the one that was asked for
+    # rather than trusted to be. No live shape is known that violates this today — that is the
+    # point of a boundary check, and finding out by reading a wrong population would be worse
+    # than the loop costs. (`state=None` is the deliberate no-filter query and has nothing to
+    # re-assert.)
     if state is not None:
         for alert in data:
             got = alert.get("state")
@@ -361,14 +361,14 @@ def ps_processes() -> list:
     return out
 
 
-# --------------------------------------------------------------------------- semver
-
 def _is_node(args: str) -> bool:
     """Is this command line a node invocation? A path merely MENTIONING the .mjs (an editor,
     a grep, this instrument's own reader) is not the running server."""
     first = args.split(" ", 1)[0]
     return os.path.basename(first) == "node"
 
+
+# --------------------------------------------------------------------------- semver
 
 def semver_key(version: str):
     """A comparable key under SemVer 2.0 precedence, or None if it is not a semver.
@@ -611,9 +611,9 @@ def scan_tree(node_modules: str, names):
         nested copy. Only checking the directory itself catches this, which is what the
         per-`dirpath` check below is for.
       * a SYMLINKED directory is never yielded as a `dirpath` at all under the default
-        `followlinks=False`, so neither mechanism above ever runs on it — only inspecting
-        `dirnames` sees it. Recorded, not followed: following would need its own cycle guard,
-        and this scan's contract is to say when it could not see, not to see everything.
+        `followlinks=False`, so neither mechanism above ever runs on it — only classifying
+        the entries of its parent sees it. Recorded, not followed: following would need its
+        own cycle guard, and this scan's contract is to say when it could not see, not to see everything.
 
     The 444 case with subdirectories sits between the two and is caught by the handler on
     Linux, though for a reason worth writing down rather than relying on silently: `readdir`
@@ -1046,7 +1046,7 @@ def main(argv) -> int:
                 continue
             install = os.path.dirname(m.group(0))
             # Same predicate as the own-install gate below and as both per-package reads —
-            # one primitive, four call sites (canon #5). It was hand-written here.
+            # one primitive (canon #5). It was hand-written here.
             foreign_fault = dir_fault(os.path.join(install, "node_modules"))
             if foreign_fault is None:
                 reason = ("detected via ps, outside this run's declared leg (this agent's "

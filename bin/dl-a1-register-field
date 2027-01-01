@@ -316,9 +316,9 @@ create="$(kb_stage_write POST "/tasks.json" "$body")" || {
     exit 1
 }
 # Tolerant parse: a 2xx body this cannot read is the SAME state as a 2xx carrying no id — the
-# throwaway's id is unknown — and that is what the FATAL arm below already says. Dying at jq's
-# rc 5 instead skipped it, and with it the cleanup trap's whole reason for existing: a leaked
-# sentinel card poisons the minter.
+# throwaway's id is unknown — and that is what the FATAL arm below already says. No cleanup runs
+# on that arm: the trap is installed further down and needs the id. A card that was created stays
+# behind, and a leaked sentinel card poisons the minter.
 TID="$(kb_parse_resp "$create" -r '.data.id // empty')"
 if ! kb_is_uint "$TID"; then
     echo "dl-a1-register-field: FATAL create throwaway: no task id in response" >&2

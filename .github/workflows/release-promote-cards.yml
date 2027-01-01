@@ -66,10 +66,6 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      # Preflight the required repo variables (out-of-band from the PR-editable
-      # .release-pr.json) so the failure is a clear ::error:: rather than the
-      # action's script fail-closing on an empty value. The promote step itself is
-      # the LOCAL composite action (uses: ./promote) — no external pin to bump.
       # WAIT-THEN-VERIFY, REFUSE ON TIMEOUT. Not an immediate hard-refuse: promote and auto-tag
       # start together, so the tag is legitimately absent for the first seconds of EVERY release
       # and refusing on sight would red them all. Not a bare warning either — a line in a run log
@@ -98,6 +94,10 @@ jobs:
         timeout-minutes: 10
         run: bin/release-tag-check --before "${{ github.event.before }}" --after "${{ github.sha }}"
 
+      # Preflight the required repo variables (out-of-band from the PR-editable
+      # .release-pr.json) so the failure is a clear ::error:: rather than the
+      # action's script fail-closing on an empty value. The promote step itself is
+      # the LOCAL composite action (uses: ./promote) — no external pin to bump.
       - name: Preflight required repo variables
         env:
           KANBAN_API_BASE: ${{ vars.KANBAN_API_BASE }}

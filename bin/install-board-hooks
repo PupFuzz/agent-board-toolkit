@@ -166,8 +166,8 @@ _ibh_main_checkout() {
 # repo the operator is standing in and they install (card#5311). They were previously refused on
 # a rationale that does not apply to them.
 #
-# The caller passes the root and common dir it has already resolved, so there is no second
-# `rev-parse` here and no unreachable "cannot resolve" arm.
+# The caller passes the root and common dir it has already resolved, so there is no unreachable
+# "cannot resolve" arm here, and an ordinary checkout is answered without another `rev-parse`.
 # The ordinary checkout echoes "$root/.git" — the CANONICAL spelling, not the passed common dir:
 # git answers a relative common dir (`.git`, or `../.git` from a sub-directory) for that topology
 # alone, and --check's stdout is a consumed contract. Both other topologies are answered ABSOLUTE
@@ -898,5 +898,6 @@ _ibh_main() {
     fi
 }
 
-# run main only when executed directly, so the selftest can source _ibh_hooks_dir.
+# run main only when executed directly, so board-session-close and the selftests can
+# source the functions above.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then _ibh_main "$@"; fi

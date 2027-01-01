@@ -18,7 +18,7 @@
 #
 # Precondition to re-check, not trust: this holds only while the alert channel on
 # `main` is non-vacuous. Verified 2026-08-09 on `origin/main`: this repo carries
-# no package manifests at all, so its 4 workflow files are the whole scanned
+# no package manifests at all, so its workflow files are the whole scanned
 # surface — and `github-actions`, declared below, is the only ecosystem it has.
 #
 # Dependabot config for agent-board-toolkit.
@@ -26,7 +26,7 @@
 # This is a pure-bash toolkit — no composer/pip/npm manifest — so the only
 # ecosystem is github-actions (the SHA-pinned actions in .github/workflows/*.yml).
 # Weekly; targets `dev` so bumps flow through the normal PR-review path. No
-# auto-merge (the review gate is non-negotiable, per feedback-git-workflow).
+# auto-merge (the review gate is non-negotiable).
 version: 2
 updates:
   - package-ecosystem: github-actions

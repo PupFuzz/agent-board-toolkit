@@ -14,11 +14,11 @@
 # So the drift runs in both directions: findings can appear that the current gate does not raise,
 # and findings the project gates on today can stop being reported with nothing announcing it.
 #
-# WHY 0.9.0. It is what the gate was ALREADY running: ubuntu-24.04 image `20260816.277` — the image
-# the last `dev` CI run used — ships `shellcheck 0.9.0-1`. Pinning it writes today's observed
-# behaviour down rather than changing it. Verified the same day over the gate's own file population
-# at `-S error`: 0.9.0 and 0.11.0 both report ZERO findings, over the gate's population before and
-# after this change. The pin moves no verdict here either.
+# WHY 0.9.0. It is what the gate ran when the pin was made: ubuntu-24.04 image `20260816.277` shipped
+# `shellcheck 0.9.0-1`. Pinning it wrote the observed behaviour down rather than changing it. Verified
+# the same day over the gate's own file population at `-S error`: 0.9.0 and 0.11.0 both reported ZERO
+# findings, so the pin moved no verdict. The image CI runs on now ships another version, so there the
+# wrapper downloads the pinned build.
 #
 # NO FILE COUNT IS WRITTEN HERE, deliberately. An earlier revision carried one and it had already
 # been hand-re-synced once by the time this shipped — the population grows with every new bin or

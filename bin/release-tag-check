@@ -390,8 +390,7 @@ echo "release-tag-check: release push — ${TAG} must exist at ${AFTER_SHA} (wai
 # the sleeps and nothing else, so the reads themselves — up to READ_BOUND seconds each — fell
 # outside the "waiting up to ${TIMEOUT}s" the line above promises, and the promote job's
 # `timeout-minutes` backstop could be reached while WAITED still read well under the bound.
-# With the elapsed clock the stated bound is the bound: the loop ends within TIMEOUT plus at
-# most one final read.
+# With the elapsed clock the loop ends within TIMEOUT plus at most one INTERVAL and one final read.
 START=$SECONDS
 WAITED=0
 POLLS=0

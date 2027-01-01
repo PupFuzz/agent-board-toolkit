@@ -586,7 +586,7 @@ _bsc_fix_line() {
   # TWO questions, in this order, because each has its own right words and the wrong order
   # answers with the other one's. (1) WHERE would the installer put the hook? A resolution —
   # it goes through the same _ibh_hooks_dir the installer uses, with the installer's own
-  # argument. (2) WOULD it succeed? Nine preconditions — asked of the installer itself via
+  # argument. (2) WOULD it succeed? Its preconditions are asked of the installer itself via
   # --check, never re-derived here. Asking (2) first made a topology that no invocation can
   # service report as "resolve that, then re-run", which is not true of it.
   itgt="$(_bsc_hooks_dir "$repo" installer 2>/dev/null)" || itgt=""

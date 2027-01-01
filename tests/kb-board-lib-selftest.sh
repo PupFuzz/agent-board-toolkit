@@ -1724,8 +1724,7 @@ echo "== fetch_board_cards: the optional [query] — one encoded term inside the
 # The paginator gained a fifth argument so a caller can read the board's MATCHING cards through
 # the same paging/dedup/rc machinery, rather than a second copy of it growing beside this one.
 # What must hold: the term reaches the wire ENCODED as one value, the no-query URL does not move
-# at all (eight of the nine calls in bin/ send no query), and the two messages that claim a POPULATION
-# say something true when the read was of a match set instead.
+# at all, and the two messages that claim a POPULATION say something true when the read was of a match set instead.
 # argv goes to a FILE, for the reason the KB_CURL_MAX_TIME block below states in full: curl runs
 # inside a "$(…)", so a stub-assigned array dies with that subshell and would assert nothing.
 _QC_ARGV="$TMP/qc-curl-argv.txt"

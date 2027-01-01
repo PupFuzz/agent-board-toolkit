@@ -571,10 +571,11 @@ _kb_resolve_env() {
     KB_TOKEN_FILE=""; KB_BOARD_ENV=""
     [[ -r "$board_env" ]] || return 2
     local host_env="${KANBAN_HOST_ENV:-$HOME/.kanban-host.env}"
-    # Snapshot the AMBIENT values, then clear them so the two sources below reveal only what
-    # THEY set. Both are restored before every return: sourcing mutates the caller's shell, so
-    # without this a second kb_resolve_env call in one shell would read the FIRST board's
-    # values as its ambient tier and hand board B board A's token. Clearing without snapshotting
+    # Snapshot the AMBIENT values, and clear each before the source that may set it (KBCARD_API
+    # only before the board file), so that a source reveals only what IT set. The token file is
+    # restored before every return: sourcing mutates the caller's shell, so without this a second
+    # kb_resolve_env call in one shell would read the FIRST board's values as its ambient tier and
+    # hand board B board A's token. Clearing without snapshotting
     # would be worse than the leak — it would silently delete the documented ambient tier.
     local amb_api="${KBCARD_API:-}" amb_tok="${KBCARD_TOKEN_FILE:-}"
     unset KBCARD_TOKEN_FILE
@@ -606,7 +607,8 @@ _kb_resolve_env() {
         echo "$(_kb_prog): ⚠ ignoring the inherited KB_BOARD_ID=$_KB_INHERITED_BOARD_ID — the board is the one $board_env declares (KB_BOARD_ID=${KB_BOARD_ID:-<none>}); choose a board with --board <name>, never by exporting KB_BOARD_ID" >&2
     fi
     local board_api="${KBCARD_API:-}" cfg_tok="${KBCARD_TOKEN_FILE:-}"   # cfg_tok: board's, else host's
-    # Restore both before any return — never leave a caller's env mangled.
+    # Before any return: the caller's own token file comes back. KBCARD_API does not — it is left
+    # exported at the base in effect, which is the host env's when the caller had set none.
     export KBCARD_API="$eff_api"
     KBCARD_TOKEN_FILE="$amb_tok"
     if [[ -n "$board_api" ]]; then
@@ -1176,10 +1178,10 @@ kb_require_positional() {
 # operator declares; a single trailing dot (the absolute/FQDN form) is stripped, because
 # it names the same host to DNS and to curl.
 #
-# IT DOES NOT CASE-FOLD, and both callers compare its result literally. DNS names are
+# IT DOES NOT CASE-FOLD, and the callers that compare its result do so literally. DNS names are
 # case-insensitive, so `https://Kanban.Example/` against KANBAN_EXPECTED_HOST=kanban.example
 # is a FALSE REFUSAL. That is deliberate rather than overlooked, and the constraint is the
-# VENDORED MIRROR, not the two lib callers — those both read their host from this one
+# VENDORED MIRROR, not the two host guards in this lib — those both read their host from this one
 # function, so they cannot disagree about a string whatever it does. `host_ok` in
 # bin/promote-released-cards is the copy that must not source this lib, so a fold here that
 # is not also made there splits one guard into two policies, and the case matrix in
@@ -1194,12 +1196,12 @@ kb_require_positional() {
 # discarded the fragment and sent the bearer token to evil.example. A guard that parses a
 # URL differently from the client that fetches it is an exfiltration primitive, not a guard.
 #
-# IT IS ONE FUNCTION BECAUSE THERE ARE TWO CALLERS AND THE MATRIX ABOVE IS THE COST OF
+# IT IS ONE FUNCTION BECAUSE IT HAS SEVERAL CALLERS AND THE MATRIX ABOVE IS THE COST OF
 # GETTING IT WRONG (canon #5). kb_require_https_host guards a PR-editable committed
 # api_base; kb_require_known_api_host guards the operator's own resolved KBCARD_API. Two
 # policies, two schemes admitted — but exactly ONE answer to "what host is this".
-# kb_redact_url_userinfo below is the third reader of that boundary and takes it from the
-# same prose, for the same reason — see its own ⛔ note.
+# kb_redact_url_userinfo below reads that boundary too and takes it from the same
+# prose, for the same reason — see its own ⛔ note.
 #
 # The scheme is stripped only when the string actually starts with one: `${u#*://}` alone
 # would match the FIRST `://` anywhere, so a schemeless `host/p?x://y` would parse as `y`.
@@ -2204,8 +2206,9 @@ kb_owner_claim() {
             KB_OWNER_NOTE="$(printf '%s\n' "${notes[@]}")"; return 0 ;;
     esac
     # `me` is a jq-validated positive integer, so splicing it into the predicate is safe. stderr is
-    # captured WITH stdout: on rc 0 / 1 kb_confirm_card says nothing on stderr and its stdout is the
-    # witness; on rc 3 what it said is the only account of why nothing was measured.
+    # captured WITH stdout: on rc 0 / 1 kb_confirm_card says nothing on stderr (but for the
+    # request line of KBCARD_DEBUG=1) and its stdout is the witness; on rc 3 what it said is the
+    # only account of why nothing was measured.
     kb_xtrace_off _kbx; got="$(kb_confirm_card "$task" ".card.assigned_user_id == $me" 2>&1)" || crc=$?; kb_xtrace_restore _kbx
     case "$crc" in
         0) notes+=("$(_kb_prog): owner assigned: $label → $who — read back") ;;
@@ -2356,8 +2359,7 @@ _kb_dedup_pages() {
 # read is over the board's MATCHING cards rather than all of them. Nothing else changes: same
 # paging, same dedup, same rcs, same census. The term goes AFTER the walk's own `id<C` token, so
 # an unbalanced quote in it cannot swallow that token. Omitted or empty rebuilds the historic
-# page-1 URL byte for byte, which is what leaves the whole-board calls — eight of the nine in
-# bin/ — untouched.
+# page-1 URL byte for byte, which is what leaves the whole-board calls in bin/ untouched.
 #   * The term is percent-encoded as ONE value (jq's @uri), so a space, `&` or `#` in it adds no
 #     query parameter and retargets nothing. A caller's own `board_id=` token does not REPLACE
 #     this function's: each structured token adds its own constraint, so the two are ANDed (read
