@@ -8,6 +8,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
+- **card#16347** (#PRNUM) — **The test that keeps the board token out of `bash -x` and `bash -v` output now fails when a tool stops too early or never switches its trace back on.** Some of its checks passed on text that an earlier run, or the tool's own source, had left in the output. Only tests changed; nothing changes for users. **[vendor]** nothing to do.
 - **card#16315** (#596) — **The comments of `kbcard` below its help text now say what the code does not show, without its history.** They are half as long as before. Nothing changes for users: no command, message, exit code or help text is different. **[vendor]** nothing to do.
 - **card#16315** (#595) — **Inside `kbcard`, the long `patch` and `reorder` commands are now lists of short, named steps, and one shared step each reads a whole board and a single card.** Nothing changes for users: the commands, messages, exit codes and requests are the same. The one exception: when the error output is closed or full, some calls that send no request now exit with the documented code instead of `1`. **[vendor]** nothing to do.
 - **card#16315** (#594) — **The comments of the tools now say what is true of the code today.** In `next-dl` and `gh-code-search` they explain the code without its history, and in 20 other files false sentences are corrected. Nothing changes for users: no command, message, exit code or help text is different. **Upgrade:** none.
