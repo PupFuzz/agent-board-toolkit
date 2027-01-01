@@ -3350,6 +3350,7 @@ _kbc_tags_missing() {
 # refuses on both in its own words. Re-deriving either here would need reads this verb does not
 # take and would put a second copy of the board's stage rules in a client — the divergence this
 # card exists to prevent one layer up.
+
 # _kbc_reorder_anchor_offline <anchor-id> <ids-csv> <as-typed> <flag>: rc 1, with the diagnostic,
 # when the anchor is itself one of the cards being moved. The CALLER owns the exit status.
 #
@@ -3369,33 +3370,17 @@ _kbc_reorder_anchor_offline() {
     esac
 }
 
-cmd_reorder() {
-    local ids_raw="" placement="" before_ref="" after_ref=""
-    local task_ref="" up="" down="" push="" within_tag=""
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --ids)         kb_require_value "$1" "${2:-}" || return 2; ids_raw="$2"; shift 2 ;;
-            --placement)   kb_require_value "$1" "${2:-}" || return 2; placement="$2"; shift 2 ;;
-            --before-task) kb_require_value "$1" "${2:-}" || return 2; before_ref="$2"; shift 2 ;;
-            --after-task)  kb_require_value "$1" "${2:-}" || return 2; after_ref="$2"; shift 2 ;;
-            --task)        kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
-            --up)          kb_require_value "$1" "${2:-}" || return 2; up="$2"; shift 2 ;;
-            --down)        kb_require_value "$1" "${2:-}" || return 2; down="$2"; shift 2 ;;
-            --within-tag)  kb_require_value "$1" "${2:-}" || return 2; within_tag="$2"; shift 2 ;;
-            --push)        push=1; shift ;;
-            *) _kbc_unknown_arg reorder "$1"; return 2 ;;
-        esac
-    done
-    [[ -n "$ids_raw" || -n "$task_ref" ]] || {
-        echo "kbcard: reorder requires --ids \"<card-number>[,<card-number>...]\" — the cards to rank, in the order they should end up in — or --task <card-number> with --up N / --down N / --push to move ONE card relative to where it is" >&2
-        return 2
-    }
+# What follows is cmd_reorder in steps. They read its locals by name and take no arguments, except
+# _kbc_reorder_within; a step that sets one of them says so. A step is called with `|| return $?`,
+# which turns errexit off inside it, so each command there that can fail returns its own rc.
 
-    # EXACTLY ONE PLACEMENT, decided before anything is resolved or sent. --placement,
-    # --before-task, --after-task, --up, --down and --push are each a different way to say WHERE
-    # the card(s) land, so a call naming two states two different positions and a call naming none
-    # states no position at all — neither is a request this tool can complete, and relaying either
-    # to the server would spend a round trip to be told what is already knowable from argv.
+# _kbc_reorder_check_placement: rc 2 unless the call names exactly one placement, and a valid one.
+# EXACTLY ONE PLACEMENT, decided before anything is resolved or sent. --placement,
+# --before-task, --after-task, --up, --down and --push are each a different way to say WHERE
+# the card(s) land, so a call naming two states two different positions and a call naming none
+# states no position at all — neither is a request this tool can complete, and relaying either
+# to the server would spend a round trip to be told what is already knowable from argv.
+_kbc_reorder_check_placement() {
     local given="" n_given=0
     [[ -n "$placement" ]]  && { given="$given --placement";   n_given=$((n_given + 1)); }
     [[ -n "$before_ref" ]] && { given="$given --before-task"; n_given=$((n_given + 1)); }
@@ -3415,16 +3400,18 @@ cmd_reorder() {
         echo "kbcard: reorder --placement takes top or bottom, got '$placement' — to land the block against a particular card use --before-task/--after-task <card-number>" >&2
         return 2
     fi
+}
 
-    # THE TWO FAMILIES TAKE DIFFERENT SUBJECTS. The anchor forms place a BLOCK (--ids); the
-    # relative forms move ONE card from where it is now (--task) — the board's `steps` refuses
-    # more than one id, and a block has no single "where it is now" to count places from.
-    local relative="" rel_flag=""
+# _kbc_reorder_check_subject: rc 2 when the placement is given the other family's subject or scope.
+# Sets rel_flag to the relative flag given, or leaves it empty.
+# THE TWO FAMILIES TAKE DIFFERENT SUBJECTS. The anchor forms place a BLOCK (--ids); the
+# relative forms move ONE card from where it is now (--task) — the board's `steps` refuses
+# more than one id, and a block has no single "where it is now" to count places from.
+_kbc_reorder_check_subject() {
     [[ -n "$up" ]]   && rel_flag="--up"
     [[ -n "$down" ]] && rel_flag="--down"
     [[ -n "$push" ]] && rel_flag="--push"
-    [[ -n "$rel_flag" ]] && relative=1
-    if [[ -n "$relative" ]]; then
+    if [[ -n "$rel_flag" ]]; then
         if [[ -n "$ids_raw" ]]; then
             echo "kbcard: reorder $rel_flag moves ONE card and takes --task <card-number>, not --ids — to rank a block use --ids with --placement/--before-task/--after-task. Nothing was sent" >&2
             return 2
@@ -3439,36 +3426,37 @@ cmd_reorder() {
             return 2
         fi
     fi
+}
 
-    # --within-tag T becomes the board's `within: tags:"T"` — the search grammar's quoted tag
-    # token, which has no escape for a `"`. A tag carrying one cannot be spelled as a scope at all,
-    # so it is refused here rather than sent as a filter that means something else. ⛔ CHECKED
-    # BEFORE the --up 0 / --down 0 no-op below is reached: a malformed scope is a caller mistake
-    # about WHAT is being asked, independent of whether the count asked for happens to be zero, so
-    # `--up 0 --within-tag 'a"b'` is rc 2 (nothing sent), never rc 0 (a no-op that quietly accepted
-    # an unspellable scope).
+# _kbc_reorder_within <tag>: the `within` scope for the request on stdout, nothing without a tag.
+# --within-tag T becomes the board's `within: tags:"T"` — the search grammar's quoted tag
+# token, which has no escape for a `"`. A tag carrying one cannot be spelled as a scope at all,
+# so it is refused here rather than sent as a filter that means something else. ⛔ CHECKED
+# BEFORE the --up 0 / --down 0 no-op of _kbc_reorder_read_steps is reached: a malformed scope is a caller mistake
+# about WHAT is being asked, independent of whether the count asked for happens to be zero, so
+# `--up 0 --within-tag 'a"b'` is rc 2 (nothing sent), never rc 0 (a no-op that quietly accepted
+# an unspellable scope).
+_kbc_reorder_within() {
     local within=""
-    if [[ -n "$within_tag" ]]; then
-        if [[ "$within_tag" == *'"'* ]]; then
-            echo "kbcard: reorder --within-tag '$within_tag' contains a double quote, which the board's tags:\"…\" filter cannot carry. Nothing was sent" >&2
+    if [[ -n "$1" ]]; then
+        if [[ "$1" == *'"'* ]]; then
+            echo "kbcard: reorder --within-tag '$1' contains a double quote, which the board's tags:\"…\" filter cannot carry. Nothing was sent" >&2
             return 2
         fi
-        within="tags:\"$within_tag\""
+        within="tags:\"$1\""
     fi
+    printf '%s' "$within"
+}
 
-    # A relative form has no list: its one card is --task, read before the zero-step no-op below
-    # can answer for a call that names no card.
-    local ids_csv=""
-    if [[ -n "$relative" ]]; then
-        ids_csv="$(resolve_task "$task_ref")" || return 2
-    fi
-
-    # --up/--down N: a count of places, so a non-negative decimal integer and nothing else. A sign
-    # is refused rather than read — `--up -2` would otherwise mean "down 2" under a flag that says
-    # up. Nine digits is past any column's length (the board clamps at the edge anyway); the cap
-    # keeps the value an integer jq and the board both hold exactly. kb_ere_match, not a bare
-    # `=~`: a bracket range outside the C locale is not ASCII digits on every seat.
-    local steps="" n_raw="${up:-$down}"
+# _kbc_reorder_read_steps: sets steps from --up / --down, negative for up. A count of 0 places sets
+# it to 0 and says that nothing was sent; the caller stops there.
+# --up/--down N: a count of places, so a non-negative decimal integer and nothing else. A sign
+# is refused rather than read — `--up -2` would otherwise mean "down 2" under a flag that says
+# up. Nine digits is past any column's length (the board clamps at the edge anyway); the cap
+# keeps the value an integer jq and the board both hold exactly. kb_ere_match, not a bare
+# `=~`: a bracket range outside the C locale is not ASCII digits on every seat.
+_kbc_reorder_read_steps() {
+    local n_raw="${up:-$down}"
     if [[ -n "$up" || -n "$down" ]]; then
         if ! kb_ere_match "$n_raw" '^[0-9]+$'; then
             echo "kbcard: reorder $rel_flag takes a number of places (0 or more, digits only), got '$n_raw'. Nothing was sent" >&2
@@ -3490,16 +3478,20 @@ cmd_reorder() {
         fi
         if [[ -z "$n_raw" ]]; then
             echo "kbcard: reorder: $rel_flag 0 moves card '$task_ref' by 0 places — nothing to do, so nothing was sent." >&2
+            steps=0
             return 0
         fi
         if [[ -n "$up" ]]; then steps="-$n_raw"; else steps="$n_raw"; fi
     fi
+}
 
-    # A blank member ("5,,6") is refused like any other that is not a card number, never dropped:
-    # it is a mistake about WHICH cards are being ranked, and dropping it lands a DIFFERENT order
-    # at rc 0. A relative form has its card already, and the loop is skipped.
+# _kbc_reorder_read_ids: sets ids_csv from --ids.
+# A blank member ("5,,6") is refused like any other that is not a card number, never dropped:
+# it is a mistake about WHICH cards are being ranked, and dropping it lands a DIFFERENT order
+# at rc 0.
+_kbc_reorder_read_ids() {
     local rest="$ids_raw" id
-    while [[ -z "$relative" ]]; do
+    while :; do
         id="$(resolve_task "${rest%%,*}")" || return 2
         case ",$ids_csv," in
             *",$id,"*)
@@ -3510,75 +3502,68 @@ cmd_reorder() {
         [[ "$rest" == *,* ]] || break
         rest="${rest#*,}"
     done
+}
 
-    # --push IS placement top among its scope's cards, so it is sent as exactly that and ruled on
-    # by the same gates below; it is its own flag because it names ONE card (--task) and takes a
-    # scope. --up/--down are the board's `steps`, negative up.
+# _kbc_reorder_build_body: sets body to the request, anchor to the card of --before-task /
+# --after-task, and placement to top for --push.
+# --push IS placement top among its scope's cards, so it is sent as exactly that and ruled on
+# by the same gates below; it is its own flag because it names ONE card (--task) and takes a
+# scope. --up/--down are the board's `steps`, negative up.
+_kbc_reorder_build_body() {
     [[ -n "$push" ]] && placement="top"
-    local body anchor=""
     if [[ -n "$steps" ]]; then
         body="$(jq -n --arg ids "$ids_csv" --argjson s "$steps" --arg w "$within" \
-            '{ids: $ids, steps: $s} + (if $w == "" then {} else {within: $w} end)')"
+            '{ids: $ids, steps: $s} + (if $w == "" then {} else {within: $w} end)')" || return $?
     elif [[ -n "$placement" ]]; then
         body="$(jq -n --arg ids "$ids_csv" --arg p "$placement" --arg w "$within" \
-            '{ids: $ids, placement: $p} + (if $w == "" then {} else {within: $w} end)')"
+            '{ids: $ids, placement: $p} + (if $w == "" then {} else {within: $w} end)')" || return $?
     elif [[ -n "$before_ref" ]]; then
         anchor="$(resolve_task "$before_ref")" || return 2
         _kbc_reorder_anchor_offline "$anchor" "$ids_csv" "$before_ref" --before-task || return 2
-        body="$(jq -n --arg ids "$ids_csv" --argjson a "$anchor" '{ids: $ids, before_task_id: $a}')"
+        body="$(jq -n --arg ids "$ids_csv" --argjson a "$anchor" '{ids: $ids, before_task_id: $a}')" || return $?
     else
         anchor="$(resolve_task "$after_ref")" || return 2
         _kbc_reorder_anchor_offline "$anchor" "$ids_csv" "$after_ref" --after-task || return 2
-        body="$(jq -n --arg ids "$ids_csv" --argjson a "$anchor" '{ids: $ids, after_task_id: $a}')"
+        body="$(jq -n --arg ids "$ids_csv" --argjson a "$anchor" '{ids: $ids, after_task_id: $a}')" || return $?
     fi
+}
 
-    local resp ranked meta
-    resp="$(_kbc_write reorder "on ids $ids_csv" "" kb_api PUT "/tasks/reorder.json" "$body")" || return $?
-    # `select(type == "array")` on the near side of any default, per the rule the tag read
-    # learned the hard way: a `.data` that is not a list must reach the UNVERIFIED arm, not be
-    # folded into an empty one that reads as "the server ranked nothing".
-    ranked="$(kb_parse_resp "$resp" -c '.data | select(type == "array") | map({id, name, workflow_stage_id, swimlane_id, position})')"
-    [[ -n "$ranked" ]] || _kbc_unverified reorder "on ids $ids_csv" "The PUT answered 2xx and no ranked-card list could be read out of its body, so where those cards now sit is UNMEASURED." || return $?
-    meta="$(kb_parse_resp "$resp" -c '.meta | select(type == "object")')"
-    [[ -n "$meta" ]] || _kbc_unverified reorder "on ids $ids_csv" "The PUT answered 2xx with a ranked-card list and no meta block, so the ACHIEVED placement — which card the block landed between — is UNMEASURED." || return $?
-
-    # Bare jq from here: both values came through the tolerant parse and a non-empty guard.
-    #
-    # GATE 1 — a CONSISTENCY check on WHICH cards came back, and it is deliberately not offered
-    # as evidence of the achieved order. The board builds the returned collection as
-    # `collect($orderedIds)->map(…)`, straight from the request's own ordered id list, so this
-    # echo AGREES WITH THE REQUEST BY CONSTRUCTION: it can only disagree on a server that has
-    # already gone wrong about something much larger than ordering. That is worth catching and
-    # is not worth calling a read-back. GATE 2 below is the one that measures.
+# Gate 1: a CONSISTENCY check on WHICH cards came back, and it is deliberately not offered
+# as evidence of the achieved order. The board builds the returned collection as
+# `collect($orderedIds)->map(…)`, straight from the request's own ordered id list, so this
+# echo AGREES WITH THE REQUEST BY CONSTRUCTION: it can only disagree on a server that has
+# already gone wrong about something much larger than ordering. That is worth catching and
+# is not worth calling a read-back. Gate 2 is the one that measures.
+_kbc_reorder_gate_cards() {
     local got_ids
-    got_ids="$(jq -r '[.[].id] | join(",")' <<<"$ranked")"
+    got_ids="$(jq -r '[.[].id] | join(",")' <<<"$ranked")" || return $?
     if [[ "$got_ids" != "$ids_csv" ]]; then
         echo "kbcard: reorder on ids $ids_csv: HARD FAILURE — the PUT answered 2xx and the cards the board returned, in the order it returned them, are '$got_ids'. The status is not the rank; the read-back is. The write DID go out, so the column may have been ranked some other way — re-read it before re-issuing." >&2
         return 1
     fi
+}
 
-    # ⭐ GATE 2 — THE ONLY GATE THAT MEASURES THE ORDER INSIDE THE BLOCK, and the reason
-    # GATE 1 and GATE 3 cannot. `--ids` states a TARGET ORDER; gate 1 restates the request (above) and
-    # gate 3 rules on where the block landed AS A WHOLE (the brackets). Neither says anything
-    # about the order of the cards WITHIN it. `position` is the one value in this response that
-    # the request never supplied at any point — it is computed from the column's live coordinates
-    # and written — so it is the only field here that CAN contradict what was asked, which makes
-    # it the only field worth calling a read-back. Printing it and not comparing it was the
-    # defect: a response that is the request's own id list plus a correct meta block, with the
-    # positions descending or absent, is exactly the echo this verb exists to refuse, and it
-    # passed at rc 0 under a success line that said "read back from the board".
-    #
-    # THE TWO OUTCOMES ARE DIFFERENT ANSWERS AND TAKE DIFFERENT rcs. Positions that ARE numbers
-    # and are not strictly increasing is a MEASUREMENT that the rank is wrong (rc 1). A row with
-    # no numeric position is not a wrong ordering — it is no ordering that can be READ, which is
-    # the rc 3 case by this file's own ladder, and folding it into rc 1 would assert an ordering
-    # nobody measured. Ties count as not-increasing: two cards on one coordinate leave the order
-    # between them to be broken by something this response does not carry.
+# Gate 2: THE ONLY GATE THAT MEASURES THE ORDER INSIDE THE BLOCK. `--ids` states a TARGET ORDER;
+# gate 1 restates the request and gate 3 rules on where the block landed AS A WHOLE, so neither
+# says anything about the order of the cards WITHIN it. `position` is the one value in this
+# response that the request never supplied at any point — it is computed from the column's live
+# coordinates and written — so it is the only field here that CAN contradict what was asked, which
+# makes it the only field worth calling a read-back. A response that is the request's own id list
+# plus a correct meta block, with the positions descending or absent, is exactly the echo this verb
+# exists to refuse.
+#
+# THE TWO OUTCOMES ARE DIFFERENT ANSWERS AND TAKE DIFFERENT rcs. Positions that ARE numbers
+# and are not strictly increasing is a MEASUREMENT that the rank is wrong (rc 1). A row with
+# no numeric position is not a wrong ordering — it is no ordering that can be READ, which is
+# the rc 3 case by this file's own ladder, and folding it into rc 1 would assert an ordering
+# nobody measured. Ties count as not-increasing: two cards on one coordinate leave the order
+# between them to be broken by something this response does not carry.
+_kbc_reorder_gate_order() {
     local pos_verdict
     pos_verdict="$(jq -r '[.[].position] as $p
         | if ([$p[] | select(type != "number")] | length) > 0 then "not-numeric"
           elif $p != ($p | sort) or (($p | unique | length) != ($p | length)) then "not-ascending"
-          else "ok" end' <<<"$ranked")"
+          else "ok" end' <<<"$ranked")" || return $?
     case "$pos_verdict" in
         ok) ;;
         not-numeric)
@@ -3587,21 +3572,17 @@ cmd_reorder() {
             echo "kbcard: reorder on ids $ids_csv: HARD FAILURE — the PUT answered 2xx and the positions the board wrote are not strictly increasing in the order it returned them (got $(jq -c '[.[].position]' <<<"$ranked")), so the block is NOT ranked in the order --ids asked for. The status is not the rank; the read-back is. The cards WERE ranked — just not in that order — so re-read the column before re-issuing." >&2
             return 1 ;;
     esac
+}
 
-    # GATE 3 — where the block landed AS A WHOLE, against the untouched cards bracketing it.
-    # ⚠ card#10922 review round 3 (MINOR M2): THE TWO SKIPPED CASES DO NOT SKIP FOR THE SAME
-    # REASON OR LAND ON THE SAME RULING, and the comment here used to blur them together.
-    #   --up / --down (steps is set, scoped or not) name no target neighbour to compare a bracket
-    #     against at all — GATE 3 is skipped and GATE 4 below rules on `meta.moved`/`meta.clamped`
-    #     instead, which --push never sends.
-    #   A SCOPED --push (within is set, steps is NOT) has out-of-scope cards that may legitimately
-    #     sit above its first in-scope card, so `before_task_id` can name one with nothing to
-    #     compare it to — GATE 3 is skipped, but there is no GATE 4 ruling to swap it for either:
-    #     the bracket is merely REPORTED (the `--push`-scoped stderr line below), never compared.
-    #   AN UNSCOPED --push (steps and within both empty) is NOT skipped — `[[ -z "$steps" &&
-    #     -z "$within" ]]` is true for it too, so it is held to the top bracket exactly like
-    #     `--placement top`, and the test suite's "a card left above it IS a HARD FAILURE" leg is
-    #     this gate firing on a push, not an anchor form.
+# Gate 3: where the block landed AS A WHOLE, against the untouched cards bracketing it. Two forms
+# are not ruled on here, for two reasons:
+#   --up / --down (steps is set, scoped or not) name no target neighbour to compare a bracket to.
+#     _kbc_reorder_gate_moved rules on them instead, by meta.moved / meta.clamped.
+#   A SCOPED --push (within is set, steps is not) can have out-of-scope cards above its first
+#     in-scope card, so `before_task_id` may name one with nothing to compare it to, and the board
+#     sends a --push no meta.moved: the bracket is only REPORTED (_kbc_reorder_report).
+# An UNSCOPED --push (both empty) IS ruled on: it is held to the top bracket, like --placement top.
+_kbc_reorder_gate_bracket() {
     local want_side="" want_val="" got_val=""
     if [[ -z "$steps" && -z "$within" ]]; then
         case "${placement:-anchor}" in
@@ -3610,48 +3591,56 @@ cmd_reorder() {
             *)      if [[ -n "$before_ref" ]]; then want_side="after_task_id"; else want_side="before_task_id"; fi
                     want_val="$anchor" ;;
         esac
-        got_val="$(jq -r --arg k "$want_side" '.[$k] // "null"' <<<"$meta")"
+        got_val="$(jq -r --arg k "$want_side" '.[$k] // "null"' <<<"$meta")" || return $?
     fi
     if [[ -n "$want_side" && "$got_val" != "$want_val" ]]; then
         echo "kbcard: reorder on ids $ids_csv: HARD FAILURE — the PUT answered 2xx and the board reports the block landed with $want_side=$got_val, where this call asked for $want_side=$want_val. The status is not the placement; the read-back is. The cards WERE ranked — they are just not where this call asked — so re-read the column before re-issuing. The board's own meta: $meta" >&2
         return 1
     fi
+}
 
-    # GATE 4 — a RELATIVE move, ruled on the `meta.moved` / `meta.clamped` the board answers a
-    # `steps` request with (signed like `steps`). They are the only record of how far the card
-    # went: absent or not an integer/boolean is rc 3, and a displacement in the wrong direction or
-    # past the one asked for is a measurement that the card did NOT move as asked — rc 1. A clamp
-    # is not a failure: the board lands the card at the edge of its scope and says so, and so does
-    # this line (rc 0).
-    #
-    # ⭐ THE FOURTH BRANCH IS NOT A MEASUREMENT OF THE MOVE — IT IS AN INVARIANT OF THE REPLY
-    # ITSELF. `BoardPositionService::resolveRelative` sets `clamped = (moved != steps)` — it is
-    # the ONE place that value is computed, so any reply where that equation does not hold is one
-    # the board's own code cannot produce. That is not "the card moved wrong" (rc 1, a claim
-    # about the WRITE); it is "this reply cannot be trusted to say what the write did" (rc 3,
-    # UNVERIFIED), because whichever half is wrong — clamped or moved — is not knowable from here.
-    # Checked AFTER overrun, not before: overrun is a stronger, more specific claim (the board
-    # reported a displacement outside what was asked at all), and a reply failing both is reported
-    # as the more specific failure rather than the generic self-contradiction.
-    if [[ -n "$steps" ]]; then
-        local rel_verdict
-        rel_verdict="$(jq -r --argjson s "$steps" '
+# Gate 4: a RELATIVE move, ruled on the `meta.moved` / `meta.clamped` the board answers a
+# `steps` request with (signed like `steps`). They are the only record of how far the card
+# went: absent or not an integer/boolean is rc 3, and a displacement in the wrong direction or
+# past the one asked for is a measurement that the card did NOT move as asked — rc 1. A clamp
+# is not a failure: the board lands the card at the edge of its scope and says so, and so does
+# this line (rc 0).
+#
+# ⭐ THE FOURTH BRANCH IS NOT A MEASUREMENT OF THE MOVE — IT IS AN INVARIANT OF THE REPLY
+# ITSELF. `BoardPositionService::resolveRelative` sets `clamped = (moved != steps)` — it is
+# the ONE place that value is computed, so any reply where that equation does not hold is one
+# the board's own code cannot produce. That is not "the card moved wrong" (rc 1, a claim
+# about the WRITE); it is "this reply cannot be trusted to say what the write did" (rc 3,
+# UNVERIFIED), because whichever half is wrong — clamped or moved — is not knowable from here.
+# Checked AFTER overrun, not before: overrun is a stronger, more specific claim (the board
+# reported a displacement outside what was asked at all), and a reply failing both is reported
+# as the more specific failure rather than the generic self-contradiction.
+_kbc_reorder_gate_moved() {
+    [[ -n "$steps" ]] || return 0
+    local rel_verdict
+    rel_verdict="$(jq -r --argjson s "$steps" '
             if (.moved | type) != "number" or (.clamped | type) != "boolean" then "unread"
             elif (.moved | . != floor) then "unread"
             elif ($s < 0 and (.moved > 0 or .moved < $s)) or ($s > 0 and (.moved < 0 or .moved > $s)) then "overrun"
             elif .clamped != (.moved != $s) then "contradiction"
-            else "ok" end' <<<"$meta")"
-        case "$rel_verdict" in
-            ok) ;;
-            unread)
-                _kbc_unverified reorder "on task $ids_csv" "The PUT answered 2xx and its meta carries no integer moved and boolean clamped (got $(jq -c '{moved, clamped}' <<<"$meta")), so how far the card moved is UNMEASURED." || return $? ;;
-            contradiction)
-                _kbc_unverified reorder "on task $ids_csv" "The PUT answered 2xx and its meta is self-contradictory: clamped=$(jq -r '.clamped' <<<"$meta") but moved=$(jq -r '.moved' <<<"$meta") against steps=$steps, and the board's own rule is clamped = (moved != steps) — this reply is one BoardPositionService::resolveRelative cannot produce, so how far the card moved is UNMEASURED." || return $? ;;
-            overrun)
-                echo "kbcard: reorder $rel_flag on task $ids_csv: HARD FAILURE — the PUT answered 2xx and the board reports moved=$(jq -r '.moved' <<<"$meta"), where this call asked for steps=$steps (at most that many places, in that direction). The status is not the move; the read-back is. Re-read the column before re-issuing. The board's own meta: $meta" >&2
-                return 1 ;;
-        esac
-        local dir="down" edge="last" n_asked="$steps" n_moved scope="its column"
+            else "ok" end' <<<"$meta")" || return $?
+    case "$rel_verdict" in
+        ok) ;;
+        unread)
+            _kbc_unverified reorder "on task $ids_csv" "The PUT answered 2xx and its meta carries no integer moved and boolean clamped (got $(jq -c '{moved, clamped}' <<<"$meta")), so how far the card moved is UNMEASURED." || return $? ;;
+        contradiction)
+            _kbc_unverified reorder "on task $ids_csv" "The PUT answered 2xx and its meta is self-contradictory: clamped=$(jq -r '.clamped' <<<"$meta") but moved=$(jq -r '.moved' <<<"$meta") against steps=$steps, and the board's own rule is clamped = (moved != steps) — this reply is one BoardPositionService::resolveRelative cannot produce, so how far the card moved is UNMEASURED." || return $? ;;
+        overrun)
+            echo "kbcard: reorder $rel_flag on task $ids_csv: HARD FAILURE — the PUT answered 2xx and the board reports moved=$(jq -r '.moved' <<<"$meta"), where this call asked for steps=$steps (at most that many places, in that direction). The status is not the move; the read-back is. Re-read the column before re-issuing. The board's own meta: $meta" >&2
+            return 1 ;;
+    esac
+}
+
+# _kbc_reorder_report: what the answer says happened, on stderr, once every gate has passed.
+_kbc_reorder_report() {
+    local n_moved=""
+    if [[ -n "$steps" ]]; then
+        local dir="down" edge="last" n_asked="$steps" scope="its column"
         [[ "$steps" == -* ]] && { dir="up"; edge="first"; n_asked="${steps#-}"; }
         n_moved="$(jq -r 'if .moved < 0 then -.moved else .moved end' <<<"$meta")"
         [[ -n "$within_tag" ]] && scope="the cards of its column tagged '$within_tag'"
@@ -3684,6 +3673,59 @@ cmd_reorder() {
     else
         echo "kbcard: reorder: $(jq 'length' <<<"$ranked") card(s) ranked in stage $(jq -r '.workflow_stage_id' <<<"$meta") — read back from the board's own returned collection, landing between card $(jq -r '.before_task_id // "none"' <<<"$meta") and card $(jq -r '.after_task_id // "none"' <<<"$meta")." >&2
     fi
+}
+
+cmd_reorder() {
+    local ids_raw="" placement="" before_ref="" after_ref=""
+    local task_ref="" up="" down="" push="" within_tag=""
+    # Set by the steps above.
+    local rel_flag="" within steps="" ids_csv="" body anchor="" resp ranked meta
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --ids)         kb_require_value "$1" "${2:-}" || return 2; ids_raw="$2"; shift 2 ;;
+            --placement)   kb_require_value "$1" "${2:-}" || return 2; placement="$2"; shift 2 ;;
+            --before-task) kb_require_value "$1" "${2:-}" || return 2; before_ref="$2"; shift 2 ;;
+            --after-task)  kb_require_value "$1" "${2:-}" || return 2; after_ref="$2"; shift 2 ;;
+            --task)        kb_require_value "$1" "${2:-}" || return 2; task_ref="$2"; shift 2 ;;
+            --up)          kb_require_value "$1" "${2:-}" || return 2; up="$2"; shift 2 ;;
+            --down)        kb_require_value "$1" "${2:-}" || return 2; down="$2"; shift 2 ;;
+            --within-tag)  kb_require_value "$1" "${2:-}" || return 2; within_tag="$2"; shift 2 ;;
+            --push)        push=1; shift ;;
+            *) _kbc_unknown_arg reorder "$1"; return 2 ;;
+        esac
+    done
+    [[ -n "$ids_raw" || -n "$task_ref" ]] || {
+        echo "kbcard: reorder requires --ids \"<card-number>[,<card-number>...]\" — the cards to rank, in the order they should end up in — or --task <card-number> with --up N / --down N / --push to move ONE card relative to where it is" >&2
+        return 2
+    }
+
+    _kbc_reorder_check_placement || return $?
+    _kbc_reorder_check_subject || return $?
+    within="$(_kbc_reorder_within "$within_tag")" || return $?
+    # A relative form has no list: its one card is --task, read before the zero-step no-op below
+    # can answer for a call that names no card.
+    if [[ -n "$rel_flag" ]]; then ids_csv="$(resolve_task "$task_ref")" || return 2; fi
+    _kbc_reorder_read_steps || return $?
+    [[ "$steps" != 0 ]] || return 0
+    if [[ -z "$rel_flag" ]]; then _kbc_reorder_read_ids || return $?; fi
+    _kbc_reorder_build_body || return $?
+
+    resp="$(_kbc_write reorder "on ids $ids_csv" "" kb_api PUT "/tasks/reorder.json" "$body")" || return $?
+    # `select(type == "array")` on the near side of any default, per the rule the tag read
+    # learned the hard way: a `.data` that is not a list must reach the UNVERIFIED arm, not be
+    # folded into an empty one that reads as "the server ranked nothing".
+    ranked="$(kb_parse_resp "$resp" -c '.data | select(type == "array") | map({id, name, workflow_stage_id, swimlane_id, position})')"
+    [[ -n "$ranked" ]] || _kbc_unverified reorder "on ids $ids_csv" "The PUT answered 2xx and no ranked-card list could be read out of its body, so where those cards now sit is UNMEASURED." || return $?
+    meta="$(kb_parse_resp "$resp" -c '.meta | select(type == "object")')"
+    [[ -n "$meta" ]] || _kbc_unverified reorder "on ids $ids_csv" "The PUT answered 2xx with a ranked-card list and no meta block, so the ACHIEVED placement — which card the block landed between — is UNMEASURED." || return $?
+
+    # Each gate rules on one thing the answer says; the first that fails ends the verb.
+    _kbc_reorder_gate_cards || return $?
+    _kbc_reorder_gate_order || return $?
+    _kbc_reorder_gate_bracket || return $?
+    _kbc_reorder_gate_moved || return $?
+    # A plain statement, not `|| return`: errexit stays on inside it.
+    _kbc_reorder_report
     # Assembled then `printf`-ed, the spelling every other verb here ends on — not a `jq` writing
     # straight to stdout. Two reasons, and neither is style: the write's own emission is then on
     # the same line-oriented idiom the rest of this file uses, and `readback-before-success
