@@ -157,25 +157,15 @@
 #
 # It reads only. No git command, no board API, no writes, one `gh api` call.
 set -euo pipefail
-# ⛔ FIRST STATEMENT AFTER `set`, AND THAT POSITION IS LOAD-BEARING. It needs nothing from the
-# lib, and every write in this file is below it — including the lib-missing refusal on the very
-# next lines, which a reader that has stopped reading turns into a signal death if the trap is
-# not yet in force. Measured on a lib-less vendored copy with the trap in its old position
-# (after the source), SIGPIPE at its DEFAULT — the rendering caveat at the top of this file
-# applies to the number, not to the finding:
-#     --help 2>&1 | head -n 0   rc 141, EMPTY stderr   (direct: rc 1, 178 bytes)
-# — verbatim the pre-fix failure, in the one state where the naming message matters most.
+# First statement after `set`, so that every write in this file is behind it, the missing-lib
+# refusal included. A reader that has gone then makes the write fail instead of killing this
+# script, which would lose the exit code and the refusal on stderr.
 trap '' PIPE
 
 # --- shared lib -------------------------------------------------------------
-# Sourced BEFORE the arg loop, matching every other lib-sourcing bin: a lib-less install then
-# reports the missing lib at rc 1 on EVERY invocation rather than answering the arg loop first.
-#
-# THE REFUSAL BELOW IS THE ONE WRITE THAT DOES NOT GO THROUGH `_put_err` (see the write rule
-# further down): it runs BEFORE that function exists, so it cannot, and it carries the tolerance
-# inline for exactly the reason `_put_err` does — with SIGPIPE neutralised an unwritable stderr
-# makes `printf` RETURN non-zero, and under `set -e` a bare write standing in front of `exit 1`
-# takes the rc with it.
+# Sourced before the arg loop, like in every other lib-sourcing bin: an install without the lib
+# then says so at rc 1 on every invocation, `--help` included. This refusal is the one write that
+# cannot use `_put_err`, which is not defined yet, so it carries the same tolerance inline.
 KB_LIB="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/_kb-board-lib.sh"
 [ -r "$KB_LIB" ] || { printf '%s\n' "$(basename "${BASH_SOURCE[0]}"): shared lib _kb-board-lib.sh not found next to this script — reinstall per INSTALL.md §3 (symlink all of bin/), or vendor _kb-board-lib.sh alongside this tool." >&2 2>/dev/null || true; exit 1; }
 # shellcheck source=bin/_kb-board-lib.sh
@@ -183,55 +173,15 @@ source "$KB_LIB"
 KB_PROG="gh-code-search"
 
 # --- the write rule ---------------------------------------------------------
-# ⛔ SIGPIPE IS NEUTRALISED (at the top of the file), AND EVERY BYTE THIS TOOL EMITS GOES THROUGH
-# ONE OF THESE TWO FUNCTIONS, AS A STRING THAT IS ALREADY COMPLETE. The contract is carried by
-# the EXIT CODE and by the stderr refusal — never by the shape of stdout — and this file's own
-# header invites the invocation that used to destroy both. Measured on a flagged 30-item page
-# before this change, on a host with SIGPIPE at its DEFAULT — `141` is that host's rendering of
-# a killed writer and nothing here may be asserted against it (see the caveat at the top of this
-# file); the STDERR column is what generalises, and it is the half that carries the contract:
-#     direct        rc=3    31 stdout lines, 679 bytes of stderr
-#     | head -1     rc=141  0 bytes of stderr
-#     | head -n 0   rc=141  0 bytes of stderr — in EVERY verdict state, `--help` included
-# `set -euo pipefail` plus a stdout write that ran BEFORE the verdict-carrying `exit` meant the
-# CONSUMER killed the script mid-emit: the tool whose whole job is to refuse a zero that reads
-# as an answer handed back a signal death that reads as nothing at all. A guard that loses its
-# own signal is worse than no guard, because it looks like it worked.
+# Apart from the missing-lib refusal above, every byte goes out through one of these two functions,
+# as a string that is already complete: build it in a `$( … )` first, never pipe into stdout.
+# The verdict is the exit code, so a failed write must not change it: untolerated, `set -e` would
+# end the run at rc 1, which means ERROR here.
 #
-# TWO properties carry it, and BOTH are needed — each is watched to fail on its own in
-# tests/gh-code-search-selftest.sh:
-#   1. `trap '' PIPE` — a closed reader makes a write RETURN EPIPE instead of killing the
-#      process. Set as the FIRST statement after `set -euo pipefail`, so every write in the
-#      file is behind it — the lib-missing refusal and `--help | head -1` included. It was
-#      once set here instead, which left the lib-missing refusal in front of it: on a lib-less
-#      vendored copy `--help 2>&1 | head -n 0` answered rc 141 (default-disposition rendering)
-#      with an empty stderr — the empty stderr is the finding, the number is the host.
-#   2. ONE write per stream, of an ALREADY-BUILT string, whose failure is tolerated — there is
-#      nothing left to lose by the time it is attempted. Building first is what removes the
-#      `… | jq` stdout pipelines whose SIGPIPE was the actual killer; without the tolerance,
-#      ignoring the signal only converts the kill into a `set -e` death at rc 1, which is worse
-#      (rc 1 is a VERDICT here — it would report ERROR for a search that ran fine).
-#      ⚠ THE TOLERANCE IS UNTARGETED, AND THAT BOUNDS WHAT (2) SAVES. `2>/dev/null || true`
-#      swallows EVERY write error, not just EPIPE, because bash cannot tell them apart at
-#      `printf`'s return — and the narrower alternatives (checking the return, letting the
-#      write fail) each reopen the hole above. "There is nothing left to lose" is therefore
-#      true of the VERDICT, which rides the exit code and cannot be lost to a write at all,
-#      and FALSE of the COMPLETE/PARTIAL payload, which is only on stdout: with stdout on a
-#      full filesystem this tool exits 0 having emitted nothing and said nothing (measured —
-#      `> /dev/full` in COMPLETE state gives rc 0, empty stdout, empty stderr). A caller that
-#      needs the payload must check the payload; the rc answers only whether the SEARCH could
-#      be stood behind. Accepted on the record, not overlooked: the failing-write state is
-#      strictly rarer than the truncating-reader state this file exists for, and the fix for
-#      it would reinstate that one.
-# Nothing else in this file may write to stdout or stderr directly, with ONE exception that
-# cannot be otherwise — the lib-missing refusal above, which runs before these functions are
-# defined and carries the same tolerance inline. A second writer is a second place for the
-# verdict to be lost, which is how the first one got there.
+# The tolerance covers every write error, because bash cannot tell a closed reader from a full
+# disk. With stdout on a full disk a COMPLETE run therefore loses its result at rc 0, silently.
 #
-# stderr is also emitted BEFORE stdout in every state, and that is a PRESENTATION choice, not a
-# third safety property — it is stated as such because it cannot be watched to fail: with (1) and
-# (2) in place the order no longer affects survival. The qualifier reading before the data it
-# qualifies is the whole of its value ("the item(s) below…").
+# Callers write stderr before stdout, so that the qualifier is read before the data it qualifies.
 _put()     { printf '%s\n' "$1" 2>/dev/null || true; }
 _put_err() { printf '%s\n' "$1" >&2 2>/dev/null || true; }
 
@@ -254,10 +204,8 @@ while [[ $# -gt 0 ]]; do
         -h|--help)  _put "$(awk 'NR>1 { if (substr($0,1,1) == "#") print; else exit }' "$0")"; exit 0 ;;
         # The end-of-options terminator, ahead of the `-*` arm it exists to escape.
         --)         end_of_flags=1 ;;
-        # `-*`, not `--*`: a single-dash typo (`-v`) otherwise became the QUERY and was sent
-        # to GitHub as a search term. A query that BEGINS with `-` is legal and answers —
-        # `-path:tests repo:laravel/framework class` returned total_count 1536 on the live
-        # endpoint — so it is reachable, through `--` and only through `--`.
+        # `-*`, not `--*`: a single-dash typo (`-v`) would otherwise be sent to GitHub as the
+        # query. A query that really begins with `-` is legal, and goes after `--`.
         -*)         _put_err "$USAGE"; die "unknown flag '$1' — a query beginning with '-' goes after '--'" ;;
         *)          kb_require_positional "$QUERY" "$1" '<query>' || exit 2; QUERY="$1" ;;
     esac
@@ -269,32 +217,13 @@ done
 # which would be reported as ERROR — a true statement about a call that never needed making,
 # and one that spends a search-API request out of a 10/minute budget to learn nothing.
 if kb_is_blank "$QUERY"; then die '<query> is only whitespace'; fi
-# ⛔ ONE RULE, STATED ONCE AND APPLIED AT BOTH ENTRY POINTS: a value that will reach a bash
-# ARITHMETIC context must be a plain decimal-integer STRING before it gets there. Bash reads a
-# leading zero as base 8, which is not a formatting quirk here — it inverted this tool's stated
-# guarantee. Measured on the pre-fix tool:
-#     --per-page 010 over a genuinely FULL 10-item page → `[[ 10 -eq 010 ]]` is `10 -eq 8`, so
-#       items_truncated=false, rc 0, and NO warning: a short set read as the whole set, which is
-#       the exact direction the ONE PAGE section above promises never to err in.
-#     --per-page 08  → `bin/gh-code-search: line 146: [[: 08: value too great for base` leaked
-#       raw to stderr before the refusal — verbatim the failure the guard below was written for.
-#     total_count 0.0 (or 1e2) with incomplete_results:true → `[[: 0.0: syntax error` and the
-#       flagged ZERO routed to PARTIAL rc 3 with its item lines emitted, instead of UNANSWERED
-#       rc 4. The envelope gate admitted it because jq's `type` is "number" for a float.
-# The fix is at the two WRITE sites, not at the three comparisons: `--per-page` is normalised to
-# decimal the moment it is accepted, and the envelope gate below refuses any `total_count` whose
-# own rendering is not a run of digits. Every later `-eq`/`-ge`/`-le` in this file is then over
-# values that cannot be read as anything but base 10.
+# A value that reaches bash arithmetic must be a plain decimal string first. Bash reads a leading
+# zero as octal: `010` would compare as 8, so a full page of ten would pass as the whole set, and
+# `08` is an error. `--per-page` is therefore converted here, and the envelope gate below refuses
+# a `total_count` that is not all digits; the later comparisons rely on both.
 #
-# A RAW shape test before the range test: `[ "$PER_PAGE" -ge 1 ]` on a non-numeric string is a
-# bash error, not a refusal, and under `set -e` it kills the script with no diagnostic.
-#
-# ⛔ Deliberately `kb_ere_match '^[0-9]+$'` and NOT `kb_is_uint`, which card#6912 tightened to
-# REFUSE leading zeros. This flag accepts `010` as a spelling of 10 and always has; that is a
-# shipped CLI accept-set, and narrowing it is an accept/reject change this file does not own.
-# So the shape test stays permissive HERE and the normalisation below is what makes the value
-# safe — the pattern card#6884 established, kept working rather than deleted. Everywhere the
-# strict predicate is wanted, `kb_is_uint` is still the right call.
+# `kb_ere_match`, not `kb_is_uint`: this flag accepts `010` as 10, and `kb_is_uint` refuses a
+# leading zero. Without this test a non-number would be a bash error in the conversion.
 kb_ere_match "$PER_PAGE" '^[0-9]+$' || die "--per-page must be a whole number 1-100, got '$PER_PAGE'"
 PER_PAGE_RAW="$PER_PAGE"
 PER_PAGE=$((10#$PER_PAGE))
@@ -314,6 +243,8 @@ command -v jq >/dev/null || die "jq is required"
 #
 # BASH_REMATCH survives kb_ere_match (which localizes only LC_ALL) — that is contracted in the
 # lib's header, and it is what makes the ASCII-safe matcher usable for a capture here.
+#
+# It prints to stdout, so call it only inside a `$( … )` that feeds `_put_err`.
 _fallback_lines() {
     local owner_repo=""
     if kb_ere_match "$QUERY" '(^|[[:space:]])repo:([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)'; then
@@ -341,28 +272,18 @@ gh_rc=0
 gh_out="$(gh api --method GET search/code -f "q=$QUERY" -f "per_page=$PER_PAGE" 2>"$TMPERR")" || gh_rc=$?
 
 # --- the readability gate ---------------------------------------------------
-# A 200 is not an answer until the envelope is READ. This is the third state: a
-# secondary-rate-limit object, an HTML error page, or any body missing either half of the
-# count/flag pair must be ERROR, never a zero. `all(...)` over an empty array is true, so a
-# genuinely empty COMPLETE result passes this gate; an item missing `path` or
-# `repository.full_name` does not, because a renderer that filled those in from a default
-# would be inventing the answer.
+# A 200 is not an answer until the envelope is read: a secondary-rate-limit object, an HTML error
+# page, or a body without the count or the flag is ERROR, never a zero. An item without `path` or
+# `repository.full_name` is refused too, because printing it would mean inventing a value.
+# `all(...)` over an empty array is true, so a genuinely empty COMPLETE result passes.
 #
-# `-s` AND `length == 1`: the body must be exactly ONE document. Two concatenated objects parsed
-# as a two-line stream and `read -r` below consumed only the first, so
-# `{…total_count:5,incomplete:false}` followed by `{…total_count:0,incomplete:true}` reported
-# COMPLETE rc 0 and DISCARDED the flagged zero — this tool's own subject, arriving through its
-# own gate. Not reachable through a non-`--paginate` `gh api` call, so it is closed as a hole in
-# the gate rather than as a live defect.
+# `-s` and `length == 1`: exactly one document. The `read` below takes only the first line, so a
+# flagged zero in a second document would be dropped and the run reported COMPLETE.
 #
-# `(.total_count|tostring) | test("^[0-9]+$")` gates the STRING, which is what is consumed: the
-# count crosses into a bash arithmetic test below, and `type == "number"` is true for `0.0` and
-# for `1e2`. A float made that test a syntax error and routed a FLAGGED ZERO into PARTIAL rc 3
-# with its items emitted. Testing the rendering rather than `floor == .` also covers jq's
-# exponent form, which is integral and still not a number bash can read.
+# `tostring | test(...)`: `0.0` and `1e2` are numbers to jq but errors in bash arithmetic, where
+# a flagged `0.0` would fall through to PARTIAL instead of UNANSWERED.
 #
-# The body is read through a here-string, not `printf … | jq`: this file must contain no
-# pipeline whose writer can be handed a SIGPIPE (see the two writes above).
+# A here-string, not `printf … | jq`: this file holds no pipeline whose writer can lose its reader.
 envelope=""
 if [[ "$gh_rc" -eq 0 ]]; then
     envelope="$(jq -s -r '
@@ -381,14 +302,10 @@ if [[ "$gh_rc" -eq 0 ]]; then
         end' <<<"$gh_out" 2>/dev/null)" || envelope=""
 fi
 
-# _emit_withheld <state> <total-json> <flag-json> <reason> — the ONE emitter for the two states
-# that carry no answer. Both were written out longhand at first and had already drifted apart on
-# two axes (the verdict-line padding, and which keys the JSON object carried), which is the whole
-# argument for one owner: the withholding invariant — no `items` key, no `items_returned`, an
-# explicit `results: "WITHHELD"` — must hold identically in both, and a second copy is a second
-# place for it to stop holding. <total-json>/<flag-json> are JSON literals (`null`, `0`, `true`),
-# and the text form derives from them: `null` prints UNKNOWN, a number prints with the ESTIMATE
-# tag it always carries.
+# _emit_withheld <state> <total-json> <flag-json> <reason> — the one emitter for the two states
+# that carry no answer, so that both withhold alike: no `items` key, no `items_returned`, an
+# explicit `results: "WITHHELD"`. <total-json>/<flag-json> are JSON literals (`null`, `0`,
+# `true`); in the text form `null` prints UNKNOWN and a number prints with its ESTIMATE tag.
 _emit_withheld() {
     local state="$1" total="$2" flag="$3" reason="$4" total_txt flag_txt out
     if [[ "$total" == null ]]; then total_txt="total_count=UNKNOWN"; else total_txt="total_count=$total (ESTIMATE)"; fi
@@ -404,19 +321,14 @@ _emit_withheld() {
     _put "$out"
 }
 
-# `-z "$envelope"` ALONE is the gate, and that is the strong form rather than a shortcut: the
-# parse above runs only when `gh` exited 0, so a non-zero exit reaches here by construction and
-# cannot be talked out of it by anything in the body. An `|| "$gh_rc" -ne 0` here would read as
-# the belt-and-braces version and is in fact unfalsifiable — mutating it away changed no
-# behaviour and reddened no assertion, which is what identified it as a defence against a state
-# that cannot happen. The rc still SELECTS the wording below, where it is observable.
+# This covers a failed `gh` too: the envelope is parsed only when `gh` exited 0. The rc only
+# selects the wording.
 if [[ -z "$envelope" ]]; then
     if [[ "$gh_rc" -ne 0 ]]; then
         reason="gh api exited $gh_rc — the search did not run, so nothing here is a statement about the repository"
     else
         reason="gh api exited 0 but the body is not a readable code-search envelope — an unreadable response is not an empty one"
     fi
-    # stderr FIRST, then stdout — see the two writes at the top of this file.
     _put_err "$( {
         echo "$KB_PROG: ERROR — $reason."
         if [[ -s "$TMPERR" ]]; then
@@ -439,15 +351,9 @@ truncated=false
 [[ "$n_items" -eq "$PER_PAGE" ]] && truncated=true
 
 # --- UNANSWERED: the defect this tool exists for ----------------------------
-# ⛔ ONCE THE FLAG IS SET, BOTH HALVES OF THE ANSWER ARE SUSPECT, so the withholding fires when
-# EITHER of them reads empty. `total_count` alone was the discriminator and cannot be: this
-# file's own header forbids it as an equality input (it is an ESTIMATE, coarsened with
-# magnitude), and a flagged `{"total_count":17,"incomplete_results":true,"items":[]}` therefore
-# reached PARTIAL at rc 3 and printed `items_returned=0` — the empty result set the withholding
-# doctrine above exists never to emit, wearing a non-zero count. The count is a coarse estimate
-# and the item set is what was actually measured, so the item set gets a vote.
-# The UNION, not a swap: `n_items == 0` alone would let a flagged ZERO that happens to carry an
-# item through, and the flagged zero is the measured live defect this tool was built for.
+# With the flag set, either half reading empty withholds the result. A non-zero `total_count`
+# beside no items is only an ESTIMATE, not evidence of matches. A flagged zero is what GitHub
+# answers for a private repository it did not search, so it withholds even beside an item.
 if [[ "$flag" == true ]] && [[ "$total" -eq 0 || "$n_items" -eq 0 ]]; then
     if [[ "$total" -eq 0 ]]; then
         headline="GitHub returned total_count=0 WITH incomplete_results=true."
@@ -477,8 +383,6 @@ fi
 state=COMPLETE
 [[ "$flag" == true ]] && state=PARTIAL
 
-# The whole payload is BUILT before anything is written, so that the write below is the last
-# thing this tool does and has no verdict left to lose (see the two writes at the top).
 if [[ "$FORMAT" == json ]]; then
     out="$(jq -c --arg state "$state" --arg query "$QUERY" --argjson trunc "$truncated" '
         {state: $state, query: $query,
@@ -490,8 +394,6 @@ else
     out="$(printf '%-10s total_count=%s (ESTIMATE) incomplete_results=%s items_returned=%s items_truncated=%s query=%s' \
         "$state" "$total" "$flag" "$n_items" "$truncated" "$QUERY")"
     items_txt="$(jq -r '.items[] | "\(.repository.full_name)\t\(.path)"' <<<"$gh_out")"
-    # An `[[ … ]] && out+=…` tail would leak its own false status past `set -e` on an empty
-    # page — the shape that once reported a correct release body as a failure (card#5874).
     if [[ -n "$items_txt" ]]; then out+=$'\n'"$items_txt"; fi
 fi
 
