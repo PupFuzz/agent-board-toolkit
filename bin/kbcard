@@ -1423,6 +1423,34 @@ resolve_task() {
     echo "$ref"
 }
 
+# _kbc_read_card <task>: one card as the board holds it now — the `.data` object, compact, on stdout.
+# It prints no message of its own: what an unread card means differs per verb, so the caller words it.
+#   rc 1  the request failed (kb_api has printed the status)
+#   rc 2  the board answered 2xx and no card object could be read out of the body
+# Less strict than _kbc_one_card: bytes after a complete card text do not refuse the read.
+_kbc_read_card() {
+    local resp data
+    resp="$(kb_api GET "/tasks/$1.json")" || return 1
+    data="$(kb_parse_resp "$resp" -c '.data | select(type == "object")')"
+    [[ -n "$data" ]] || return 2
+    printf '%s\n' "$data"
+}
+
+# _kbc_board_cards <board, as the message names it> <end of the message> [<query>]: every card of
+# the loaded board, from all its pages, or those matching <query>, as one JSON array on stdout. rc 1, with the message on
+# stderr, on EVERY non-zero rc of fetch_board_cards: a cut-off list must not pass for the whole one,
+# so the caller uses no card of a failed read. The message names the rc and no cause, by the wording
+# rule at fetch_board_cards' header; KB_FETCH_LOUD is set, so the line that knows the cause prints
+# directly above it. Call it in `$(…)`, which also keeps xtrace off in that subshell alone.
+_kbc_board_cards() {
+    local rc=0
+    kb_xtrace_off
+    fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}" "${3:-}" || rc=$?
+    [[ "$rc" -eq 0 ]] && return 0
+    echo "kbcard: $1 did not return a complete card list${3:+ for this search} (fetch rc=$rc)$2" >&2
+    return 1
+}
+
 # _kbc_build_payload <dl> <pr> <pr_url> <version> <issue> <issue_url> [origin] [clear]: assemble
 # the task.payload object shared by create-card and patch from the optional card-metadata
 # flags. Prints a JSON object (`{}` when nothing is set) on stdout; returns 2, before any
@@ -1524,14 +1552,16 @@ _kbc_build_payload() {
     # (its id declared as KB_CF_VERSION_TARGET in the board env) — else the write
     # 422s (kanban gates payload keys to registered fields). Warn, don't drop
     # silently, so a misconfigured board surfaces instead of vanishing the value.
-    if [[ -n "$version" ]] && [[ -z "${KB_CF_VERSION_TARGET:-}" || "${KB_CF_VERSION_TARGET}" == "000" ]]; then
-        echo "kbcard: --version ignored — this board has no version_target field (declare KB_CF_VERSION_TARGET in its board env to enable)" >&2
-        version=""
-    fi
     # A clear is a write of the key too, so the same gate holds it — with the same warning.
-    if [[ " $clear_keys " == *" version_target "* ]] && [[ -z "${KB_CF_VERSION_TARGET:-}" || "${KB_CF_VERSION_TARGET}" == "000" ]]; then
-        echo "kbcard: --clear version ignored — this board has no version_target field (declare KB_CF_VERSION_TARGET in its board env to enable)" >&2
-        clear_keys=" $clear_keys "; clear_keys="${clear_keys/ version_target / }"
+    if [[ -z "${KB_CF_VERSION_TARGET:-}" || "${KB_CF_VERSION_TARGET}" == "000" ]]; then
+        if [[ -n "$version" ]]; then
+            echo "kbcard: --version ignored — this board has no version_target field (declare KB_CF_VERSION_TARGET in its board env to enable)" >&2
+            version=""
+        fi
+        if [[ " $clear_keys " == *" version_target "* ]]; then
+            echo "kbcard: --clear version ignored — this board has no version_target field (declare KB_CF_VERSION_TARGET in its board env to enable)" >&2
+            clear_keys=" $clear_keys "; clear_keys="${clear_keys/ version_target / }"
+        fi
     fi
 
     # An empty value is an unset flag (every validator above refuses a blank one), so it is
@@ -2033,9 +2063,8 @@ _kbc_twin_score() {
 # refuses rather than passes. rc 2 when the scoring fails (a token_ere jq cannot compile, or a
 # card row with no title), for the same reason.
 _kbc_twin_board_rows() {
-    local label="$1" title="$2" rule="$3" cards frc scored id sid name col
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" \
-        || { frc=$?; echo "kbcard: create-card: board $label did not return a complete card list (fetch rc=$frc), so the twin check cannot say the title is new. Nothing was sent." >&2; return 1; }
+    local label="$1" title="$2" rule="$3" cards scored id sid name col
+    cards="$(_kbc_board_cards "create-card: board $label" ", so the twin check cannot say the title is new. Nothing was sent.")" || return 1
     scored="$(_kbc_twin_score "$title" "$rule" <<<"$cards")" \
         || { echo "kbcard: create-card: the twin check could not score the cards of board $label against the twin section of $KBC_TEXT_RULES (jq failed above). Nothing was sent." >&2; return 2; }
     [[ -n "$scored" ]] || return 0
@@ -2683,9 +2712,14 @@ _kbc_partial_preflight() {
 # say — the rc-2-after-a-read shape _kbc_ref_pair_guard uses); rc 1 the card could not be read, so
 # nothing is written.
 _kbc_partial_current_guard() {
-    local task="$1" resp sid col
-    resp="$(kb_api GET "/tasks/$task.json")" || { echo "kbcard: patch --partial on task $task: the card's current column could not be read, so nothing here can say it is finished — nothing written" >&2; return 1; }
-    sid="$(kb_parse_resp "$resp" -r '.data | select(type == "object") | .workflow_stage_id // empty')"
+    local task="$1" data rrc=0 sid col
+    data="$(_kbc_read_card "$task")" || rrc=$?
+    if [[ "$rrc" -eq 1 ]]; then
+        echo "kbcard: patch --partial on task $task: the card's current column could not be read, so nothing here can say it is finished — nothing written" >&2
+        return 1
+    fi
+    # Empty after a body with no card in it too, which the same line below refuses.
+    sid="$(jq -r '.workflow_stage_id // empty' <<<"$data")"
     [[ -n "$sid" ]] || { echo "kbcard: patch --partial on task $task: the read returned success but no workflow_stage_id could be read out of its body — nothing written" >&2; return 1; }
     col="$(stage_name "$sid")" || col=""
     _kbc_finished_column "$col" && return 0
@@ -2823,18 +2857,17 @@ _kbc_write_fault() {
 # those two apart. --steal is the opt-out of the CHECK, so it proceeds — saying plainly that
 # what it is overwriting went unread.
 _kbc_assign_guard() {
-    local task="$1" target="$2" steal="$3" resp data holder
-    if ! resp="$(kb_api GET "/tasks/$task.json")"; then
+    local task="$1" target="$2" steal="$3" data rrc=0 holder
+    data="$(_kbc_read_card "$task")" || rrc=$?
+    if [[ "$rrc" -eq 1 ]]; then
         [[ "$target" == "null" ]] && { echo "kbcard: --unassign on task $task: the card's current assignment could not be READ, so this run cannot say whose claim it is clearing — clearing it anyway (an unassign takes nothing for itself)" >&2; return 0; }
         [[ -n "$steal" ]] && { echo "kbcard: --steal on task $task: the card's current assignment could not be READ, so nothing here can name the holder it is taking from — overwriting an assignment this run never saw" >&2; return 0; }
         echo "kbcard: patch on task $task: the card's current assignment could NOT be read, so nothing here can say whether this write would take another seat's claim — refusing before the write. Re-run when the board reads, or pass --steal to overwrite regardless." >&2
         return 1
     fi
-    # Two steps, not `.data.assigned_user_id // empty`: an unreadable body and an UNASSIGNED
-    # card both project empty through that filter, and they are opposite answers here — the
-    # first must refuse, the second must proceed.
-    data="$(kb_parse_resp "$resp" -c '.data | select(type == "object")')"
-    if [[ -z "$data" ]]; then
+    # Apart from an UNASSIGNED card, which has no assignee to read either: they are opposite answers
+    # here — this one must refuse, that one must proceed.
+    if [[ "$rrc" -ne 0 ]]; then
         [[ "$target" == "null" ]] && { echo "kbcard: --unassign on task $task: the read returned success but no card could be read out of its body, so the holder being cleared is unknown — clearing it anyway (an unassign takes nothing for itself)" >&2; return 0; }
         [[ -n "$steal" ]] && { echo "kbcard: --steal on task $task: the read returned success but no card could be read out of its body — overwriting an assignment this run never saw" >&2; return 0; }
         echo "kbcard: patch on task $task: the assignment read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether the write would take another seat's claim, and refuses before the write." >&2
@@ -2925,36 +2958,13 @@ _kbc_assign_guard() {
 # which cannot hold a userinfo, and a number only as `norm` printed it; a notice points at
 # `kbcard show` for the stored value itself.
 _kbc_ref_pair_guard() {
-    local task="$1" payload="$2" pairs="$3" pr="$4" issue="$5" pr_need="${6:-}" resp data verdicts
+    local task="$1" payload="$2" pairs="$3" pr="$4" issue="$5" pr_need="${6:-}" data rrc=0 verdicts
     local r side disp kind num repo stored nflag uflag nkey ukey noun given
     local refusals=() notices=() lrc=0 pr_refused="" named_rc=0
     [[ -n "$pairs" || -n "$pr_need" ]] || return 0
-    # The invariant's own unread line, printed only where no pr line above already says the same.
-    local pr_unread=""
-    [[ -n "$pr_need" && $'\n'"$pairs" != *$'\n'pr$'\t'* ]] && pr_unread=1
-    if ! resp="$(kb_api GET "/tasks/$task.json")"; then
-        while IFS=$'\t' read -r r side; do
-            _kbc_ref_pair_names "$r" "$side"
-            if [[ "$side" == number ]]; then
-                echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether $given diverges from the $ukey it already carries — refusing before the write. Re-run when the board reads, or pass $uflag with $nflag." >&2
-            else
-                echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether $given diverges from the $nkey it already carries — refusing before the write. Re-run when the board reads, or pass $nflag with $uflag." >&2
-            fi
-        done < <([[ -z "$pairs" ]] || printf '%s\n' "$pairs")
-        [[ -z "$pr_unread" ]] || echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether this write leaves a pr_number that no pr_url names — refusing before the write. Re-run when the board reads, or pass --pr with --pr-url." >&2
-        return 1
-    fi
-    data="$(kb_parse_resp "$resp" -c '.data | select(type == "object")')"
-    if [[ -z "$data" ]]; then
-        while IFS=$'\t' read -r r side; do
-            _kbc_ref_pair_names "$r" "$side"
-            if [[ "$side" == number ]]; then
-                echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether $given diverges from the card's $ukey, and refuses before the write." >&2
-            else
-                echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether $given diverges from the card's $nkey, and refuses before the write." >&2
-            fi
-        done < <([[ -z "$pairs" ]] || printf '%s\n' "$pairs")
-        [[ -z "$pr_unread" ]] || echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether this write leaves a pr_number that no pr_url names, and refuses before the write." >&2
+    data="$(_kbc_read_card "$task")" || rrc=$?
+    if [[ "$rrc" -ne 0 ]]; then
+        _kbc_ref_pair_unread "$task" "$rrc" "$pairs" "$pr_need"
         return 1
     fi
     verdicts="$(kb_ref_pair_verdicts "$data" "$payload" "$pairs")" || lrc=$?
@@ -2996,6 +3006,29 @@ _kbc_ref_pair_guard() {
     (( named_rc == 0 )) || return 2
     (( ${#notices[@]} )) && printf '%s\n' "${notices[@]}" >&2
     return 0
+}
+
+# _kbc_ref_pair_unread <task> <_kbc_read_card rc> <pairs> <pr-need>: _kbc_ref_pair_guard's lines for a
+# card it could not read — one for each pair it could not check, then the invariant's own, unless a pr
+# line already says the same. Reads the guard's pr / issue, as _kbc_ref_pair_names does.
+_kbc_ref_pair_unread() {
+    local task="$1" rrc="$2" pairs="$3" pr_need="$4" r side stored both
+    local nflag uflag nkey ukey noun given
+    while IFS=$'\t' read -r r side; do
+        _kbc_ref_pair_names "$r" "$side"
+        if [[ "$side" == number ]]; then stored="$ukey" both="$uflag with $nflag"; else stored="$nkey" both="$nflag with $uflag"; fi
+        if [[ "$rrc" -eq 1 ]]; then
+            echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether $given diverges from the $stored it already carries — refusing before the write. Re-run when the board reads, or pass $both." >&2
+        else
+            echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether $given diverges from the card's $stored, and refuses before the write." >&2
+        fi
+    done < <([[ -z "$pairs" ]] || printf '%s\n' "$pairs")
+    [[ -n "$pr_need" && $'\n'"$pairs" != *$'\n'pr$'\t'* ]] || return 0
+    if [[ "$rrc" -eq 1 ]]; then
+        echo "kbcard: patch on task $task: the card could NOT be read, so nothing here can say whether this write leaves a pr_number that no pr_url names — refusing before the write. Re-run when the board reads, or pass --pr with --pr-url." >&2
+    else
+        echo "kbcard: patch on task $task: the read returned success but no card could be read out of its body — nothing was read, so this run cannot say whether this write leaves a pr_number that no pr_url names, and refuses before the write." >&2
+    fi
 }
 
 # _kbc_pr_named_guard <context> <stored-payload-json|null> <write-payload-json>: what kbcard DOES
@@ -4402,16 +4435,8 @@ cmd_list() {
         fi
     fi
 
-    # Whole-board fetch (paginated, accumulate-via-STDIN, dedup) is the shared
-    # fetch_board_cards primitive — reading only page 1 silently UNDERCOUNTS every
-    # column once a board exceeds one page. EVERY non-zero paginator rc — a bare `||`,
-    # so 1, 2, 3 and 4, all four measured reaching this arm — exits 1 rather than print
-    # a truncated list, and the message names the rc and no cause, per the wording rule
-    # at fetch_board_cards' header. This bin DOES set KB_FETCH_LOUD, so the paginator's
-    # own line (which is the one that knows the cause) prints directly above.
-    local cards frc
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" \
-        || { frc=$?; echo "kbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$frc)" >&2; exit 1; }
+    local cards
+    cards="$(_kbc_board_cards "board $KB_BOARD_ID" "")" || exit 1
     local out
     out="$(printf '%s' "$cards" | _kbc_list_project \
         "${stage_filter:-}" "${type_filter:-}" "${type:+type:$type}" "${swimlane_filter:-}")"
@@ -4468,9 +4493,8 @@ cmd_owner_migrate() {
         return 2
     fi
     host="$(kb_url_host "$KB_API")"
-    local cards frc
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" \
-        || { frc=$?; echo "kbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$frc)" >&2; return 1; }
+    local cards
+    cards="$(_kbc_board_cards "board $KB_BOARD_ID" "")" || return 1
     local rows
     rows="$(jq -c --slurpfile cfg "$cfg" --arg h "$host" "$KB_JQ_OWNER$KB_JQ_ROSTER"'
         ($cfg[0]) as $c
@@ -4696,16 +4720,15 @@ cmd_link() {
 # null, so a `linked_tasks` of `false` would arrive here as an empty list and read as
 # "no links", which is the shape that turns an unmeasured end into a green one.
 _kbc_link_witness() {
-    local task="$1" verb="${2:-unlink}" resp data out
-    resp="$(kb_api GET "/tasks/$task.json")" || {
-        echo "kbcard: $verb: card $task could not be read (see the status above) — its links are UNMEASURED" >&2
-        return 1
-    }
-    data="$(kb_parse_resp "$resp" -c '.data | select(type == "object")')"
-    [[ -n "$data" ]] || {
-        echo "kbcard: $verb: the read of card $task returned success but no card could be read out of its body — its links are UNMEASURED (nothing was read)" >&2
-        return 1
-    }
+    local task="$1" verb="${2:-unlink}" data rrc=0 out
+    data="$(_kbc_read_card "$task")" || rrc=$?
+    case "$rrc" in
+        0) ;;
+        1) echo "kbcard: $verb: card $task could not be read (see the status above) — its links are UNMEASURED" >&2
+           return 1 ;;
+        *) echo "kbcard: $verb: the read of card $task returned success but no card could be read out of its body — its links are UNMEASURED (nothing was read)" >&2
+           return 1 ;;
+    esac
     out="$(kb_parse_resp "$data" -c '{links: (.linked_tasks | select(type == "array")), truncated: (.linked_tasks_truncated == true)}')"
     [[ -n "$out" ]] || {
         echo "kbcard: $verb: card $task carries no linked_tasks LIST that could be read — its links are UNMEASURED (nothing was read)" >&2
@@ -5393,15 +5416,12 @@ cmd_search() {
     if [[ -n "$type" ]];   then type_filter="$(native_type_id "$type")"; fi
 
     # The match set, read through the SAME paginator `list` uses — with the query as its search
-    # term, which is the only difference between the two reads. EVERY non-zero rc it defines is
-    # a refusal (a bare `||`), because a search answer that is missing whatever was on the page
-    # that failed is indistinguishable from one where those cards do not exist: the reader would
-    # take "not in the output" as "not on the board". The message names the rc and no cause, per
-    # the wording rule at fetch_board_cards' header; this bin sets KB_FETCH_LOUD, so the
-    # paginator's own line — the one that knows the cause — prints directly above it.
-    local cards frc
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}" "$query")" \
-        || { frc=$?; echo "kbcard: board $KB_BOARD_ID did not return a complete card list for this search (fetch rc=$frc) — refusing to present a partial match set as a whole one" >&2; exit 1; }
+    # term, which is the only difference between the two reads. An incomplete read is refused: a
+    # search answer that is missing whatever was on the page that failed is indistinguishable from
+    # one where those cards do not exist, and the reader would take "not in the output" as "not on
+    # the board".
+    local cards
+    cards="$(_kbc_board_cards "board $KB_BOARD_ID" " — refusing to present a partial match set as a whole one" "$query")" || exit 1
     local hits matched total
     hits="$(printf '%s' "$cards" | _kbc_card_filter "${stage_filter:-}" "${type_filter:-}" "${type:+type:$type}" "")"
     matched="$(jq 'length' <<<"$hits")"
@@ -5953,7 +5973,7 @@ _kbc_field_set_options() {
 
     # Options only mean something for the option-bearing types; on any other type the
     # API would STORE the array but never interpret it — a silent no-effect. Refuse.
-    if [[ "$ftype" != "enum" && "$ftype" != "multi_select" ]]; then
+    if ! _kbc_field_type_takes_options "$ftype"; then
         echo "kbcard: field '$fkey' is type '$ftype'; set-options applies only to enum / multi_select fields" >&2
         return 2
     fi
@@ -6127,15 +6147,10 @@ _kbc_field_census_population_note() {
 # _kbc_field_populated <key>: the board's cards that CARRY the payload key, as
 # `[{task_id, value}]` on stdout, with the denominator `N of M board cards carry
 # <key>` ALWAYS on stderr. The census is the whole point of both write verbs, so it
-# is FAIL-CLOSED on EVERY non-zero rc fetch_board_cards defines — 1, 2, 3 and 4, all
-# four measured reaching the arm below. The rc set is named and no CAUSE is, per the
-# wording rule at that function's header: an arm reached by four rcs shares no cause
-# with them (rc 1 alone has three, since card#6594). What they do share is the
-# outcome — the read is not a whole board — and a census over a partial board, or
+# is FAIL-CLOSED on a read that is not the whole board: a census over a partial board, or
 # over no board at all, undercounts the cards a delete would orphan. A truncated
 # denominator is not a denominator, and the one thing that must not happen is a
-# "0 of M" that reads like a safe delete. This bin sets KB_FETCH_LOUD, so the
-# paginator's own line — the only one that knows the cause — prints above this one.
+# "0 of M" that reads like a safe delete.
 #
 # THE OTHER WAY THIS DENOMINATOR IS NOT THE POPULATION is not an rc at all, so no
 # refusal can carry it: a COMPLETE read of the whole board still returns no archived and
@@ -6146,12 +6161,8 @@ _kbc_field_census_population_note() {
 # once — the previous two fixes of this shape hoisted a note and then wired it to ONE
 # consumer, leaving the other stating the same unqualified number.
 _kbc_field_populated() {
-    local key="$1" cards rc=0 rows n m
-    cards="$(kb_xtrace_off; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}")" || rc=$?
-    if [[ "$rc" -ne 0 ]]; then
-        echo "kbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$rc) — refusing to act on a truncated denominator" >&2
-        return 1
-    fi
+    local key="$1" cards rows n m
+    cards="$(_kbc_board_cards "board $KB_BOARD_ID" " — refusing to act on a truncated denominator")" || return 1
     # `<<<`, never --argjson: a whole board is ~200KB and passing it in argv trips
     # "Argument list too long" over MAX_ARG_STRLEN (the #3091/#3362 class) — here that
     # would silently produce an EMPTY census, i.e. exactly the false "nothing carries
