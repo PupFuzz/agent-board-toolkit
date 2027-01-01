@@ -92,12 +92,13 @@ export FAKE_GH_STATE_6=OPEN
 export FAKE_GH_STATE_7=CLOSED
 export FAKE_GH_STATE_8=CLOSED
 
-# report [<helper>] — run the helper (or a copy of it); sets out and rc. A failed run prints its
-# output, because the checks on it only say true or false.
+# report [<helper>] — run the helper (or a copy of it); sets out. Every run must exit 0: what
+# GitHub could not answer belongs in the report, and the session close reads any other status as
+# an incomplete one.
 report() {
-    rc=0
+    local rc=0
     out="$(python3 "${1:-$HELPER}" 2>&1)" || rc=$?
-    [[ "$rc" -eq 0 ]] || printf '%s\n' "$out" >&2
+    [[ "$rc" -eq 0 ]] || bad "the helper exited $rc: $out"
 }
 
 # run_cases <label> <kanban_common> — every case, over the primitives that file holds.
@@ -105,7 +106,6 @@ run_cases() {
 export REAL_KANBAN_COMMON="$2"
 echo "== _kbc-archive-eligible.py over $1 =="
 report
-eq "helper exits 0 (no infra error)"                       "0"    "$rc"
 eq "(a) done card, all sources terminal → LISTED eligible" "true"  "$(has "done-with-terminal-source" "$out")"
 eq "(b) done card, live source no twin → NOT listed"       "false" "$(has "done-with-live-source" "$out")"
 eq "(c) in-progress card (terminal src) → NOT a candidate" "false" "$(has "inprogress-with-terminal-source" "$out")"
@@ -117,8 +117,7 @@ eq "eligible line carries the [Done] column"               "true"  "$(has "[Done
 echo "== GitHub could not be read: the report says so, and does not say what holds the cards =="
 HOLDS='source live (pr o/r#'
 FAKE_GH_STATE_5=ERR FAKE_GH_STATE_6=ERR report
-eq "every read failed → exit 0"                    "0"     "$rc"
-eq "…counts the cards and gives gh's reason"       "true|true" \
+eq "every read failed → counts the cards and gives gh's reason" "true|true" \
    "$(has "GitHub could not be read for 2 of them" "$out")|$(has "gh: read failed" "$out")"
 eq "…and does not claim a live source holds them"  "false" "$(has "$HOLDS" "$out")"
 FAKE_GH_STATE_6=ERR report

@@ -32,7 +32,8 @@ _standin_primitives() {
 import json, subprocess
 
 def _card_backing_sources(card):
-    out = [("stable_id", t[3:]) for t in card.get("tags") or [] if t.startswith("id:")][:1]
+    ids = [t[3:] for t in card.get("tags") or [] if t.startswith("id:")][:1]
+    out = [("stable_id", sid) for sid in ids if sid]
     p = card.get("payload") or {}
     for kind in ("pr", "issue"):
         if p.get(f"{kind}_number") is not None:
