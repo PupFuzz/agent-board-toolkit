@@ -157,20 +157,17 @@ KB_LIB="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/_kb-board
 # shellcheck source=bin/_kb-board-lib.sh
 source "$KB_LIB"
 KB_PROG="next-dl"
-# The token read and its mask are the lib's (card#9777). Asked for by definedness before any
-# request: beside a lib that predates them the claim would go out with no bearer and the
-# board-max scan would die at rc 127, neither of which names the cause.
+# Asked for by definedness before any request: beside a lib without them the claim would go out
+# with no bearer and the offline board scan would die at rc 127, and neither names the cause.
 declare -F kb_token_file_read kb_mask_token kb_xtrace_off >/dev/null || { echo "next-dl: the _kb-board-lib.sh beside this script predates kb_token_file_read / kb_mask_token / kb_xtrace_off — re-vendor _kb-board-lib.sh alongside this tool (INSTALL.md §3). Nothing was requested." >&2; exit 1; }
 
 USAGE='usage: next-dl kanban|bridge|--board <name> [--peek] [--require-counter]'
 peek=0
 require_counter=0
 project=""
-# HOW the project was SPELLED, not just which one it is. `agent-bridge` and `--board agent-bridge`
-# can name DIFFERENT boards (the short name is always ~/.kanban-bridge-board.env, --board prefers
-# ~/.kanban-agent-bridge-board.env), so a message that re-prints `$project` as if it were a whole
-# invocation hands the operator a command against the wrong board. Kept as the argv words the
-# caller actually used, so a remediation line built from it is runnable as printed.
+# The argv words the caller used, not only the project they name: `agent-bridge` and
+# `--board agent-bridge` can name different boards, so a message that prints a command to run
+# builds it from these.
 project_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -178,12 +175,8 @@ while [[ $# -gt 0 ]]; do
         --require-counter) require_counter=1 ;;
         -h|--help) kb_print_header "$0"; exit ;;
         --board)   # FR-2: an arbitrary PM-project board, not just kanban|bridge
-            # TWO refusals, deliberately not one condition. This was a single
-            # `[[ -n "${1:-}" && -z "$project" ]]` doing two unrelated jobs: the left
-            # operand is the shared flag-value invariant (kb_require_value owns it and
-            # names the flag), the right one is next-dl's OWN mutual exclusion — a
-            # project named twice — which no value guard can express. Presence is still
-            # tested first, so the order the `&&` short-circuited in is unchanged.
+            # Two checks, because they refuse different things: a flag without a value, and a
+            # project named twice.
             kb_require_value "$1" "${2:-}" || exit 2
             shift
             [[ -z "$project" ]] || { echo "$USAGE" >&2; exit 2; }
@@ -197,9 +190,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$project" ]] || { echo "$USAGE" >&2; exit 2; }
 
-# Per-project defaults (back-compat). An arbitrary --board <name> resolves its
-# board env by the `~/.kanban-<name>-board.env` convention and has no built-in
-# offline checkout glob — supply it via KB_DL_CHECKOUT_GLOBS (see below).
+# Per-project defaults. Any other --board <name> reads ~/.kanban-<name>-board.env and has no
+# built-in checkout pattern: KB_DL_CHECKOUT_GLOBS supplies one (see below).
 case "$project" in
     kanban|board|kanban-board)
         default_patterns=("$HOME/kanbanboard" "$HOME/kanbanboard-*")
@@ -225,11 +217,9 @@ if [[ -n "${KBCARD_BOARD_ENV:-}" && "$KBCARD_BOARD_ENV" != "$board_env" ]] && ! 
     board_env="$KBCARD_BOARD_ENV"
 fi
 
-# Offline checkout globs (FR-2): the offline `max+1` header scan reads
-# `## DL-NNN` from CLAUDE_DECISIONS.md across these checkouts. KB_DL_CHECKOUT_GLOBS
-# (comma-separated patterns; leading `~` expanded) OVERRIDES the per-project
-# default so a PM-project adopter's own repos are scanned. The primary atomic-claim
-# path is board-config-driven and needs none of this.
+# The checkouts whose CLAUDE_DECISIONS.md the offline scan reads. KB_DL_CHECKOUT_GLOBS
+# (comma-separated patterns, a leading `~` expanded) REPLACES the project's default, so that other
+# projects can name their own repositories. The claim and the peek do not use it.
 patterns=("${default_patterns[@]}")
 if [[ -n "${KB_DL_CHECKOUT_GLOBS:-}" ]]; then
     IFS=',' read -r -a patterns <<<"$KB_DL_CHECKOUT_GLOBS"
@@ -242,198 +232,91 @@ for pat in "${patterns[@]}"; do
     for d in "${expanded[@]}"; do [[ -e "$d" ]] && globs+=("$d"); done
 done
 
-# Highest integer in a stream of text on stdin (leading zeros stripped; empty ⇒ empty).
-# The tail of the board's dl_number scan below.
+# Highest integer in the text on stdin, leading zeros stripped.
 max_int() { grep -oE '[0-9]+' | sed 's/^0*//;s/^$/0/' | sort -n | tail -1; }
 
-# Resolve api/board/token from config (in a subshell so env never leaks into this
-# script). Echoes "<api>\t<board>\t<token_file>"; non-zero (with a reason on
-# stderr) if curl/jq or any config is missing. kb_resolve_env (shared lib) does
-# the board-env + host-env source and the api/token validation; next-dl keeps its
-# own project-alias board_env (resolved above) and fail-soft posture.
+# Prints "<api>\t<board>\t<token_file>", or a reason on stderr and a non-zero status when curl, jq
+# or any part of the config is missing. A subshell, so that the env files it sources never leak into
+# this script.
 resolve_board_cfg() (
     command -v curl >/dev/null && command -v jq >/dev/null \
         || { echo "next-dl: curl/jq missing — skipping board check" >&2; exit 1; }
     [[ -r "$board_env" ]] || { echo "next-dl: $board_env unreadable — skipping board check" >&2; exit 1; }
-    # Only stdout is muted, NOT stderr: kb_resolve_env's rc-4 refusal (a board env that sets
-    # the board-independent KBCARD_API) is its own loud, actionable message, and swallowing it
-    # here left the operator with a bare "config incomplete" while next-dl silently lost BOTH
-    # the atomic claim and the board's dl_number seed — minting from the local scan alone,
-    # which is exactly how a DL gets re-minted on a shared board (the DL-154 collision class).
+    # Only stdout is muted: some of kb_resolve_env's refusals explain themselves on stderr, and the
+    # bare rc below does not. Without them the operator cannot see why both the claim and the
+    # board's DL floor were lost.
     local rc
     kb_resolve_env "$board_env" >/dev/null; rc=$?
     [[ $rc -eq 0 ]] || { echo "next-dl: board config incomplete (rc=$rc) — skipping board check" >&2; exit 1; }
-    # A resolve that SUCCEEDED over an env declaring no id used to print `(rc=0)` here, which
-    # names no cause. Same disposition as any resolve failure (card#6631's bound), own words.
+    # kb_resolve_env succeeds over a board env that declares no board id, so that case needs a
+    # message of its own.
     [[ -n "$KB_BOARD_ID" ]] \
         || { echo "next-dl: $board_env declares no KB_BOARD_ID — there is no board to check (docs/INSTALL.md §3b); skipping board check" >&2; exit 1; }
     printf '%s\t%s\t%s' "$KB_API" "$KB_BOARD_ID" "$KB_TOKEN_FILE"
 )
 
-# ⛔ THE POSITIVE HALF OF card#10230's RULING, and the reason the CONSUMING caller below needs no
-# list of arm shapes. `spent_refusal` is the fail-closed half: an arm that MAY have spent says so
-# and exits 3. This token is the other half: an arm that can PROVE nothing was allocated prints it
-# on stdout, and the claim's call site degrades to the offline scan ONLY on seeing it. Everything
-# else — a novel arm with no terminator (the subshell's status is then the last command's, i.e. 0),
-# a `return 1`, a `set -u` death, any exit code nobody thought about — arrives with this token
-# ABSENT and is REFUSED.
-# ⛔ WHY A TOKEN AND NOT A WIDER STATIC SCAN. The structural leg in tests/next-dl-selftest.sh reads
-# dl_sequence_call's TEXT, so its population is the spellings someone thought to match (`exit 1`
-# today) and it will never be the same set as "every arm a future editor writes": card#10230's own
-# defect was re-planted past it TWICE, on a 502/503/504 arm with no terminator and on the same arm
-# spelled `return 1`, each minting DL-0301 at rc 0 with the whole suite green. A fix that keeps
-# needing its own widening is patching the wrong layer. The caller cannot read an arm's SHAPE, but
-# it can read whether the callee DECLARED — so the default is refusal and the declaration is the
-# only way out. That is a property of the call site and covers arm shapes no scanner can see.
-# ⚠ The value is deliberately not a uint (a uint would be MINTED) and deliberately does not spell
-# the structural leg's `NOTHING WAS SPENT` pin: the two mechanisms are independent, and a token
-# whose text exempted nearby `exit 1` lines from that scanner would entangle them.
+# What a dl_sequence_call arm prints on stdout when it can PROVE that no number was allocated. The
+# claim's call site falls back to the offline scan only on this token and refuses on everything
+# else: an arm without a terminator (the subshell's status is then the last command's, i.e. 0), a
+# `return 1`, a `set -u` death. The caller cannot see how the callee ended, so refusal is the default
+# and this declaration is the only way out.
+# Not a uint, because a uint would be minted. Nor may it contain `NOTHING WAS SPENT`, the marker
+# that tests/next-dl-selftest.sh looks for beside an `exit 1`: the two checks are independent.
 NDL_NO_SPEND='next-dl:no-number-was-allocated'
 
-# The exit code tells the caller HOW a call failed, so a real endpoint error is never
-# masked as "absent" — the bug that made a downstream adopter misdiagnose a deployed
-# endpoint as missing. The contract is stated ONCE, on dl_sequence_call below; it is not
-# restated per wrapper, because the previous copy of it here had already drifted (it
-# assigned "a 2xx with no positive value" to rc 3 unconditionally, which the code did not do
-# on either route — both exited 1 there, the benign-fallback arm). card#10230 has since made
-# that rc 3 on the CONSUMING route only, which is exactly why no wrapper restates it: a copy
-# that is half-true reads as whole-true, and the reader who needs the other half is the one
-# who acts on it.
-# No -f on curl: we need the status to tell 404-absent from a present-but-errored call.
-#
-# ONE transport for BOTH DL-sequence routes. The claim (POST .../dl-sequence/claim.json,
-# `.data.value`) and the peek (GET .../dl-sequence.json, `.data.next`) differ only in
-# method, path, response field and WHETHER THE CALL SPENDS A NUMBER: the status-case split and
-# what counts as "absent" are identical and must stay identical. Written as two functions
-# (card#6232) it was ~18 duplicated lines held in agreement by a comment asking the next editor
-# to keep them in sync; a divergence there would not fail any test, it would just make one route
-# quietly answer a 500 by falling back to the offline scan. The variable parts are arguments;
-# the contract is code.
-#
-# ⛔ THE FALLBACK-VS-ABORT DECISION IS *NOT* IDENTICAL FOR THE TWO CALLERS, AND SAYING THAT IT WAS
-# IS WHAT SHIPPED card#10230. This block used to assert it — "everything that MATTERS … the
-# fallback-vs-abort decision — is identical, and must stay identical" — while the one input that
-# separates them, whether the call CONSUMED, was passed in as `<fallback-risk>` and used ONLY as
-# PROSE in the `*)` arm's message. So the 2xx-undecodable arm could not tell the two apart and
-# sent both to the benign fallback. On the POST that is a FAIL-OPEN: the number is already burned
-# server-side, and by the card#6232 note above the offline scan cannot SEE a claimed-but-unstamped
-# DL, so it hands back a number at or below the one just spent — a duplicate correlation key,
-# minted by the allocator that exists to prevent exactly that. The consolidation is still right;
-# what was wrong was modelling the risk as a message instead of as a parameter of the decision.
-# ⛔ AND THE FIRST FIX FOR IT WAS AN ARM PATCH, WHICH IS WHY IT MISSED. It re-parameterised the
-# 2xx-undecodable arm alone and left the TRANSPORT arm handing the same duplicate back on an
-# ordinary network flake, while this file's own header asserted the gap was intended. The rule
-# is therefore stated over the arm SET and not per arm: EVERY arm in which the call may have
-# SPENT a number and the outcome is UNKNOWN refuses, and they share one refusal (spent_refusal
-# below) so a new arm inherits the ruling instead of re-deciding it.
-# ⛔ THAT SENTENCE IS A DESIGN RULE AND IS NOT ITSELF CHECKED — it was twice written as CHECKED
-# and twice falsified (the history is at $NDL_NO_SPEND above, with the arm shapes). What IS
-# checked is the CALL SITE's guarantee: a consuming call returning without $NDL_NO_SPEND refuses,
-# whatever arm produced it. Obey the rule and the operator gets this arm's own words; ignore it
-# and the call site still refuses, in generic ones.
-# tests/next-dl-selftest.sh STILL lifts this function's body and reds on any `exit 1` past the
-# request that is neither inside the `non-consuming` guard nor pinned `NOTHING WAS SPENT` on its
-# own line or the two above it — kept as a FIRST LINE that names the offending arm, not as the
-# guarantee. That leg is watched RED both ways: with the 404 arm's declaration deleted, and with
-# the 502/503/504 arm re-planted.
-# ⛔ Do not "simplify" this back into two functions, and do not re-derive `<consumption>` from
-# `$method`: POST is not what makes a call consuming — the route's semantics are, and a
-# non-consuming POST on this API would silently inherit the fail-closed arm.
-#
 # dl_sequence_call <method> <path> <jq-field> <endpoint-label> <consumption> <fallback-risk>
-#   <consumption> — `consuming` if this route SPENDS a number server-side, `non-consuming` if it
-#       only reads. It DECIDES the transport-failure and 2xx-undecodable arms below. The test is
-#       for the exact token `non-consuming` and every other VALUE is treated as consuming,
-#       deliberately: an unknown value lands on the FAIL-CLOSED side.
-#       An OMITTED argument is an unbound `$6` below: this subshell dies at rc 1 having declared
-#       nothing, which the claim's call site refuses, and a peek falls back.
-#   0 → the positive integer on stdout.
-#   1 → BENIGN: the caller falls back to the offline max+1 scan — but on the CONSUMING route only
-#       when the arm ALSO printed $NDL_NO_SPEND on stdout, which is the positive declaration
-#       described at that constant. The non-consuming caller needs no declaration: a GET spends
-#       nothing, so there is nothing for it to protect. Its causes are not the same set
-#       on both routes, and the rc does not say which fired, so each prints its OWN line through
-#       `unusable` before returning (card#7214) — the caller cannot re-derive it (that is the
-#       conflation this closes) and the operator must be able to, since "this kanban has no such
-#       route" and "I could not reach this kanban" are different actions. On EITHER route: no
-#       config (nothing was called) and endpoint ABSENT (HTTP 404). On a NON-CONSUMING call
-#       ALSO: a transport failure, and a 2xx carrying no usable value — nothing was spent on a
-#       GET, and an unreadable body is indistinguishable from an older response shape, so
-#       aborting there would break every board predating the route. Any new way to reach exit 1
-#       from here owes a distinct `unusable` cause — CHECKED, not asked for: the selftest DERIVES
-#       the cause set from this function's own `unusable` call sites (it does not restate them)
-#       and reds when a derived cause is driven by no leg, which is what a fifth cause added here
-#       with no coverage produces.
-#   3 → the caller MUST abort rather than quietly answer from the offline scan, because a
-#       wrong-but-plausible DL is worse than no DL: it lands in a decision log and becomes a
-#       duplicate correlation key nobody re-checks. Its members:
-#         * endpoint PRESENT but the call FAILED (any non-2xx other than 404), either route;
-#         * a CONSUMING call whose TRANSPORT DIED (curl exited non-zero) — the request may have
-#           been applied before the answer was lost, and nothing here can tell which (card#10230);
-#         * a CONSUMING call answered 2xx with a body carrying no usable number — the number may
-#           already be spent, so falling back would mint the duplicate (card#10230).
-#       The transport and 2xx-undecodable members share ONE rule, and it is the rule and not the
-#       arms that is stated: a CONSUMING call that may have SPENT and whose outcome is UNKNOWN
-#       refuses — both go through `spent_refusal`, which is where that rule lives. A new arm
-#       reaching the mint is dispositioned by that rule, not by being added to this list —
-#       patching one arm at a time is how the transport arm survived card#10230's first pass.
-#       What makes that a CHECK rather than a hope is the CALL SITE, not this list and not the
-#       structural leg: an arm that neither refuses here nor prints $NDL_NO_SPEND is refused
-#       there, by default, however it is spelled.
-#       The CAUSE set is unchanged by any of it (each still prints its own `unusable` line);
-#       what moved is the DISPOSITION, and only for the caller that spent.
+# The one request function for both DL-sequence routes, so that both judge "absent" and "failed" the
+# same way. No `curl -f`: the status is what tells a missing route (404) from a failed call.
+#
+#   <consumption>    `consuming` when the route spends a number on the server, `non-consuming` when
+#       it only reads. It decides the two arms whose outcome is unknown: a transport failure and a
+#       2xx without a usable number. Only the exact token `non-consuming` counts as non-consuming, so
+#       a misspelled value fails closed. An OMITTED argument kills this subshell at the unbound `$6`,
+#       rc 1 with nothing declared: the claim refuses that, a peek falls back.
+#       Do not derive it from <method>: what spends a number is the route, not the POST.
+#   <fallback-risk>  what would be wrong with a number from the offline scan; message text only.
+#
+# Returns:
+#   0  the positive integer is on stdout.
+#   1  no number, and the caller may use the offline scan. A consuming caller may do so ONLY when
+#      stdout holds $NDL_NO_SPEND. The causes:
+#        * either route: the config could not be resolved, so no request was made; or HTTP 404, the
+#          route does not exist on this kanban;
+#        * non-consuming only: a transport failure, or a 2xx without a usable number. That body
+#          cannot be told from an older response shape, and a GET spent nothing.
+#      Each cause prints its own line through `unusable`, because the rc does not name it and "no
+#      such route here" and "could not be reached" need different actions. The selftest derives the
+#      causes from the `unusable` calls and reds when one of them is never exercised.
+#   3  the caller MUST abort: a wrong but plausible DL ends up in a decision log as a duplicate that
+#      nobody checks again. The causes:
+#        * either route: any other status, i.e. the endpoint is present but the call failed;
+#        * consuming only: a transport failure, or a 2xx without a usable number.
+#
+# THE RULE behind the consuming arms: a call that may have spent a number and whose outcome is
+# unknown REFUSES. The offline scan cannot see a number that was claimed but never stamped on a card,
+# so it would answer with that number or a lower one. A new arm of this kind calls spent_refusal; if
+# it neither refuses nor declares, the claim's call site refuses for it, in general words.
+# tests/next-dl-selftest.sh also reports every `exit 1` after the request that is neither inside the
+# `non-consuming` guard nor marked `NOTHING WAS SPENT` on its own line or the two above it. That test
+# reads the text, so it misses an arm spelled another way; the call site does not.
 dl_sequence_call() (
     method="$1"; path="$2"; field="$3"; label="$4"; consumption="$5"; risk="$6"
-    # The rc-1 cause channel. Written HERE and not by the caller because this is the only
-    # scope that knows WHICH cause happened; the caller sees one exit code.
+    # Here and not in the caller: only this scope knows which cause it was.
     unusable() { echo "next-dl: NO AUTHORITATIVE NUMBER — the $label $1." >&2; }
-    # The ONE renderer of a response body (canon #5; second caller minted by card#10230's first
-    # pass and hoisted by its second). It matters beyond taste: these bytes are an untrusted
-    # third party's — the 2xx-undecodable arm is designed around a gateway's SSO or WAF page —
-    # and they are emitted RAW. This is the single place a scrub or a width policy can live.
-    # ⛔ THE MASK RUNS BEFORE THE BOUND, and the order is load-bearing: cutting first SPLITS a
-    # credential, and half a token no longer EQUALS the token, so the literal match then finds
-    # nothing and the surviving prefix is printed (card#7500's scrub-before-truncate trap). Same
-    # ruling, same reasoning and the same instrument as the co-vendored sibling renderer,
-    # `resp_detail` in bin/promote-released-cards — cited by FUNCTION, not by line.
-    # ⛔ AND THE CONTROL-BYTE SCRUB IS THE SIBLING'S TOO, WHICH IT WAS NOT WHEN THE LINE ABOVE WAS
-    # FIRST WRITTEN (card#10230, round 7). The mask was ported from `resp_detail` and the scrub was
-    # not, so the parity that sentence asserts did not exist: this bounded with `tr '\n' ' '`, which
-    # converts LF and NOTHING ELSE, and MEASURED on a gateway-style body an ESC, a BEL and a CR each
-    # reached the operator's terminal — the CR letting a third party's page overwrite the very line
-    # that says a DL may already have been spent. The chain below is the sibling's, byte for byte,
-    # and it is also what actually makes this ONE line: `tr '\n' ' '` never touched CR. ⚠ ITS LIMIT
-    # IS C1, NOT C0 — 0x80-0x9F (0x9B CSI included) survives, deliberately, and the measurement and
-    # the reason extending it would CORRUPT legitimate UTF-8 are `resp_detail`'s own paragraph, not
-    # restated here. What holds the two chains together is not this comment: the pair is registered
-    # in tests/mirror-pair-parity-selftest.sh, which drives BOTH renderers over one control-byte
-    # corpus, so a fix landing in one copy and missing its twin reds.
-    # ⛔ WHAT IS MASKED IS THIS CALL'S OWN BEARER TOKEN, AND A PATTERN SCRUB IS DELIBERATELY NOT
-    # ADDED. The bearer is the one secret a response body can actually come to contain — it goes
-    # out in a header and a server rendering debug output echoes request headers into its own error
-    # page (MEASURED on the sibling against a header-echoing server: the body came back carrying
-    # `"Authorization": "Bearer <the token>"` verbatim) — and a literal match on it cannot miss and
-    # cannot mangle JSON. ⚠ RESIDUAL, STATED RATHER THAN CLAIMED AWAY: a session identifier the
-    # THIRD PARTY minted — the `?sid=`/`SAMLRequest=` in a gateway SSO or WAF page, which is this
-    # arm's designed-for producer — is NOT masked. A key=value pattern list would not close it
-    # either: it would be one key name behind whatever the next gateway spells it, while reading
-    # like a guarantee. What bounds that exposure is this function's own cut below and the
-    # stderr-only channel — named as the cut rather than as its width, which lives on that line.
-    # The token is re-read here rather than carried in a variable, through the same
-    # kb_token_file_read that feeds kb_auth_header below, so these are the bytes that went on the
-    # wire, and no resolved secret is held anywhere a later edit could print. The mask itself is
-    # the lib's kb_mask_token — this function owns only the excerpt's line-shaping and cut.
-    # ⛔ AND THE RE-READ FAILING IS ITS OWN OUTCOME, NOT AN EMPTY TOKEN. Scoring an unreadable
-    # token file as "no token, nothing to mask" is the read-outcome-collapse class
-    # (tests/read-outcome-collapse-selftest.sh) landing on a SECRET: the file deleted or made
-    # unreadable between the request and this render leaves a real credential in the body and no
-    # mask over it. So a failed read WITHHOLDS the excerpt and says so. An EMPTY but readable
-    # token is a different, measured outcome: nothing went out on the wire to find, and the body
-    # is quoted whole.
-    # ⛔ IT TAKES THE BODY BY NAME — resp_excerpt <varname> (card#12177). A body passed as an
-    # argument is in the words xtrace prints at the call line, so under `bash -x` an echoed token
-    # was traced there before this mask ran. The variable is read with xtrace suspended until the
-    # mask has run, so a caller passes the NAME of the variable holding the body.
+    # resp_excerpt <NAME of the variable holding the body>: the one renderer of a response body. The
+    # body is a third party's text (a gateway's login page, say), so it is masked, reduced to one
+    # clean line and cut.
+    # By NAME: as an argument the body would be in the words `bash -x` prints at the call line,
+    # before the mask has run. xtrace stays suspended until it has.
+    # The mask runs BEFORE the cut: a token cut in half no longer matches, and its first half would
+    # be printed.
+    # The bearer needs masking because a server's error page can echo the request's headers.
+    # kb_mask_token states what it does not reach, such as a session id that the third party made
+    # and shows outside an address; only the cut and the stderr-only channel limit that.
+    # The token is read again, by the same kb_token_file_read that fed the request, so that no
+    # variable holds it where a later edit could print it. A FAILED read withholds the excerpt,
+    # because the body may hold a token that cannot be masked. An empty token is not a failed read:
+    # none was sent, so there is none to mask.
     resp_excerpt() {
         local tok _kbx
         kb_token_file_read tok "$token_file" || {
@@ -444,32 +327,20 @@ dl_sequence_call() (
         local body="${!1}"
         kb_mask_token body "$tok" "$body"
         kb_xtrace_restore _kbx
-        # One log LINE: newlines/tabs/CR to spaces, then C0 controls AND DEL dropped, runs squeezed
-        # — `resp_detail`'s chain, and the reason it is a chain rather than one `tr` is in that
-        # function's own comment. Then, and only then, the cut.
+        # The same chain as resp_detail in bin/promote-released-cards, which also says why the C1
+        # bytes stay. tests/mirror-pair-parity-selftest.sh holds the two equal.
         body="$(printf '%s' "$body" | tr '\n\r\t' '   ' | tr -d '\000-\010\013\014\016-\037\177' | tr -s ' ')"
         body="${body# }"; body="${body% }"
         printf '%s' "$body" | head -c 300
     }
-    # ONE refusal for EVERY arm where the call may have SPENT a number and the outcome is
-    # UNKNOWN. A function and not two messages, because the ruling is the arm SET's and not any
-    # one arm's: a future arm reaching the mint with spend possible calls this, and a fix that
-    # patched a single arm is precisely what left the transport arm live through card#10230's
-    # first pass. <what-happened> is the only per-arm part. [<raw-body>] is OMITTED where no
-    # answer was read at all — quoting an empty excerpt there would suggest the server said
-    # nothing, when in fact nothing was heard.
-    # ⛔ AND IT NAMES NO RECOVERY RUNBOOK, deliberately. It used to point at
-    # docs/DL-COUNTER-RECOVERY.md, whose scope is a counter STRANDED in the wrong range and whose
-    # remedy force-deletes cards and resets the sequence. What this refusal reports is a ONE-NUMBER
-    # gap, for which that runbook is not merely unnecessary but destructive — and the very next
-    # clause of this same message says the gap is fine, so the pointer contradicted its own
-    # sentence. The volume is why it mattered this round: the transport arm made an ordinary
-    # network flake the common producer of this message, where a gateway HTML page had been.
-    # The clause is omitted when the NAMED body is empty, not only when no name is passed: a 2xx
-    # with a genuinely empty body is an arm that DID read an answer and names an empty variable
-    # here, and quoting it would print a dangling `Response:` with nothing after it — which reads
-    # as a server that said something unquotable rather than one that said nothing. The test runs
-    # untraced because it expands the body.
+    # The one refusal for every arm where the call may have spent a number and the outcome is
+    # unknown. <what-happened> is the only part that differs per arm.
+    # The Response clause is left out without a body name and for an empty body: a `Response:` with
+    # nothing after it reads as an answer that could not be shown. That test runs untraced because it
+    # expands the body.
+    # The message names no recovery runbook on purpose: docs/DL-COUNTER-RECOVERY.md is for a counter
+    # stranded in the wrong range, and it force-deletes cards and resets the sequence. Here at most
+    # one number is lost, and a gap needs no repair.
     spent_refusal() {   # <what-happened> [<NAME of the variable holding the raw body>]
         local _ndx
         kb_xtrace_off _ndx
@@ -478,29 +349,15 @@ dl_sequence_call() (
         kb_xtrace_restore _ndx
         echo "next-dl: that call CONSUMES a number, so the $label $1 — REFUSING to mint. The offline max+1 scan cannot see a claimed-but-unstamped DL, so a number from it would be at or below the one that may just have been spent: a duplicate DL, which is the one answer an allocator must never give. Falling back here would be that duplicate, $risk. An unread claim simply burns a number: a GAP in the sequence is expected and fine and needs NO recovery action — check the counter with 'next-dl ${project_args[*]} --peek', fix the cause, and retry.${quoted:+ Response: $(resp_excerpt "$2")}" >&2
     }
-    # The POSITIVE counterpart of spent_refusal, and the ONLY way past the claim's call-site belt.
-    # Called by an arm that can prove no number was allocated; see $NDL_NO_SPEND for why the
-    # default is refusal. It writes to STDOUT because that is the channel the caller already
-    # captures, and the token is not a uint, so nothing downstream can mistake it for an answer.
-    # ⛔ DO NOT call this from inside the `non-consuming` guard. Those arms are benign because of
-    # the ROUTE, not because the server proved anything — declaring there would bless them for a
-    # CONSUMING call too, the day someone widens that guard.
+    # The counterpart of spent_refusal, for an arm that can prove that no number was allocated (see
+    # $NDL_NO_SPEND).
+    # Never call it inside the `non-consuming` guard. Those arms are harmless because of the route,
+    # not because the server proved anything, and the declaration would also cover a consuming call if
+    # that guard were ever widened.
     nothing_spent() { printf '%s' "$NDL_NO_SPEND"; }
-    # ⛔ THE CAUSE IS RELAYED, NEVER ENUMERATED. This line used to list the resolve failures
-    # longhand — a copy of kb_resolve_env's return contract, written before that contract grew
-    # rcs 6 and 7, so an undeclared api host (rc 6) or an undeclared token file (rc 7) printed
-    # a five-item list containing neither: measured, `next-dl kanban` against a host env whose
-    # KANBAN_EXPECTED_HOST did not match its KBCARD_API printed all five causes and then
-    # `board config incomplete (rc=6)` from a LATER call. A restatement of a contract owned
-    # elsewhere is what went stale; the fix is to have no copy, not a longer one.
-    # kb_resolve_env's own contract block in bin/_kb-board-lib.sh owns the rc list, and
-    # resolve_board_cfg already prints the specific reason — so capture that and relay it.
-    #
-    # Emitted HERE only under --require-counter: that mode refuses before the offline scan's
-    # board read, which is the UNmuted second call that prints this same reason in the normal
-    # path. So the reason reaches the operator exactly once in both modes — and the
-    # "Fix the cause above" the refusal prints now has a real cause above it, which under the
-    # old enumeration it did not.
+    # The reason is relayed, never listed: kb_resolve_env in bin/_kb-board-lib.sh owns the set of
+    # causes. It is printed here only under --require-counter, which refuses before the offline scan.
+    # Otherwise the scan resolves the config again and prints the reason itself.
     cfgerr="$(mktemp)"
     cfg="$(resolve_board_cfg 2>"$cfgerr")" || {
         unusable "was never called: this board's config could not be resolved"
@@ -511,71 +368,52 @@ dl_sequence_call() (
     }
     rm -f "$cfgerr"
     IFS=$'\t' read -r api board token_file <<<"$cfg"
-    # Auth via stdin herestring (-H @- <<<) so the token never enters argv (#3569) + portable
-    # (no /dev/fd process-sub dependency that breaks native mingw64 curl, #34).
-    # xtrace is suspended from the capture through the split below: `resp=` and `body=` would
-    # otherwise trace a body that can carry the echoed token (card#12177).
+    # The auth header goes in on stdin, so that the token never enters argv, and as a herestring,
+    # because process substitution fails with native mingw64 curl.
+    # xtrace is suspended until the split below: `resp=` and `body=` would trace a body that can echo
+    # the token.
     local _ndx
     kb_xtrace_off _ndx
     resp="$(curl -sS -g -w $'\n%{http_code}' -X "$method" \
         -H @- -H "Accept: application/json" \
         "$api/boards/$board/$path" 2>/dev/null <<<"$(kb_xtrace_off; kb_token_file_read tok "$token_file" || tok=""; kb_auth_header "$tok")")" || {
         kb_xtrace_restore _ndx
-        # THE TRANSPORT DIED. ONE cause, TWO dispositions, and the parameter — not the prose —
-        # decides which (card#10230), exactly as the 2xx-undecodable arm below does. The CAUSE
-        # line is unconditional and unchanged: it is still NOT a 404, because nothing was
-        # learned about whether the route exists, and "not deployed" would be a fabricated
-        # finding about the server.
+        # Not reported as "not deployed": nothing was learned about whether the route exists.
         unusable "could not be REACHED (curl transport failure — no HTTP status came back, so whether the route exists here is unknown)"
         if [[ "$consumption" == "non-consuming" ]]; then
-            # A GET allocates nothing, so there is nothing to protect: the benign fallback is
-            # right, and refusing here would take --peek's whole offline path away (card#7214).
+            # A GET allocates nothing, and refusing here would take away --peek's offline path.
             exit 1
         fi
-        # A POST that did not complete is NOT a POST that never arrived. curl exits non-zero for
-        # a lost response, a mid-transfer reset and a timeout as well as for a refused
-        # connection, and this call sets no --connect-timeout/--max-time, so the realistic
-        # producer is a proxy-side reset AFTER the claim reached the server. The lib states this
-        # reading once for every write in this tree (kb_api's $KB_API_RC_TRANSPORT contract:
-        # "the outcome is UNKNOWN, NOT 'nothing was written'"), and it is not re-derived per
-        # bin. So: refuse, and SAY that the tool cannot tell which happened.
+        # curl fails for a lost response, a reset or a timeout as well as for a refused connection,
+        # so the server may have applied the claim. $KB_API_RC_TRANSPORT in bin/_kb-board-lib.sh
+        # reads every write this way.
         spent_refusal "may ALREADY have allocated a number this run never read an answer to — the request did not complete, so nothing here can tell a claim the server applied from one that never arrived"
         exit 3
     }
     http="${resp##*$'\n'}"; body="${resp%$'\n'*}"
     kb_xtrace_restore _ndx
-    # `2[0-9][0-9]` is a glob BRACKET RANGE, so it is a COLLATION range: under a UTF-8 locale
-    # it admits non-ASCII digits (card#5409). $http is curl's own %{http_code} and is ASCII by
-    # construction, so nothing can reach it that this would misclassify — the pin is here
-    # because what makes a range legitimate is that it is C-collated, not that today's writer
-    # can vouch for today's input, and tests/locale-range-guard-selftest.sh enforces exactly
-    # that structural property rather than a list of blessed lines.
+    # `[0-9]` is a collation range, which a UTF-8 locale can widen to non-ASCII digits. curl's status
+    # is always ASCII, but tests/locale-range-guard-selftest.sh requires every such range to run in
+    # the C locale.
     local LC_ALL=C
     case "$http" in
         2[0-9][0-9])
             val="$(kb_parse_resp "$body" -r "$field // empty")"
             kb_is_uint "$val" && [[ "$val" -ge 1 ]] || {
-                # 2xx but no positive value: the route ANSWERED and we cannot read it. ONE cause,
-                # TWO dispositions, and the parameter — not the prose — decides which (card#10230).
+                # The route answered, but with nothing this tool can read as a number.
                 unusable "answered HTTP $http but carried no usable number at $field (an older response shape, or a body that could not be read)"
                 if [[ "$consumption" == "non-consuming" ]]; then
-                    # Nothing was spent, and the body is indistinguishable from an older response
-                    # shape, so the benign fallback is right — aborting here would refuse every
-                    # board predating the route.
+                    # An older response shape looks the same, so refusing would break --peek on every
+                    # board whose kanban still sends it.
                     exit 1
                 fi
                 spent_refusal "may ALREADY have allocated a number this response did not carry back" body
                 exit 3
             }
             printf '%s' "$val" ;;
-        # ⛔ THE DECLARATION ON THIS ARM'S `exit 1` IS LOAD-BEARING, NOT DECORATION — it is the
-        # only thing standing between this arm and the structural leg in
-        # tests/next-dl-selftest.sh, which reds on any `exit 1` past the request that is neither
-        # inside the `non-consuming` guard nor carries that declaration on its own line or the two
-        # above it. Deleting it without moving the arm reds that leg, which is how the leg was
-        # watched fail. ⚠ And this paragraph deliberately does not spell the token: written within
-        # two lines of the exit it would PIN the line by itself, and the arm would then be exempt
-        # by its own commentary — measured, that is exactly what an earlier draft did.
+        # Keep the marker in the comment on this arm's `exit 1`: tests/next-dl-selftest.sh reports
+        # the line without it. Do not repeat its words in a comment nearer to the exit, because they
+        # would satisfy the test there too.
         404)   # endpoint not deployed — benign; fall back to the offline scan
             unusable "is NOT DEPLOYED on this board's kanban (HTTP 404) — this kanban predates the DL-sequence route"
             nothing_spent
