@@ -6,6 +6,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ## [Unreleased]
 
+### Changed
+
+- **card#16315** (#PRNUM) — **Inside `kbcard`, the long `patch` and `reorder` commands are now lists of short, named steps, and one shared step each reads a whole board and a single card.** Nothing changes for users: the commands, messages, exit codes and requests are the same. **[vendor]** nothing to do.
+
 ### Fixed
 
 - **card#16186** (#592) — **⚠ Exit status changed: `promote-released-cards` stops with an error when the search pattern in the release settings is broken.** With a mistake in `ref_token_regex` in `.release-pr.json`, such as a missing bracket (`DL-[0-9+`), it printed "no shipped refs in range — nothing to do" and ended with `rc 0`. The release looked finished, but cards found by decision number stayed in their old column.

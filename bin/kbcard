@@ -1441,11 +1441,10 @@ _kbc_read_card() {
 # stderr, on EVERY non-zero rc of fetch_board_cards: a cut-off list must not pass for the whole one,
 # so the caller uses no card of a failed read. The message names the rc and no cause, by the wording
 # rule at fetch_board_cards' header; KB_FETCH_LOUD is set, so the line that knows the cause prints
-# directly above it. Call it in `$(…)`, which also keeps xtrace off in that subshell alone.
+# directly above it.
 _kbc_board_cards() {
-    local rc=0
-    kb_xtrace_off
-    fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}" "${3:-}" || rc=$?
+    local rc=0 _kbx
+    kb_xtrace_off _kbx; fetch_board_cards "$KB_API" "$KB_TOKEN" "$KB_BOARD_ID" "${BOARD_PAGE_CAP:-50}" "${3:-}" || rc=$?; kb_xtrace_restore _kbx
     [[ "$rc" -eq 0 ]] && return 0
     echo "kbcard: $1 did not return a complete card list${3:+ for this search} (fetch rc=$rc)$2" >&2
     return 1
