@@ -37,7 +37,6 @@ board-session-close-selftest 22
 promote-source-qualify-selftest 22
 read-outcome-collapse-selftest 22
 release-tag-check-selftest 22
-kbcard-selftest 18
 release-pr-body-revert-selftest 18
 dependabot-reconcile-selftest 15
 kbcard-text-selftest 15
@@ -76,6 +75,9 @@ promote-program-withhold-selftest 5
 board-stats-selftest 4
 decision-log-selftest 4
 gh-code-search-selftest 4
+kbcard-selftest 4
+kbcard-text-file-selftest 4
+kbcard-unreadable-answer-selftest 4
 promote-token-role-selftest 4
 run-coverage-check-selftest 4
 ROWS

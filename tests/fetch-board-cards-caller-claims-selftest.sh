@@ -159,7 +159,7 @@ is_rc 'board read failed (fetch rc=1)' && bad "a hardcoded rc must not satisfy t
 #                                        outcome are this row's, and the tail may still name no cause
 #   bin/kbcard             list          rc 1,2,3,4
 #   bin/kbcard             search        rc 1,2,3,4,5 (measured by
-#                                        tests/kbcard-selftest.sh, which drives all FIVE
+#                                        tests/kbcard-search-selftest.sh, which drives all FIVE
 #                                        through the verb — rc 5 is the search term's own
 #                                        encode refusal and is reachable at no other call,
 #                                        since it fires only when a query was passed)
