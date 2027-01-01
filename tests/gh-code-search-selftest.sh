@@ -45,11 +45,11 @@
 # `tests/pipeline-free-match-selftest.sh` owns the measurement of the two renderings.
 #
 # WHAT A GREEN RUN HERE PROVES: that the tool maps a given `gh` (rc, stdout, stderr) triple to the
-# documented (rc, stdout, stderr) triple, that it sends one request, which carries the query and
-# per_page it was given, and that a reader that stops reading cannot change any of that — for
-# `head -n 1` and `head -n 0`, on stdout alone and on the merged stream, for one payload past the
-# pipe buffer, and for a stderr that cannot be written at all. It proves nothing about what the real
-# `search/code` returns.
+# documented (rc, stdout, stderr) triple, that it calls `gh api` once in every state and never for a
+# refused command line or `--help`, that the request carries the query and per_page it was given,
+# and that a reader that stops reading cannot change any of that — for `head -n 1` and `head -n 0`,
+# on stdout alone and on the merged stream, for one payload past the pipe buffer, and for a stderr
+# that cannot be written at all. It proves nothing about what the real `search/code` returns.
 #
 # NOT COVERED: a reader killed in the middle of a read, and a full filesystem on STDOUT. The second
 # is deliberately unguarded in the tool: `_put` tolerates every failed write, so a complete payload
@@ -65,13 +65,22 @@ BIN="$HERE/../bin/gh-code-search"
 _need -x "$BIN"
 _need -r "$HERE/../bin/_kb-board-lib.sh"
 
-_mktmp_scratch
+# No start below may find the operator's GitHub login. Only the opt-in live leg gets it back, through
+# `_live`: `export -n` hides a variable from child processes and keeps its value in this shell.
+REAL_HOME="$HOME"
+GH_LOGIN_VARS=(GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR XDG_CONFIG_HOME)
+export -n "${GH_LOGIN_VARS[@]}"
+_mktmp_scratch --home
 UB="/usr/bin:/bin"
 STUB="$TMP/bin"; mkdir -p "$STUB"
 cp "$HERE/_gh-code-search-stub.sh" "$STUB/gh"
 chmod +x "$STUB/gh"
+# Where the scratch directory cannot hold an executable (a noexec mount), PATH falls through to a real
+# `gh` in $UB.
+[[ "$(PATH="$STUB:$UB"; command -v gh)" == "$STUB/gh" ]] \
+    || { echo "selftest: the gh stand-in in $STUB cannot be executed, so a real gh would answer" >&2; exit 1; }
 BODIES="$TMP/bodies"; mkdir -p "$BODIES"
-OUTF="$TMP/out"; ERRF="$TMP/err"; ARGV="$TMP/argv"
+OUTF="$TMP/out"; ERRF="$TMP/err"; ARGV="$TMP/argv"; STARTS="$TMP/starts"
 
 # ---------------------------------------------------------------------------
 # Fixture bodies. Each is a WHOLE response body, written once and named for the state it is
@@ -94,28 +103,21 @@ _body() {
 _body complete-2   2460 false "$(_item acme/app src/A.php)" "$(_item acme/app src/B.php)"
 _body complete-0   0    false
 _body complete-big 80740352 false "$(_item acme/app src/A.php)"
-# THE DEFECT, verbatim off the wire: this is the exact body `repo:<private> class` returned on
-# the reference seat, and the byte-identical body a term that CANNOT exist returned too.
+# The exact body that the live endpoint returned for `repo:<private> class`, and, byte for byte, for a
+# term that CANNOT exist.
 _body unanswered   0    true
 _body partial-2    17   true  "$(_item acme/app src/A.php)" "$(_item acme/app src/B.php)"
-# A flagged ZERO that nonetheless carries an item. GitHub has NOT been seen to produce this, and
-# it exists here for a measured reason: the dispatch is on (`total_count`, `incomplete_results`)
-# while `items` is an independent axis, so against the real `unanswered` body — which carries no
-# item — the "no item line leaks out" assertion could not fail, and a mutation that emitted the
-# items on that branch reddened NOTHING. It is a fixture, not a handled case: the tool grows no
-# code for it, the branch already withholds everything, and this is what makes that observable.
+# A flagged ZERO that nonetheless carries an item. GitHub has NOT been seen to produce this. `items`
+# is independent of the two fields that the dispatch reads, and the `unanswered` body carries no item,
+# so only this fixture can show an item that leaks out.
 _body unanswered-with-item 0 true "$(_item acme/app src/A.php)"
-# THE OTHER EMPTY: a flagged NON-ZERO count with an EMPTY item set. `total -eq 0` was the sole
-# discriminator, so this reached PARTIAL at rc 3 and printed `items_returned=0` — the empty
-# result set the withholding doctrine forbids, wearing a count that merely looks like an answer.
-# The count is an ESTIMATE the tool's own header bars from equality tests; the item set is what
-# was measured. Standing: NOT observed live — same as `unanswered-with-item` — but `items` and
-# `total_count` are independent axes of the envelope and the flag says this call did not finish,
-# so nothing rules it out; and unlike that fixture this one changed the TOOL, because the branch
-# it lands in decided whether an empty result set is printed.
+# THE OTHER EMPTY: a flagged NON-ZERO count with an EMPTY item set. The count is an ESTIMATE and the
+# item set is what was measured, so this must be UNANSWERED too, never PARTIAL with
+# `items_returned=0`. Not observed live, but `items` and `total_count` are independent fields of the
+# envelope and the flag says that the call did not finish, so nothing rules it out.
 _body flagged-empty-items 17 true
-# A page that comes back FULL at exactly ten items — the fixture the `--per-page 010` case needs,
-# because the base-8 defect was only observable where `items_returned == --per-page` decides.
+# A page that comes back FULL at exactly ten items, for the `--per-page 010` case: a base-8 reading
+# shows only where `items_returned == --per-page` decides.
 _full10=(); for _i in 1 2 3 4 5 6 7 8 9 10; do _full10+=("$(_item acme/app "src/F$_i.php")"); done
 _body full-10 9999 false "${_full10[@]}"
 # A payload larger than the 64 KiB pipe buffer (~92 KB rendered). Nothing about the padding is
@@ -139,17 +141,15 @@ printf '{"total_count":1,"incomplete_results":false,"items":[{"path":"src/A.php"
 printf '{"total_count":1,"incomplete_results":false,'                     > "$BODIES/truncated.json"
 printf '[]'                                                               > "$BODIES/array.json"
 : > "$BODIES/empty.json"
-# A count that is a NUMBER to jq but not an integer to bash. `type == "number"` is true for both,
-# which is how they reached an arithmetic test.
+# A count that is a NUMBER to jq but not an integer to bash: `type == "number"` is true for both, and
+# bash arithmetic faults on them.
 printf '{"total_count":0.0,"incomplete_results":false,"items":[]}'        > "$BODIES/total-float.json"
 printf '{"total_count":1e2,"incomplete_results":false,"items":[]}'        > "$BODIES/total-exponent.json"
-# TWO concatenated documents. `jq` reads a document STREAM, so the gate emitted two lines and the
-# `read -r` below consumed only the first — the flagged zero in the second was discarded and the
-# run reported COMPLETE rc 0. Not producible by a non-`--paginate` `gh api` call: a hole in the
-# gate, closed as one, not a live defect.
+# TWO concatenated documents. `jq` reads a document STREAM, and a gate that looked only at the first
+# would drop the flagged zero in the second and report COMPLETE. A `gh api` call without `--paginate`
+# cannot produce it.
 printf '{"total_count":5,"incomplete_results":false,"items":[]}\n{"total_count":0,"incomplete_results":true,"items":[]}' > "$BODIES/two-docs.json"
-# THE FLAGGED FLOAT ZERO — the shape that made the non-integer count a correctness defect and not
-# a cosmetic one: it carried `incomplete_results: true`, i.e. this tool's own subject.
+# THE FLAGGED FLOAT ZERO: the same count with `incomplete_results: true`, which must not reach PARTIAL.
 printf '{"total_count":0.0,"incomplete_results":true,"items":[%s]}' "$(_item acme/app src/A.php)" > "$BODIES/float-zero-flagged.json"
 
 # ---------------------------------------------------------------------------
@@ -158,15 +158,23 @@ printf '{"total_count":0.0,"incomplete_results":true,"items":[%s]}' "$(_item acm
 # ---------------------------------------------------------------------------
 GRC=0; GERR=""; BODY=""
 
-# _tool <tool-args…> — the bin as a process, with the stub first on PATH and the current fixture.
+# _tool <tool-args…> — the bin as a process, with the stub first on PATH and the current fixture. It
+# notes in $STARTS how many `gh api` calls the start made and how many it may make: none for --help
+# and for a refused command line (rc 2), else exactly one. A file, because most callers are subshells;
+# `== the requests ==` at the end reads it.
 _tool() {
-    env PATH="$STUB:$UB" GCS_BODY="$BODY" GCS_RC="$GRC" GCS_STDERR="$GERR" GCS_ARGV="$ARGV" "$BIN" "$@"
+    local rc=0 may=1
+    : > "$ARGV"
+    env PATH="$STUB:$UB" GCS_BODY="$BODY" GCS_RC="$GRC" GCS_STDERR="$GERR" GCS_ARGV="$ARGV" "$BIN" "$@" || rc=$?
+    if [[ "$rc" -eq 2 || "${1:-}" == --help ]]; then may=0; fi
+    printf 'sent %s, may send %s: body=%s gh_rc=%s rc=%s args=%q\n' \
+        "$(grep -cx api "$ARGV" || true)" "$may" "${BODY##*/}" "$GRC" "$rc" "$*" >> "$STARTS"
+    return "$rc"
 }
 
 # run <tool-args…> — drive the bin as a process with the current fixture selection.
 run() {
     RC=0
-    : > "$ARGV"
     _tool "$@" >"$OUTF" 2>"$ERRF" || RC=$?
     OUT="$(cat "$OUTF")"; ERR="$(cat "$ERRF")"
 }
@@ -184,7 +192,7 @@ run_piped() {
     local reader=()
     while [[ "${1:-}" != "--" ]]; do reader+=("$1"); shift; done
     shift
-    : > "$ARGV"; : > "$RCF"
+    : > "$RCF"
     { local irc=0
       _tool "$@" 2>"$ERRF" || irc=$?
       printf '%s' "$irc" > "$RCF"
@@ -206,7 +214,7 @@ run_merged() {
     local reader=()
     while [[ "${1:-}" != "--" ]]; do reader+=("$1"); shift; done
     shift
-    : > "$ARGV"; : > "$RCF"
+    : > "$RCF"
     { local irc=0
       _tool "$@" 2>&1 || irc=$?
       printf '%s' "$irc" > "$RCF"
@@ -294,10 +302,9 @@ eq "stderr refuses the zero in words"              "true"  "$(has 'That zero is 
 eq "stderr names the git/trees fallback"           "true"  "$(has 'git/trees/<ref>?recursive=1' "$ERR")"
 eq "stderr names the contents fallback"            "true"  "$(has '/contents/<path>' "$ERR")"
 eq "…with the repo resolved out of the query"      "true"  "$(has 'repos/acme/app/git/trees' "$ERR")"
-# ⛔ NO STABILITY HEURISTIC — measured, not grepped. The confounded "a `false` flag comes with a
-# stable count" hypothesis would be implemented as a re-run. The stub records EVERY invocation, so
-# a second one is counted even when the tool throws its answer away.
-eq "exactly ONE search request — no retry loop"    "1"     "$(grep -c '^search/code$' "$ARGV")"
+# ⛔ NO STABILITY HEURISTIC. "A `false` flag comes with a stable count" is confounded, and a tool that
+# relied on it would re-run the search. `== the requests ==` counts the calls in every other state too.
+eq "exactly ONE search request — no retry loop"    "1"     "$(grep -cx api "$ARGV")"
 eq "…and that invocation carried one q="           "1"     "$(grep -c "^q=$Q\$" "$ARGV")"
 
 case_body unanswered-with-item
@@ -308,11 +315,8 @@ eq "…nor its path"                                   "false" "$(has 'src/A.php
 run --format json "$Q"
 eq "…nor through --format json"                      "false" "$(printf '%s' "$OUT" | jq -r 'has("items")')"
 
-# THE OTHER HALF OF "NOTHING TO STAND ON": a flagged NON-ZERO count with an EMPTY item set. The
-# count was the sole discriminator, so this answered `PARTIAL … items_returned=0` at rc 3 —
-# the empty result set the withholding doctrine forbids, printed under a count that reads as an
-# answer. The count is an ESTIMATE this tool's header bars from equality tests, so it cannot be
-# the thing that certifies results exist; the item set is what was measured.
+# THE OTHER HALF OF "NOTHING TO STAND ON": a flagged NON-ZERO count with an EMPTY item set. The count
+# is an ESTIMATE, so it cannot certify that results exist; the item set is what was measured.
 case_body flagged-empty-items
 run "$Q"
 eq "a flagged NON-ZERO count with NO items is fatal"  "4"     "$RC"
@@ -320,7 +324,7 @@ eq "…UNANSWERED, never PARTIAL"                       "false" "$(has 'PARTIAL'
 eq "…and it says UNANSWERED"                          "true"  "$(has 'UNANSWERED' "$OUT")"
 eq "…the count still rides beside its flag"           "true"  "$(has 'total_count=17 (ESTIMATE) incomplete_results=true' "$OUT")"
 eq "…results are WITHHELD"                            "true"  "$(has 'results=WITHHELD' "$OUT")"
-# The invariant this state broke: an empty result set, in any spelling.
+# The central invariant here too: no empty result set, in any spelling.
 eq "…and NO items_returned=0 is emitted"              "false" "$(has 'items_returned' "$OUT")"
 eq "…stdout is the verdict line and nothing else"     "1"     "$(_lines "$OUT")"
 eq "stderr refuses the empty set in words"            "true"  "$(has 'That empty item set is NOT "no matches"' "$ERR")"
@@ -397,12 +401,10 @@ for shape in ratelimit html no-total no-flag total-string flag-string no-items i
     eq "200 + $shape → not read as zero"       "true"  "$(has 'unreadable response is not an empty one' "$ERR")"
 done
 
-# The two shapes above that are NOT merely unreadable — each was a wrong ANSWER, not a fault.
+# Two of these shapes could pass for an ANSWER, so they are checked further.
 #
-# A count that is a number to jq and not an integer to bash. `0.0` carrying
-# `incomplete_results: true` is this tool's own subject wearing a float: the gate admitted it,
-# `[[ 0.0 -eq 0 ]]` faulted with a raw `line 265: [[: 0.0: syntax error` on stderr, and the
-# FLAGGED ZERO fell through to PARTIAL rc 3 with its item line emitted.
+# A count that is a number to jq and not an integer to bash: `[[ 0.0 -eq 0 ]]` faults, and a FLAGGED
+# ZERO that got that far would fall through to PARTIAL with its item line.
 case_body float-zero-flagged
 run "$Q"
 eq "a FLAGGED 0.0 is never reported as PARTIAL"   "false" "$(has 'PARTIAL' "$OUT")"
@@ -411,8 +413,8 @@ eq "…no item line is emitted"                     "1"     "$(_lines "$OUT")"
 eq "…nor its path"                                "false" "$(has 'src/A.php' "$OUT")"
 eq "…and no raw bash arithmetic fault leaks out"  "false" "$(has 'syntax error' "$ERR")"
 
-# Two concatenated documents: the SECOND carried the flagged zero and was silently dropped,
-# leaving a confident `COMPLETE … total_count=5` at rc 0 off a body this tool cannot read.
+# Two concatenated documents: the SECOND carries the flagged zero, and dropping it would leave a
+# confident `COMPLETE … total_count=5`.
 case_body two-docs
 run "$Q"
 eq "a two-document body is never COMPLETE"        "false" "$(has 'COMPLETE' "$OUT")"
@@ -441,9 +443,7 @@ eq "…nor an items_returned"                   "false"       "$(printf '%s' "$O
 eq "…it says results are WITHHELD"            "WITHHELD"    "$(printf '%s' "$OUT" | jq -r .results)"
 eq "…the zero is still shown"                 "0"           "$(printf '%s' "$OUT" | jq -r .total_count)"
 eq "…beside its flag, in the same object"     "true"        "$(printf '%s' "$OUT" | jq -r .incomplete_results)"
-# The two fields the withheld object emits that nothing asserted on. Blanking `reason` and
-# dropping `total_count_is_estimate` were both mutated and both reddened NOTHING, so the stated
-# "every printed count is tagged ESTIMATE" invariant rested on nothing at all in this format.
+# Every printed count is tagged ESTIMATE, in this format too.
 eq "…and it says WHY it withheld"             "true"        "$(printf '%s' "$OUT" | jq -r '.reason | test("flagged this search incomplete and returned a count of zero")')"
 eq "…and the count carries its ESTIMATE tag"  "true"        "$(printf '%s' "$OUT" | jq -r .total_count_is_estimate)"
 
@@ -486,27 +486,19 @@ eq "…and stays quiet on stderr"               "0"    "$(_lines "$ERR")"
 
 # ---------------------------------------------------------------------------
 echo "== a reader that stops reading must not be able to destroy the verdict =="
-# `gh-code-search … | head -1` is the invocation this tool's OWN header invites ("One verdict
-# line on stdout in every state, then one line per matched file"), and it used to kill the tool
-# mid-emit. Measured on the pre-fix bin against this same stub, flagged 30-item page, SIGPIPE at
-# its DEFAULT — the stderr column is the durable half, the rc is that host's rendering:
-#     direct      rc=3   31 stdout lines, 679 bytes of stderr
-#     | head -1   rc=141 0 bytes of stderr
-# Both halves of the contract — the exit code AND the loud refusal — destroyed by the CONSUMER,
-# with nothing anywhere saying so. That is worse than having no guard, because it looks like it
-# worked; `set -euo pipefail` plus a stdout write standing in front of the verdict-carrying
-# `exit` is all it took.
+# `gh-code-search … | head -1` is the invocation this tool's OWN header invites ("One verdict line on
+# stdout in every state, then one line per matched file"). A write killed by the closed pipe stands in
+# front of the verdict-carrying `exit`, so it would destroy both halves of the contract, the exit code
+# and the refusal on stderr, and nothing would say so.
 case_body partial-2
 run_piped head -n 1 -- "$Q"
 eq "PARTIAL through \`head -1\`: rc is the VERDICT 3, not a destroyed one" "3" "$RC"
 eq "…and the refusal still reached stderr"           "true" "$(has 'COUNT is not authoritative' "$ERR")"
 eq "…and the reader did receive the verdict line"    "true" "$(has 'PARTIAL' "$OUT")"
 
-# A reader that reads NOTHING AT ALL is the harder case and the one that reds EVERY state: the
-# tool must fork `gh` and `jq` before its first write, while `head -n 0` exits before its first
-# read, so the reader is provably gone by the time the write happens. Pre-fix this was an EMPTY
-# stderr in every state below, `--help` included (rc 141 on the default-disposition host it was
-# measured on).
+# A reader that reads NOTHING AT ALL is the harder case: the tool must fork `gh` and `jq` before its
+# first write, while `head -n 0` exits before its first read, so the reader is gone by the time the
+# write happens, in every state and for `--help`.
 run_piped head -n 0 -- "$Q"
 eq "PARTIAL through a reader that never reads: rc 3" "3"    "$RC"
 eq "…stderr intact"                                  "true" "$(has 'COUNT is not authoritative' "$ERR")"
@@ -560,7 +552,7 @@ run_merged head -n 0 -- "$Q"
 eq "COMPLETE, merged: rc 0"                              "0"    "$RC"
 run_merged head -n 0 -- --help
 eq "--help, merged: rc 0"                                "0"    "$RC"
-# The usage refusals, which is where the merged stream actually bit. rc 2, never the retryable 1.
+# The usage refusals: rc 2, never the retryable 1.
 run_merged head -n 0 --
 eq "no query at all, merged: rc 2 — not the retryable 1" "2"    "$RC"
 run_merged head -n 0 -- --
@@ -574,10 +566,8 @@ case_body big-100
 run_merged head -n 1 -- "$Q"
 eq "a payload past the pipe buffer, merged: rc 0"        "0"    "$RC"
 
-# STDERR UNWRITABLE WITHOUT A PIPE AT ALL — the same failing-write shape reached by a full
-# filesystem or a closed fd rather than by a dead reader, which is what shows the defect was in
-# the WRITE, not in SIGPIPE. `--bogus` is the control: it already routed through the tolerated
-# writer and answered 2 throughout, so a green here is not "both are broken the same way".
+# STDERR UNWRITABLE WITHOUT A PIPE AT ALL — the same failing write, reached by a full filesystem or a
+# closed fd and not by a dead reader, so SIGPIPE plays no part in it.
 eq "premise: /dev/full exists"                     "true" "$([ -c /dev/full ] && echo true || echo false)"
 eq "premise: a write to /dev/full really fails"    "1"    "$( (printf x >/dev/full) 2>/dev/null; echo $?)"
 _rc_stderr() {
@@ -611,15 +601,11 @@ eq "a VT/FF-only query (kb_is_blank's set)" "true" "$(run $'\v\f'; has 'only whi
 eq "…refused BEFORE any request"        "0" "$(run '   '; wc -c < "$ARGV" | tr -d ' ')"
 eq "a second positional"                "2" "$(_usage_rc "$Q" 'extra')"
 eq "an unknown flag"                    "2" "$(_usage_rc --bogus "$Q")"
-# SINGLE dash too. `-v` is passed ALONE, and that is the whole point of the case: with a real
-# query beside it the second positional refuses at rc 2 anyway, so the first spelling of this
-# assertion passed under BOTH arms and reddened nothing when the arm was mutated back to `--*`.
-# Alone, `-v` under a `--*` arm becomes the QUERY and is sent to GitHub as a search term at rc 0.
+# SINGLE dash too. `-v` is passed ALONE: beside a real query the second positional refuses at rc 2
+# anyway. Alone, under a `--*` arm, `-v` would become the QUERY and go to GitHub as a search term.
 eq "a single-dash typo alone is a flag, not a query" "2" "$(_usage_rc -v)"
-# Sibling of the card#6645 class, closed by the same shared gate: the value-taking flags this
-# block refuses below are a HAND LIST, so a third would join with nothing here able to notice.
-# `expect_value_flags` derives the population from the bin's own guard call sites and reds in
-# both directions.
+# The value-taking flags refused below are a HAND LIST. `expect_value_flags` compares it with the bin's
+# own guard call sites and reds in both directions.
 expect_value_flags "$BIN" --per-page --format
 eq "--per-page with no value"           "2" "$(_usage_rc "$Q" --per-page)"
 eq "--per-page empty"                   "2" "$(_usage_rc --per-page '' "$Q")"
@@ -664,19 +650,16 @@ eq "the single-dash refusal now names the way through" "true" "$(has "goes after
 
 # ---------------------------------------------------------------------------
 echo "== leading zeros are read as BASE 10, at every arithmetic site =="
-# ⛔ ONE class, three sites. `kb_is_uint` admits a leading zero (it tests the SHAPE) and bash
-# reads one as OCTAL, which is not a formatting nit here — it inverted the direction of error
-# the header commits to ("it errs toward 'there is more', never toward a short set reading as
-# the whole set"). Measured pre-fix: `--per-page 010` over a genuinely FULL ten-item page gave
-# `items_truncated=false`, rc 0 and NO warning, because `[[ 10 -eq 010 ]]` is `10 -eq 8`.
+# `kb_is_uint` admits a leading zero (it tests the SHAPE) and bash reads one as OCTAL. That would invert
+# the direction of error the tool's header commits to ("it errs toward 'there is more'"): with
+# `[[ 10 -eq 010 ]]` read as `10 -eq 8`, a FULL ten-item page is reported as not truncated.
 case_body full-10
 run --per-page 010 "$Q"
 eq "--per-page 010 is TEN: the page is accepted"      "0"    "$RC"
 eq "…and a genuinely FULL page reads as truncated"    "true" "$(has 'items_truncated=true' "$OUT")"
 eq "…and says so on stderr"                           "true" "$(has 'came back FULL' "$ERR")"
 eq "…and the wire carries the decimal form"           "1"    "$(grep -c '^per_page=10$' "$ARGV")"
-# `08` is not a legal octal literal at all: the raw `[[: 08: value too great for base` leaked to
-# stderr before the refusal — verbatim the failure the guard above it was written to prevent.
+# `08` is not a legal octal literal at all: bash arithmetic faults on it with `value too great for base`.
 run --per-page 08 "$Q"
 eq "--per-page 08 is EIGHT, not an illegal literal"   "0"    "$RC"
 eq "…and no raw bash arithmetic fault leaks out"      "false" "$(has 'value too great for base' "$ERR")"
@@ -690,11 +673,8 @@ eq "…in the caller's own spelling"                    "true" "$(has "got '0101
 # `jq is required` refusal — deliberately NOT rc 1, which means "the search ran and could not
 # be trusted".
 #
-# A HAND-BUILT PATH, not `PATH=/usr/bin:/bin` minus a stub: the reference host has a REAL `gh`
-# in /usr/bin, so the obvious spelling found it, issued a live search for a fixture repo and
-# came back rc 4 — a network call from a "network-free" suite, passing for the wrong reason
-# twice over. NOGH holds only what the tool legitimately needs, so the absence being asserted
-# is the one named.
+# A HAND-BUILT PATH, not `/usr/bin:/bin` without the stub: a host can have a REAL `gh` in /usr/bin. NOGH
+# holds only what the tool legitimately needs, so the absence being asserted is the one named.
 NOGH="$TMP/nogh"; mkdir -p "$NOGH"
 # `bash` and `env` are in the list because the tool's `#!/usr/bin/env bash` shebang resolves
 # `bash` through PATH: without them the run dies rc 127 and the rc-2 assertion below would be
@@ -714,12 +694,9 @@ mkdir -p "$TMP/lonely/bin"; cp "$BIN" "$TMP/lonely/bin/gh-code-search"
 RC=0; env PATH="$STUB:$UB" "$TMP/lonely/bin/gh-code-search" --help >"$OUTF" 2>"$ERRF" || RC=$?
 eq "vendored without _kb-board-lib.sh: rc 1"  "1"    "$RC"
 eq "…naming the lib and the fix"              "true" "$(has '_kb-board-lib.sh not found' "$(cat "$ERRF")")"
-# THE REFUSAL IS ITSELF A WRITE, and it is the one write that cannot route through `_put_err`:
-# it runs before the lib is sourced, so before those functions exist. With `trap '' PIPE` set
-# after the source instead of at the top of the file, this refusal stood IN FRONT of the trap
-# and a merged stream into a dead reader killed it — measured on this same copy: an EMPTY stderr
-# (rc 141, that host's default-disposition rendering), verbatim the pre-fix failure, in the one
-# state (a mis-vendored install) where the naming message is the whole product.
+# THE REFUSAL IS ITSELF A WRITE, and it is the one write that cannot route through `_put_err`: it runs
+# before the lib is sourced, so before those functions exist. In this state (a mis-vendored install)
+# the message that names the lib is the whole product.
 RC=0
 { env PATH="$STUB:$UB" "$TMP/lonely/bin/gh-code-search" --help 2>&1 || RC=$?
   printf '%s' "$RC" > "$RCF"; } | head -n 0 >/dev/null 2>&1 || true
@@ -730,13 +707,12 @@ eq "…and through \`2>&1 | head\`: the refusal's own rc 1, not a destroyed one"
 # fault too: it is no CI-side guard for the trap's POSITION. Nor is the stderr text: the piped leg
 # asserts only the rc, and the text above is asserted on a run without a pipe.
 #
-# ⛔ NO `2>/dev/full` CASE HERE, DELIBERATELY, AND THE ABSENCE IS THE FINDING. The refusal
-# carries its own inline `2>/dev/null || true` (it cannot call `_put_err`, which does not exist
-# yet), and that tolerance is NOT observable through the rc: `set -e` is live inside the `{ }`
-# following the final `||`, so a failed write there exits with status 1 — the same 1 the
-# refusal intends. Both spellings answer rc 1 and an assertion on it would pass either way.
-# Recorded rather than written: a check that cannot fail is a decoration. The tolerance stays
-# because it makes the documented rc a decision instead of a coincidence, and because a second
+# ⛔ NO `2>/dev/full` CASE HERE, DELIBERATELY. The refusal carries its own inline `2>/dev/null ||
+# true` (it cannot call `_put_err`, which does not exist yet), and that tolerance is NOT observable
+# through the rc: `set -e` is live inside the `{ }` following the final `||`, so a failed write
+# there exits with status 1 — the same 1 the refusal intends. Both spellings answer rc 1 and an
+# assertion on it would pass either way. A check that cannot fail is a decoration. The tolerance
+# stays because it makes the documented rc a decision instead of a coincidence, and because a second
 # statement added after that write would make the coincidence load-bearing.
 
 # ---------------------------------------------------------------------------
@@ -749,11 +725,19 @@ eq "…prints the Usage block"                 "true"  "$(has 'Usage: gh-code-se
 eq "…and issues no request"                  "0"     "$(wc -c < "$ARGV" | tr -d ' ')"
 
 # ---------------------------------------------------------------------------
+echo "== the requests — one for each search, none for a refusal or --help =="
+eq "the starts were counted, both kinds"  "true|true" \
+   "$(has ', may send 1:' "$(cat "$STARTS")")|$(has ', may send 0:' "$(cat "$STARTS")")"
+eq "no start made more or fewer \`gh api\` calls than it may" "" \
+   "$(grep -vE '^sent (0, may send 0|1, may send 1):' "$STARTS" || true)"
+
+# ---------------------------------------------------------------------------
 # OPT-IN LIVE LEG. Off by default; see the header for why the fixtures above are the
 # population and this is the real-surface exercise rather than the other way round.
 # ---------------------------------------------------------------------------
 if [[ "${GH_CODE_SEARCH_LIVE:-}" == "1" ]]; then
     echo "== LIVE (GH_CODE_SEARCH_LIVE=1) — the real endpoint, real token =="
+    _live() ( export HOME="$REAL_HOME" "${GH_LOGIN_VARS[@]}"; exec "$BIN" "$@" )
     priv="${GH_CODE_SEARCH_LIVE_PRIVATE_REPO:-}"
     pub="${GH_CODE_SEARCH_LIVE_PUBLIC_REPO:-}"
     if [[ -z "$priv" || -z "$pub" ]]; then
@@ -762,18 +746,16 @@ if [[ "${GH_CODE_SEARCH_LIVE:-}" == "1" ]]; then
         # The private leg is the known live POSITIVE for the failure branch. It asserts the
         # weakest thing that is still the defect: a zero was not presented as CONSUMABLE.
         # Consumable is rc 0 and rc 3 — the two states that emit a result set — so both are in
-        # the predicate; an earlier spelling tested rc 0 alone and would have passed a mutated
-        # tool that routed the flagged zero into PARTIAL at rc 3, which is the same defect
-        # wearing a different code. Asserting rc 4 EXACTLY is deliberately not done: the flag is
-        # measured to vary between calls, so that spelling would make the suite flake on a
-        # property of GitHub rather than of this tool.
-        RC=0; "$BIN" --per-page 1 "repo:$priv class" >"$OUTF" 2>"$ERRF" || RC=$?
+        # the predicate. Asserting rc 4 EXACTLY is deliberately not done: the flag is measured to vary
+        # between calls, so that would make the suite flake on a property of GitHub rather than of
+        # this tool.
+        RC=0; _live --per-page 1 "repo:$priv class" >"$OUTF" 2>"$ERRF" || RC=$?
         eq "LIVE private repo: a zero is never presented as consumable" "false" \
            "$([[ ( "$RC" -eq 0 || "$RC" -eq 3 ) && "$(has 'total_count=0 ' "$(cat "$OUTF")")" == true ]] && echo true || echo false)"
         echo "     (live private verdict: rc=$RC · $(head -n 1 "$OUTF"))"
         # The public leg is the known live NEGATIVE: the tool must not refuse a search that
         # really did run. rc 3 is tolerated for the same varies-between-calls reason.
-        RC=0; "$BIN" --per-page 1 "repo:$pub class" >"$OUTF" 2>"$ERRF" || RC=$?
+        RC=0; _live --per-page 1 "repo:$pub class" >"$OUTF" 2>"$ERRF" || RC=$?
         eq "LIVE public repo: answers, does not refuse" "true" \
            "$([[ "$RC" -eq 0 || "$RC" -eq 3 ]] && echo true || echo false)"
         echo "     (live public verdict: rc=$RC · $(head -n 1 "$OUTF"))"
