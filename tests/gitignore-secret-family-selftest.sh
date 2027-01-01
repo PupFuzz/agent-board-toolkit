@@ -144,10 +144,10 @@ eq "witness: the affix table was actually read (non-zero row count)" "false" \
    "$([ "$rows" -eq 0 ] && echo true || echo false)"
 _fx '# secrets
 .env'
-# one secret rule, tried in 2 places (its own folder and an arbitrary one below it)
+# one secret rule, tried in 3 places (its own folder and two arbitrary ones below it)
 # x (rows suffix affixes + 2 wrapper affixes)
-eq "runtime assertion count equals 2 places x (the table's column-0 rows + the 2 wrappers)" "true" \
-   "$(has "family assertions made:       $((2 * (rows + 2)))" "$OUT")"
+eq "runtime assertion count equals 3 places x (the table's column-0 rows + the 2 wrappers)" "true" \
+   "$(has "family assertions made:       $((3 * (rows + 2)))" "$OUT")"
 # Scoped to the MEMBERS line alone. The remedy prose below it legitimately carries backticks,
 # so scanning the whole output asserts nothing about the population — it just reads the advice.
 members="$(printf '%s\n' "$OUT" | sed -n 's/.*family members NOT ignored://p')"
@@ -268,7 +268,7 @@ $COVER
 !.env.prod.bak
 /.env*"
 eq "a copy taken back in everywhere and hidden again in the root alone reds" "1" "$RC"
-eq "…naming the file below the root" "true" "$(has 'sample: any/folder/.env.prod' "$OUT")"
+eq "…naming the file below the root" "true" "$(has '/.env.prod' "$OUT")"
 for neg in '!*.prod.bak' '!*_prod.bak' '!\#*_prod#'; do
     _fx ".env*
 $COVER
@@ -351,6 +351,15 @@ $WRAP"
 _exposed Docs/config/.env.bak '**/config/.env
 /config/
 [a-z]*/**/config/'
+# A rule that hides one folder, whose name the check could have picked for its own test.
+for dir in 'folder/' 'any/' 'f*/' 'a*/' '*older/' '???/' '=*/'; do
+    _exposed b/.env.bak ".env
+/.env*
+$dir
+$WRAP"
+done
+_exposed apps/b/.env.bak '/apps/*/.env
+x/'
 
 _exposed .env.backup ".env
 $(printf '%s\n' "$COVER" | sed '/^\*\.backup$/d')"
@@ -358,6 +367,23 @@ eq "…naming that copy alone" "true" "$(has 'family members NOT ignored: .backu
 _exposed .env.backup ".env*
 $WRAP
 !*.backup"
+
+echo "== a rule that hides every folder below covers the copies in them =="
+for dir in '*/' '/*/' '?*/'; do
+    _fx ".env
+/.env*
+$dir
+$WRAP"
+    mkdir -p "$FX/b"; : > "$FX/b/.env.bak"
+    git -C "$FX" add -A
+    eq "witness: git stages no copy in a folder with $dir" ".gitignore" "$(git -C "$FX" ls-files)"
+    eq "…and the check stays green" "0" "$RC"
+done
+_exposed app/.env.bak ".env
+/.env*
+*/
+!/app/
+$WRAP"
 
 echo "== a negation that cannot match a copy stays green =="
 for neg in '!*.example' '!.env.*.example' '!**/*.sample' '!docs/*.md' '!*/' '!**/build*/' '!credentials/' \
