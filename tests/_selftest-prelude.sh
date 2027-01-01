@@ -63,7 +63,7 @@ unset GITHUB_REPOSITORY
 # verifier on PATH, so it never happens there and only a laptop sees it. A per-call
 # `RELEASE_PR_REVIEW_VERIFIER=off` was the previous spelling, and the call sites it missed are how
 # it leaked. A file for which the verifier IS the subject removes this per arm (`env -u`) and
-# hands in a stub; `release-pr-body-selftest.sh` asserts this floor holds.
+# hands in a stub; `release-pr-body-review-selftest.sh` asserts this floor holds.
 export RELEASE_PR_REVIEW_VERIFIER=off
 
 fails=0

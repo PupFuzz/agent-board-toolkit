@@ -195,7 +195,7 @@ _control() {
     # by name: its confirming read lives in its caller, so the classifier must report the
     # primitive as a candidate. Flip the classifier to CONFIRMED-by-default and this reds.
     f="bin/kbcard"
-    ln="$(_ctl_line "$f" '^[[:space:]]*kb_api_status_var "\$1" "\$2" POST "/custom_fields/\$3/change-type\.json"')" || {
+    ln="$(_ctl_line "$f" '^[[:space:]]*_kbc_send kb_api_status_var "\$1" "\$2" POST "/custom_fields/\$3/change-type\.json"')" || {
         echo "control: LEG 1's anchor (the change-type POST in $f) no longer matches exactly one line — the control cannot address the site it exists to classify" >&2
         return 1
     }
@@ -241,7 +241,7 @@ _control() {
     # Both measured. That is the ⚠ in this file's header stated where a maintainer reading only
     # the leg would otherwise conclude the `-X PUT` arm is guarded and could be deleted safely.
     f="bin/kbcard"
-    ln="$(_ctl_line "$f" '^[[:space:]]*resp="\$\(kb_api PUT "/tasks/reorder\.json"')" || {
+    ln="$(_ctl_line "$f" '^[[:space:]]*resp="\$\(_kbc_write reorder .* kb_api PUT "/tasks/reorder\.json"')" || {
         echo "control: LEG 4's anchor (the reorder PUT in $f) no longer matches exactly one line — the control cannot assert a site it cannot address" >&2
         return 1
     }

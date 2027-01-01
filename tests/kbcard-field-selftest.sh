@@ -396,7 +396,8 @@ _POST_BODY="$TMP/post-body.json"
 _FETCH_RC=0
 _POST_FAIL=""
 _POST_NOID=""      # the POST 2xxs but its body carries no id (the unverified write)
-_PATCH_FAIL=""     # space-separated task ids whose PATCH returns non-2xx
+_PATCH_FAIL=""     # space-separated task ids whose PATCH the server refuses
+_PATCH_LOST=""     # …and whose PATCH gets no answer
 _PATCH_NOOP=""     # ids whose PATCH 200s but silently does NOT land the write
 _DELETE_NOOP=""    # the DELETE 2xxs but the definition is STILL there on the re-read
 _FIELDS_FAIL_AFTER_DELETE=""   # the field-index GET fails once the DELETE has landed
@@ -458,7 +459,7 @@ _CT_LIVE_GROWTH=""
 _seed() {
     : > "$_CALLS"; : > "$_POST_BODY"
     rm -f "$_DELETED" "$TMP"/task-patch-*.json "$TMP"/ct-body-*.json
-    _FETCH_RC=0; _POST_FAIL=""; _POST_NOID=""; _PATCH_FAIL=""; _PATCH_NOOP=""
+    _FETCH_RC=0; _POST_FAIL=""; _POST_NOID=""; _PATCH_FAIL=""; _PATCH_LOST=""; _PATCH_NOOP=""
     _DELETE_NOOP=""; _FIELDS_FAIL_AFTER_DELETE=""; _GET_TASK_FAIL=""; _FIELDS_UNREADABLE=""
     _POST_UNREADABLE=""; _GET_TASK_UNREADABLE=""
     _CT_FORCE_HTTP=""; _CT_FORCE_BODY=""; _CT_UNREADABLE=""; _CT_REFIMPACT=""
@@ -507,7 +508,7 @@ kb_api() {
             jq -c '{data: .}' "$_FIELDS" ;;
         "POST /boards/"*"/custom_fields.json")
             printf '%s' "$body" > "$_POST_BODY"
-            [[ -z "$_POST_FAIL" ]] || { echo "kbcard: HTTP 500 on POST $path" >&2; return 1; }
+            [[ -z "$_POST_FAIL" ]] || { KB_HTTP=422; echo "kbcard: HTTP 422 on POST $path" >&2; return 1; }
             [[ -z "$_POST_NOID" ]] || { printf '{"data":{}}'; return 0; }
             [[ -z "$_POST_UNREADABLE" ]] || { printf '<html>502 Bad Gateway</html>'; return 0; }
             key="$(jq -r '.key' <<<"$body")"
@@ -538,7 +539,8 @@ kb_api() {
             # clobbered the card's other payload keys would leave the merged board
             # looking identical. Only the body itself can witness the per-key write.
             printf '%s' "$body" > "$TMP/task-patch-$id.json"
-            case " $_PATCH_FAIL " in *" $id "*) echo "kbcard: HTTP 500 on PATCH $path" >&2; return 1 ;; esac
+            case " $_PATCH_FAIL " in *" $id "*) KB_HTTP=422; echo "kbcard: HTTP 422 on PATCH $path" >&2; return 1 ;; esac
+            case " $_PATCH_LOST " in *" $id "*) KB_HTTP=000; return "$KB_API_RC_TRANSPORT" ;; esac
             case " $_PATCH_NOOP " in *" $id "*) jq -nc '{data: {}}'; return 0 ;; esac
             jq -c --argjson id "$id" --argjson b "$body" \
                'map(if .id == $id then .payload = ((.payload // {}) + $b.payload) else . end)' \
@@ -831,7 +833,7 @@ _POST_FAIL=1
 rc=0; OUT="$(_kbc_field_create --key severity --label S --type string 2>"$TMP/e")" || rc=$?
 ERR="$(cat "$TMP/e")"
 eq "create whose POST is REFUSED → rc 1"             "1"    "$rc"
-eq "…the server's own error line is what is read"    "true" "$(has 'HTTP 500 on POST' "$ERR")"
+eq "…the server's own error line is what is read"    "true" "$(has 'HTTP 422 on POST' "$ERR")"
 eq "…no created-field line is printed"               "false" "$(has 'created on board' "$ERR")"
 eq "…nothing is echoed on stdout"                    ""     "$OUT"
 eq "…and the board still has one field"              "1"    "$(jq 'length' "$_FIELDS")"
@@ -1280,11 +1282,16 @@ _seed "$_F_DL_NUM" "$_B_MIXED"
 _CT_FORCE_HTTP=000
 _CT_FORCE_BODY='curl: (28) Operation timed out after 30001 milliseconds with 0 bytes received'
 rc=0; ERR="$(_kbc_field_retype --field dl_number --to string 2>&1 >/dev/null)" || rc=$?
-eq "a transport failure → rc 1"                       "1"     "$rc"
-eq "…claims UNCERTAINTY about the write"              "true"  "$(has 'CANNOT say whether it landed' "$ERR")"
+eq "a transport failure → rc 3"                       "3"     "$rc"
+eq "…claims UNCERTAINTY about the write"              "true"  "$(has 'whether the write was saved is NOT KNOWN' "$ERR")"
 eq "…and never claims the board is untouched"         "false" "$(has 'was written' "$ERR")"
 eq "…names the idempotent re-run as the resolution"   "true"  "$(has 'Re-run this exact command' "$ERR")"
 eq "…which is why a landed conversion is safe to re-send" "true" "$(has 'server-side no-op' "$ERR")"
+_CT_FORCE_HTTP=500
+_CT_FORCE_BODY='{"message":"Server Error"}'
+rc=0; ERR="$(_kbc_field_retype --field dl_number --to string 2>&1 >/dev/null)" || rc=$?
+eq "a server error is the same: rc 3, never 'nothing was written'" "3|true|false" \
+   "$rc|$(has 'The conversion request answered HTTP 500.' "$ERR")|$(has 'was written' "$ERR")"
 
 echo "-- retype — the two 422s are told apart by meta.offenders --"
 # A PAIR refusal: no conversion exists between these types at all (boolean needs a
@@ -1545,14 +1552,14 @@ _seed "$_F_SEV_ENUM" "$_B_SEV"
 _CT_FORCE_HTTP=000
 _CT_FORCE_BODY='curl: (28) Operation timed out after 30001 milliseconds with 0 bytes received'
 rc=0; ERR="$(_kbc_field_retype --field severity --to multi_select --options low,high 2>&1 >/dev/null)" || rc=$?
-eq "a transport failure on a command carrying --options → rc 1" "1" "$rc"
-eq "…still claims UNCERTAINTY about the write"       "true"  "$(has 'CANNOT say whether it landed' "$ERR")"
+eq "a transport failure on a command carrying --options → rc 3" "3" "$rc"
+eq "…still claims UNCERTAINTY about the write"       "true"  "$(has 'whether the write was saved is NOT KNOWN' "$ERR")"
 # THE READ IS THE FIRST THING THE RE-RUN SENTENCE SAYS, asserted against the tail of the
 # uncertainty note it follows — not merely present somewhere in the line. A read named
 # after the directives is decoration; a read named before them is what makes the
 # directives conditional on something the operator has actually established.
 eq "…and prescribes the definition READ first"       "true"  \
-   "$(has "never arrived does. Re-read the definition FIRST ('field list')" "$ERR")"
+   "$(has "(no HTTP status came back). Re-read the definition FIRST ('field list')" "$ERR")"
 eq "…the LANDED branch, named by the TARGET type"    "true"  \
    "$(has "if it now reads 'multi_select', the conversion LANDED, so re-run it WITHOUT --options" "$ERR")"
 eq "…the NOT-LANDED branch, named by the SOURCE type" "true" \
@@ -1574,7 +1581,7 @@ _seed "$_F_DL_NUM" "$_B_MIXED"
 _CT_FORCE_HTTP=000
 _CT_FORCE_BODY='curl: (7) Failed to connect to localhost port 8080: Connection refused'
 rc=0; ERR="$(_kbc_field_retype --field dl_number --to enum --options low,high 2>&1 >/dev/null)" || rc=$?
-eq "the same arm on a number -> enum request → rc 1" "1"     "$rc"
+eq "the same arm on a number -> enum request → rc 3" "3"     "$rc"
 eq "…reads the LANDED branch against 'enum'"         "true"  \
    "$(has "if it now reads 'enum', the conversion LANDED" "$ERR")"
 eq "…and the NOT-LANDED branch against 'number'"     "true"  \
@@ -1778,23 +1785,24 @@ eq "…yet the claim is scoped to what was read"         "true" \
 eq "…and the count compare is called a floor, not a proof" "true" \
    "$(has 'a FLOOR, not a proof' "$ERR")"
 
-# A restamp PATCH that FAILED leaves a card that was never written — never verifiable,
-# and never counted as done (the pass-1 defect that must not come back).
+# A restamp PATCH the server REFUSED wrote nothing, which is known: rc 1.
 _seed "$_F_DL_NUM" "$_B_MIXED"
 _PATCH_FAIL="9"
 rc=0; ERR="$(_kbc_field_retype --field dl_number --to string --restamp-dl 2>&1 >/dev/null)" || rc=$?
-eq "a FAILING restamp PATCH → rc 1"                   "1"    "$rc"
-eq "…names it as a PATCH failure"                     "true" "$(has 'the restamp PATCH FAILED on 1 card(s): 9' "$ERR")"
-# kb_api answers a TIMED-OUT PATCH with the same $KB_API_RC_TRANSPORT as a connection it
-# never opened (both read no answer), and a timed-out write may already be committed — and
-# this bucket's bare `||` catches an ANSWERED non-2xx alike (card#6680, the caller-side half
-# left open there) — so "this run never wrote them, so each still holds the value the
-# conversion left it with" is a claim about a board nothing read. Same transport, same
-# owner, same wording as the conversion's own 000 arm.
-eq "…claims UNCERTAINTY, not safety, about the write" "true"  "$(has 'CANNOT say whether it landed' "$ERR")"
+eq "a REFUSED restamp PATCH → rc 1"                   "1"    "$rc"
+eq "…names the card, and says nothing was written to it" "true" \
+   "$(has 'the restamp PATCH was REFUSED on 1 card(s): 9 — nothing was written to them' "$ERR")"
+eq "…and calls nothing unverified"                    "false" "$(has 'UNVERIFIED' "$ERR")"
+
+# With no answer to it, whether the card was written is not known, and it is never counted as done.
+_seed "$_F_DL_NUM" "$_B_MIXED"
+_PATCH_LOST="9"
+rc=0; ERR="$(_kbc_field_retype --field dl_number --to string --restamp-dl 2>&1 >/dev/null)" || rc=$?
+eq "a restamp PATCH with no answer → rc 3"            "3"    "$rc"
+eq "…names the card as unverified"                    "true" "$(has 'the restamp PATCH is UNVERIFIED on 1 card(s): 9' "$ERR")"
+eq "…claims UNCERTAINTY, not safety, about the write" "true"  "$(has 'CANNOT say whether they were rewritten' "$ERR")"
 eq "…never claims the card was left untouched"        "false" "$(has 'never wrote them' "$ERR")"
-# The re-run SENTENCE is the caller's here, not the shared note's — on this pass "this
-# exact command" is honest (--restamp-dl forces --to string, on which the server refuses
+# On this pass "this exact command" is honest (--restamp-dl forces --to string, on which the server refuses
 # --options twice over, so no run reaching this line carried them), and that is exactly
 # the condition the conversion's own arms cannot meet. Asserted so the sentence cannot be
 # dropped by an edit to the owner it is handed to.
@@ -1890,16 +1898,16 @@ unset ERR_C0
 # The same bucket ALONGSIDE one a re-run does repair: the promise must survive, scoped
 # to the count it is true of, and carry the carve-out beside it rather than instead of it.
 _seed "$_F_DL_STR" '[{"id":7,"payload":{"dl_number":"not-a-dl"}},{"id":9,"payload":{"dl_number":"42"}}]'
-_PATCH_FAIL="9"
+_PATCH_LOST="9"
 rc=0; ERR="$(_kbc_field_retype --field dl_number --to string --restamp-dl 2>&1 >/dev/null)" || rc=$?
-eq "a notdl card beside a FAILED PATCH → rc 1"        "1"     "$rc"
+eq "a notdl card beside a PATCH with no answer → rc 1, because the first is known" "1" "$rc"
 eq "…the promise is scoped to the finishable count"   "true"  \
    "$(has 'finishes the 1 card(s) above that a re-run can finish' "$ERR")"
 eq "…and never to an unqualified 'the rest'"          "false" "$(has 'finishes the rest' "$ERR")"
 eq "…with the non-DL card carved OUT of that count"   "true"  \
    "$(has 'The 1 NOT-a-DL-number value(s) are not among them' "$ERR")"
 eq "control: both buckets really were reported"       "true"  \
-   "$(has 'the restamp PATCH FAILED on 1 card(s): 9' "$ERR")"
+   "$(has 'the restamp PATCH is UNVERIFIED on 1 card(s): 9' "$ERR")"
 
 _seed "$_F_DL_NUM" '[{"id":8,"payload":{"other":5}}]'
 rc=0; ERR="$(_kbc_field_retype --field dl_number --to string --restamp-dl 2>&1 >/dev/null)" || rc=$?

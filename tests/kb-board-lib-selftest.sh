@@ -551,7 +551,7 @@ echo "== kb_resolve_env — KB_BOARD_ID has ONE source, the board env (card#1038
 # An inherited KB_BOARD_ID used to be a silent, partial tier: it lost to a board env that set
 # one, and won over one that did not while that env still supplied the stage ids. Each leg sets
 # the lib's inherited snapshot the way sourcing it under an exported id does (the source-time
-# capture itself is the last leg); the process-level legs in kbcard-selftest drive the same
+# capture itself is the last leg); the process-level legs in kbcard-board-selftest drive the same
 # rule through the bin.
 reset_env
 echo 'export KBCARD_API="https://kanban.test/api/v3"' > "$KANBAN_HOST_ENV"

@@ -1439,8 +1439,9 @@ _kb_curl_reason() {
 # that reports the outcome of a WRITE must not merge them (card#6680):
 #   rc 0                     2xx. The response body is on stdout.
 #   rc 1                     THE SERVER ANSWERED and the answer was not a 2xx (403 / 404 /
-#                            422 / 500 …). The outcome is KNOWN — for a write, it did not
-#                            land, and the status says why. KB_HTTP carries that status.
+#                            422 / 500 …). KB_HTTP carries that status. For a write, a 4xx
+#                            is a refusal: it did not land. A 5xx leaves the outcome UNKNOWN,
+#                            because the server may have saved it before it failed.
 #   rc $KB_API_RC_TRANSPORT  THE REQUEST DID NOT COMPLETE — curl exited non-zero, so this
 #                            call read no answer at all and KB_HTTP is "000". For a write
 #                            the outcome is UNKNOWN, NOT "nothing was written": a
@@ -1569,7 +1570,7 @@ kb_api() {
         [[ -n "${KB_LOG_FILE:-}" ]] && echo "$(date -u +%FT%TZ) $method $path HTTP-$KB_HTTP $resp_shown" >> "$KB_LOG_FILE"
         [[ "${KB_API_QUIET:-}" == 1 ]] || echo "$(_kb_prog): HTTP $KB_HTTP on $method $path" >&2
         [[ "${KB_API_ERRBODY:-}" == 1 ]] && echo "$resp_shown" >&2
-        # The server ANSWERED: rc 1, the outcome is known, and KB_HTTP names it.
+        # The server ANSWERED: rc 1, and KB_HTTP names the status.
         return 1
     fi
     kb_xtrace_restore _kbb
@@ -2357,11 +2358,10 @@ _kb_dedup_pages() {
 # an unbalanced quote in it cannot swallow that token. Omitted or empty rebuilds the historic
 # page-1 URL byte for byte, which is what leaves the whole-board calls — eight of the nine in
 # bin/ — untouched.
-#   * The term is percent-encoded as ONE value (jq's @uri — the spelling kbcard's external-id
-#     lookup already uses), so a space, `&` or `#` in it adds no query parameter and retargets
-#     nothing. A caller's own `board_id=` token does not REPLACE this function's: each
-#     structured token adds its own constraint, so the two are ANDed (read at the server's
-#     QueryParser::applyStructuredFilter, 2026-08-18).
+#   * The term is percent-encoded as ONE value (jq's @uri), so a space, `&` or `#` in it adds no
+#     query parameter and retargets nothing. A caller's own `board_id=` token does not REPLACE
+#     this function's: each structured token adds its own constraint, so the two are ANDed (read
+#     at the server's QueryParser::applyStructuredFilter, 2026-08-18).
 #   * WHAT THE TERM MEANS IS THE SERVER'S RULE, not this function's — it neither parses nor
 #     validates it, and does not know which tokens were understood.
 #   * AN EMPTY OR WHITESPACE-ONLY TERM IS THE CALLER'S TO REFUSE. It is not narrowing: the
