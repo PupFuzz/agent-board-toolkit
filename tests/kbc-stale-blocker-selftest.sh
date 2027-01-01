@@ -5,14 +5,10 @@
 # `waiting` bound it deliberately does NOT treat as terminal), the cross-board index,
 # the bounded referent read, and the fail-loud board-read contract.
 #
-# NO PLUGIN DEPENDENCY, AND THAT IS A REAL DIFFERENCE FROM ITS SIBLING.
-# `kbc-archive-eligible-selftest.sh` SKIPs when the plugin's `kanban_common` cannot be
-# located, because every case there is backed by the framework's real `may_archive`
-# primitive. This leg rides no framework primitive at all — it uses `kanban_common` only
-# for config/token/HTTP — so the fake module here is wholly synthetic and every case runs
-# on every host, including a bare CI runner. Nothing is skipped and nothing is faked that
-# the leg's OWN logic owns: the predicate, the exclusions and the classification are the
-# real ones, over fixture boards.
+# NO PLUGIN DEPENDENCY. This leg rides no framework primitive: it uses `kanban_common` only
+# for config/token/HTTP, so the fake module here is wholly synthetic and there is no second
+# pass over the real one. The predicate, the exclusions and the classification are the real
+# ones, over fixture boards.
 #
 # ⛔ THE MUTATION BATTERY IS THE POINT (canon #9). Nearly every assertion below is an
 # assertion of ABSENCE — "this card must NOT be flagged" — and an absence assertion passes
@@ -26,11 +22,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=/dev/null
 source "$HERE/_selftest-prelude.sh"
+# shellcheck source=/dev/null
+source "$HERE/_kbc-fake-common.sh"
 HELPER="$HERE/../bin/_kbc-stale-blocker.py"
-LIB="$HERE/../bin/_kbc-archive-lib.py"
 _need -r "$HELPER"
-_need -r "$LIB"
-command -v python3 >/dev/null || { echo "selftest: python3 not found" >&2; exit 1; }
 
 _mktmp_scratch --home   # TMP + EXIT-cleanup trap + scratch HOME (no real ~/.kanban-* taint)
 
@@ -38,21 +33,9 @@ _mktmp_scratch --home   # TMP + EXIT-cleanup trap + scratch HOME (no real ~/.kan
 # fetch_board's SystemExit(2) is not an invention here — it is the framework's own
 # LOUD-FATAL board-read contract (card#4889), and the leg's warn-and-continue arm is
 # written against it, so the fake has to keep it or that arm would never be exercised.
-cat > "$TMP/fake_kc.py" <<'PY'
-import json, os
+{ _fake_io; cat <<'PY'; } > "$TMP/fake_kc.py"
 
-def load_config():
-    return json.loads(os.environ["FAKE_CONFIG"])
-def load_token():
-    return "faketoken"
-def kanban_base_url():
-    return "http://fake.invalid"
-def kanban_tls_verify():
-    return False
-
-class KanbanClient:
-    def __init__(self, *a, **k):
-        pass
+class KanbanClient(FakeClient):
     def fetch_board(self, board_id):
         with open(os.environ["FAKE_BOARDS"]) as f:
             boards = json.load(f)
@@ -252,8 +235,7 @@ run_helper() { python3 "$1/_kbc-stale-blocker.py" 2>&1; }
 mutant() {
     local name="$1" expr="$2" dir="$TMP/mut-$1"
     # The battery's SIZE is recorded by the battery, so no prose anywhere has to carry a
-    # number that can go stale as guards are added (it already did once: an earlier
-    # revision of the PR body said 13 while 14 ran).
+    # number that can go stale as guards are added.
     printf '%s\n' "$name" >> "$TMP/mutants-run"
     mkdir -p "$dir"
     cp "$LIB" "$dir/_kbc-archive-lib.py"
@@ -275,7 +257,9 @@ mutant() {
 }
 
 echo "== _kbc-stale-blocker.py over the fixture boards =="
-out="$(run_helper "$(dirname "$HELPER")")"; rc=$?
+rc=0
+out="$(run_helper "$(dirname "$HELPER")")" || rc=$?
+[[ "$rc" -eq 0 ]] || printf '%s\n' "$out" >&2
 eq "helper exits 0 (findings ride the report, not the exit code)" "0" "$rc"
 
 # ── The positive control: without this the whole file is measuring nothing ───────
@@ -482,9 +466,8 @@ m="$(mutant done-cards-too 's/!= "done"\]/!= "zzz"]/')"
 eq "scan done cards too → the done citer flags (the population filter is live)" "true" \
    "$(has "card#7001 " "$m")"
 
-# ⛔ THE PRE-FIX MARKER SCAN, RECONSTRUCTED: markers matched over the 60-char PREFIX
-# SLICE rather than the line. Both of its consequences are asserted here, because a
-# reviewer confirmed both by reproduction and a fix that closed one would be half a fix.
+# ⛔ Markers matched over the 60-char PREFIX SLICE rather than the line. It errs in both
+# directions, and a scan that avoids only one of them is still wrong, so both are asserted.
 m="$(mutant sliced-marker-scan 's/            for mm in markers:/            for mm in _MARKER_RE.finditer(line[max(0, m.start() - _MARKER_WINDOW):m.start()]):/; s/                if mm.end() <= m.start() and m.start() - mm.end() <= _MARKER_WINDOW:/                if True:/; s/_SENTENCE_RE.search(line\[marker.end():m.start()\])/_SENTENCE_RE.search(line[max(0, m.start() - _MARKER_WINDOW):m.start()][marker.end():])/')"
 eq "sliced scan → FALSE POSITIVE: 'docblocks' at gap 54 flags"      "true" "$(has "card#6917 " "$m")"
 eq "sliced scan → FALSE POSITIVE: 'subblocker' at gap 53 flags"     "true" "$(has "card#6918 " "$m")"
@@ -494,13 +477,12 @@ eq "sliced scan → FALSE NEGATIVE: a 16-char marker at gap 58 is LOST" "false" 
 # simply flags nothing (the positive control below is inside the same run).
 eq "  … while the plain positive control still flags in that run"  "true" "$(has "card#6581 " "$m")"
 
-# ⛔ THE PRE-FIX ROSTER, RECONSTRUCTED: the set built from boards that READ rather than
-# from the config. Asserted against the PARTIAL-READ run, which is the only place the two
-# spellings of "roster" differ.
+# ⛔ A roster built from the boards that were READ rather than from the config. Asserted
+# against the PARTIAL-READ run, which is the only place the two spellings of "roster" differ.
 m="$(FAKE_BOARDS="$TMP/boards-partial.json" mutant roster-from-reads 's/^        self.roster_boards.add(board_id)$/        pass/; s/^        self.boards_read.add(board_id)$/        self.boards_read.add(board_id); self.roster_boards.add(board_id)/')"
 eq "roster built from READS → our own unreadable board reads as another tenant's" "true" \
    "$(has "cites card#7002 — OUT-OF-TENANT" "$m")"
-eq "  … which is the confidently-wrong remediation this fix removes" "true" \
+eq "  … which comes with a confidently wrong remediation" "true" \
    "$(has "fix the citation rather than widening any token" "$m")"
 
 m="$(mutant no-tenancy-gate 's/if self.card_board(row) not in self.roster_boards:/if False:/')"
