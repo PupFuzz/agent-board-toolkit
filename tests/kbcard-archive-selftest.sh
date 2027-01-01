@@ -39,12 +39,15 @@ echo "== _kbc_archive_decision — null/absent .data fails closed before the boa
 # without sources, which may be archived.
 _saved_fbc="$(declare -f fetch_board_cards || true)"
 _FBC_SENTINEL="$(mktemp)"; : > "$_FBC_SENTINEL"
+# Without the three, an unset variable would end the call before the stand-in could record it.
+KB_API="https://kanban.test/api/v3" KB_TOKEN="stub-token" KB_BOARD_ID=42
 kb_api() { printf '{"data":null}'; }
 fetch_board_cards() { echo REACHED > "$_FBC_SENTINEL"; printf '[]'; }
 _dec="$(_kbc_archive_decision 42)"
 eq "null .data → noprimitive token"        "noprimitive" "${_dec%%$'\t'*}"
 eq "null .data → board fetch NOT reached"   ""            "$(cat "$_FBC_SENTINEL")"
 unset -f kb_api fetch_board_cards
+unset KB_API KB_TOKEN KB_BOARD_ID
 rm -f "$_FBC_SENTINEL"; unset _FBC_SENTINEL _dec
 
 echo "== _kbc_archive_decision — a card body carrying two JSON texts fails closed before the board fetch =="

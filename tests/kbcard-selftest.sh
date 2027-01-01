@@ -158,7 +158,7 @@ eq "non-wont_do move → no payload key (unchanged)"  "false" "$(jq 'has("payloa
 eq "non-wont_do move → stage set"                   "50"    "$(jq -c '.workflow_stage_id' <<<"$b")"
 eq "non-wont_do move → no clear/keep notice"        "false" "$(has 'correlation stamps' "$(cat "$_MOVE_ERR")")"
 
-echo "== cmd_patch — the SECOND decline call-site clears the same stamps (canon #7 sibling) =="
+echo "-- cmd_patch — the SECOND decline call-site clears the same stamps --"
 # An explicit ref flag of the same call wins over the null.
 pt_body() { : > "$_MOVE_BODY"; cmd_patch "$@" >/dev/null 2>"$_MOVE_ERR"; cat "$_MOVE_BODY"; }
 b="$(pt_body --task 99 --column wont_do)"
@@ -441,6 +441,7 @@ printf '%s' "$_diag_board" | _kbc_list_project '' '' '' '' >"$TMP/diag.want"
 eq "stdout is byte-identical to the projection output" "true" \
    "$(cmp -s "$TMP/diag.out" "$TMP/diag.want" && echo true || echo false)"
 unset DIAG_BOARD
+rm -rf "$TMP"   # a later section replaces the EXIT trap that would remove it
 
 # ---------------------------------------------------------------------------
 echo "== _kbc_build_payload — shared create/patch payload assembly (card-4511, dedup D2) =="
@@ -903,8 +904,7 @@ DRIVEN_HERE=(--dl --pr --pr-url --issue --issue-url --version --column --swimlan
              --name --tags --add-tags --remove-tags --type --external-id --origin --task --assign
              --block-reason --clear --partial --component --risk)
 GUARDED_NOT_DRIVEN=(--board            # the global pre-verb flag; driven empty as a PROCESS in
-                                       # kb-positional-guard-selftest.sh, the only file with a
-                                       # resolvable kbcard config
+                                       # kb-positional-guard-selftest.sh
                     --content          # driven empty in kbcard-comment-selftest.sh
                     --link-id --on     # driven empty in kbcard-board-selftest.sh
                     --ids --placement --before-task --after-task --up --down --within-tag
