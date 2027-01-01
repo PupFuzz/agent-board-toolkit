@@ -1761,7 +1761,7 @@ finding with no owner is abandoned, not filed.
     `tags`-container test (round 2) each closed one — which is why this is filed as a class and
     not as a third one-off. Now **rc 2 with no PATCH**, in the refusal this verb already had.
     Covered by
-    `tests/kbcard-selftest.sh` (`patch --triaged (tags is false)`, `patch --type (tags is false)`),
+    `tests/kbcard-unreadable-answer-selftest.sh` (`patch --triaged (tags is false)`, `patch --type (tags is false)`),
     watched red.
   - **Instance 2 — `cmd_comments` (`bin/kbcard`), FIXED by card#10489 (ask-gated: it moves a READ
     verb from rc 0 to rc 1).** `(.data.comments // []) | select(type == "array")` accepted
@@ -1771,7 +1771,7 @@ finding with no owner is abandoned, not filed.
     (`null` at rc 0 for the same body; jq's rc 5 for a `.data` that is not an object): both verbs
     now read the body through `_kbc_one_card` — slurped, so it answers only for a body that is
     exactly ONE JSON text whose `.data` is an object — and refuse anything else at rc 1. Covered
-    by `tests/kbcard-selftest.sh` (`comments / show: a 2xx that PARSES but carries no card
+    by `tests/kbcard-comment-selftest.sh` (`comments / show: a 2xx that PARSES but carries no card
     object`), watched red. **Not migrated to that helper, deliberately:** `_kbc_assign_guard`,
     `_kbc_ref_pair_guard` and `_kbc_link_witness` read the same GET with the streamed
     `.data | select(type == "object")`, so a card text beside a second text or trailing

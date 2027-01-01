@@ -306,7 +306,7 @@ KEYS="$(jq -r '[.[] | keys] | add | unique | .[]' <<<"$ROWS")"
 # one authorises nothing — the doc legs below derive from `$KEYS` — it only asserts the fixture
 # produced the shape they derive FROM, so a key-set change reds HERE, naming its cause, rather
 # than as a handful of confusing doc reds. Nor can it drift silently against
-# `tests/kbcard-selftest.sh`'s pin of the same set: a behaviour change reds both, loudly.
+# `tests/kbcard-stages-selftest.sh`'s pin of the same set: a behaviour change reds both, loudly.
 eq "observed: the row key set" "id name" "$(tr '\n' ' ' <<<"$KEYS" | sed 's/ $//')"
 while read -r _k; do
     [[ -n "$_k" ]] || continue
@@ -320,7 +320,7 @@ done <<<"$KEYS"
 # CAVEAT rides stderr on every success — not that stderr is non-empty. Replacing the declaration
 # with any other line (`kbcard: stages: read complete.`) satisfies a `-n "$ERR"` probe while both
 # surfaces go false, so that probe spanned deletion only and was half-live. The needle is the
-# declaration's own words, the same ones `kbcard-selftest.sh` pins the message by — deliberately
+# declaration's own words, the same ones `kbcard-stages-selftest.sh` pins the message by — deliberately
 # the same, because an observation narrower than the claim is the defect being closed here.
 ERR="$(cmd_stages 2>&1 >/dev/null)"
 _writes_stderr="$(has 'NAMES ARE LOCAL' "$ERR")"
@@ -361,7 +361,7 @@ eq "observed: no row carries an ordinal/position/order key" "true" "$_no_ordinal
 assert_fact "the deliberate absence of an ordinal" "ordinal" "$_no_ordinal"
 
 # FACT — ROW ORDER. No longer doc-side only: the fixture's ids disagree with its names, so this
-# probe can answer NO. The behaviour pin proper lives in `kbcard-selftest.sh` (one owner); what is
+# probe can answer NO. The behaviour pin proper lives in `kbcard-stages-selftest.sh` (one owner); what is
 # owed HERE is only that the polarity is live, so the witness below asserts the FIXTURE's
 # discriminating power rather than re-pinning the verb. It is computed over the name-sorted
 # projection, so it stays true under the very mutation it exists to make visible.
