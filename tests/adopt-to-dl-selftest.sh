@@ -13,13 +13,8 @@ _need -r "$BIN"
 # shellcheck source=/dev/null
 source "$BIN"
 
-# THE `--repo` PREDICATE IS NOT TESTED HERE ANY MORE, and that is a move rather than a drop
-# (card#8421). `_ata_validate_repo` was a hand-rolled third copy of one accept-set; it is now
-# `kb_is_repo_slug` in `bin/_kb-board-lib.sh`, called directly at this tool's readiness gate and
-# by `bin/run-coverage-check`. Its arms — and the reasoning for every one of them — moved WITH
-# it, to `tests/kb-board-lib-selftest.sh`, so the predicate is exercised in the file that owns
-# it rather than in one of its two callers. What stays HERE is the end-to-end arm below that
-# this tool actually refuses a bad `--repo` before anything is stamped.
+# The `--repo` predicate, `kb_is_repo_slug`, is tested in `tests/kb-board-lib-selftest.sh`, with the
+# lib that owns it. What stays here is that this tool refuses a bad `--repo` before it stamps.
 
 echo "== _ata_pr_url =="
 expect_out "placeholder url"          "https://github.com/owner/name/pull/0"        _ata_pr_url "owner/name"
@@ -45,12 +40,19 @@ expect_out "mixed name too"            "owner/my-repo"       _ata_canon_source "
 # NB: the DL-int (lenient) and by-ref-hit predicates moved to the shared lib
 # (kb_dl_int_lenient / kb_by_ref_hit) — their coverage lives in tests/kb-board-lib-selftest.sh.
 # What stays HERE is this tool's DISPOSITION of what they answer: kb_by_ref_hit reports three
-# outcomes and the verify block below has to state the right one (card#10241), which is a
+# outcomes and the verify block below has to state the right one, which is a
 # property of this bin and not of the predicate.
 
-# An explicitly-empty positional must not be swallowed: `adopt-to-dl "" 4242` used to adopt
-# card 4242 while the caller had written two positionals. Presence is tracked as SEEN, never as
-# non-empty — the v0.23.1 empty-value class, reaching positionals this time.
+# Before the first case that starts the tool: no run below can find the operator's board settings or
+# token, or reach a real board, even when the refusal it tests is broken.
+# shellcheck source=/dev/null
+source "$HERE/_kb-api-stub.sh"
+_mktmp_scratch --home
+kb_stub_scrub_env
+kb_stub_install
+
+# An explicitly-empty positional must not be swallowed: `adopt-to-dl "" 4242` names two positionals
+# and must not adopt card 4242. Presence is tracked as SEEN, never as non-empty.
 echo "== positional presence is SEEN, not non-empty =="
 _rc=0; out="$(bash "$BIN" "" 4242 2>&1)" || _rc=$?
 if [[ "$_rc" -eq 2 ]]; then ok "an empty positional does not let the next one become <card-id> (rc 2)"
@@ -67,11 +69,10 @@ case "$out" in *"<card-id> is required"*) ok "no positional at all still reports
                *) bad "expected the required-id diagnostic, got: $out" ;; esac
 
 # THE WIRING, not the predicate: `kb_is_repo_slug` is unit-tested in tests/kb-board-lib-selftest.sh,
-# and NOTHING there can tell whether THIS tool still calls it. That is the gap the hoist opened —
-# a bin that dropped the call would leave every lib arm green — so the readiness gate is driven
-# for real here, on the spelling an operator most often pastes from a git remote. It must refuse
-# BEFORE the board is named, which is what proves nothing was stamped: `--board` is supplied and
-# the refusal must still be about the repo.
+# and NOTHING there can tell whether THIS tool still calls it: a bin that dropped the call would
+# leave every lib arm green. So the readiness gate is driven for real here, on the spelling an
+# operator most often pastes from a git remote. It must refuse BEFORE the board is named, which is
+# what proves nothing was stamped: `--board` is supplied and the refusal must still be about the repo.
 echo "== the --repo readiness gate calls the lib predicate, and refuses before the board =="
 _rc=0; out="$(bash "$BIN" 4242 --repo "git@github.com:acme/widget" --board dev 2>&1)" || _rc=$?
 if [[ "$_rc" -eq 2 ]]; then ok "an scp-style --repo is refused (rc 2)"
@@ -91,16 +92,11 @@ case "$out" in *"--repo must be a bare <owner>/<name>"*) bad "a well-formed --re
                *) bad "expected the --board diagnostic after a good --repo, got: $out" ;; esac
 
 # Every value-taking flag must be gated on the flag being SEEN with a value. `--dl ""` (an
-# unexpanded variable) used to read as "no --dl" and take the MINT path — so a crash-retry that
-# meant "re-stamp DL-N" would mint a SECOND DL, orphaning DL-N and stranding any branch or PR
-# named for it. kbcard already rejected the identical input; this bin did not.
+# unexpanded variable) read as "no --dl" takes the MINT path, so a crash-retry that meant
+# "re-stamp DL-N" would mint a SECOND DL, orphaning DL-N and stranding any branch or PR named for it.
 echo "== value-taking flags reject an empty value (kb_require_value) =="
-# The population is DERIVED from the bin, not typed here (card#6645). A hand list cannot go red
-# when the bin grows a flag, so a totality claim made over one narrows silently with every
-# release — measured on this repo: `promote-stage-guard-selftest` named five of
-# `promote-released-cards`' six guarded flags for two minor versions under the same claim.
-# `expect_value_flags` compares the list below against the bin's own guard call sites and reds
-# in both directions, so this block's claim cannot outlive the population it is about.
+# `expect_value_flags` compares this list with the bin's own guard call sites and reds in both
+# directions, so a new flag cannot be left out here.
 VALUE_FLAGS=(--dl --issue --repo --board)
 expect_value_flags "$BIN" "${VALUE_FLAGS[@]}"
 for f in "${VALUE_FLAGS[@]}"; do
@@ -110,27 +106,22 @@ for f in "${VALUE_FLAGS[@]}"; do
     case "$out" in *"$f requires a non-empty value"*) ok "…and the diagnostic names $f" ;;
                    *) bad "$f '' diagnostic missing, got: $out" ;; esac
 done
-# A trailing flag with no argument at all was a bare `shift` failure: rc 1, zero output.
+# Without the guard, a trailing flag with no argument is a bare `shift` failure: rc 1, no output.
 _rc=0; out="$(bash "$BIN" 4242 --dl 2>&1)" || _rc=$?
 if [[ "$_rc" -eq 2 ]]; then ok "a trailing --dl with no argument exits 2, not a silent rc 1"
 else bad "trailing --dl expected rc=2, got $_rc"; fi
-if [[ -n "$out" ]]; then ok "…and says why (it used to print nothing at all)"
+if [[ -n "$out" ]]; then ok "…and says why"
 else bad "trailing --dl produced no output"; fi
 
 # ---------------------------------------------------------------------------
-echo "== the card fetch: a 2xx whose body is not JSON at all (card#6426) =="
+echo "== the card fetch: a 2xx whose body is not JSON at all =="
 # kb_api decides success on the HTTP STATUS CLASS alone, so a 2xx carrying a proxy's HTML error
 # page or a truncated read arrives at the board-confirm read as a success. An unguarded jq there
 # exits 5 under `set -e` with jq's parse error as this tool's whole diagnostic — and the very
 # next line is the guard that keeps an adoption ON THE RIGHT BOARD, so its input must never be
 # a value nobody could read. Driven as a PROCESS (tests/_kb-api-stub.sh) so the real kb_api,
 # kb_load_config and exit status are what the assertions see.
-# shellcheck source=/dev/null
-source "$HERE/_kb-api-stub.sh"
-_mktmp_scratch --home
-kb_stub_scrub_env
 kb_stub_board_config dev 42
-kb_stub_install
 kb_stub_route() {
     case "$1 $2" in
         "GET "*/tasks/*.json) printf '%s\n%s' "${KB_STUB_CARD_HTTP:-200}" \
@@ -157,18 +148,20 @@ case "$_err" in *"parse error"*) bad "leaked jq's raw parse error: $_err" ;;
 if [[ "$(kb_stub_total)" -eq 1 ]]; then ok "…having issued exactly the one read, and no write"
 else bad "expected exactly 1 request, got $(kb_stub_total)"; fi
 # The control that makes all of the above a measurement: the SAME invocation against a
-# well-formed body gets past the board guard (and fails later, at the mint, for want of a real
-# next-dl) — so the refusal above is the unreadable body and not this bin being broken outright.
+# well-formed body gets past the board guard to the mint, where the stub has no route for next-dl's
+# claim request — so the refusal above is the unreadable body and not this bin being broken outright.
 kb_stub_reset
 _err="$(bash "$BIN" 4242 --repo owner/name --board dev 2>&1 >/dev/null)" || true
 case "$_err" in *"no board id could be read out of its body"*|*"refusing to adopt on the wrong board"*)
         bad "a well-formed body still failed the board guard: $_err" ;;
     *)  ok "control: a well-formed body passes the board guard" ;; esac
+eq "control: …and the run reached the mint: exactly ONE claim request" "1" \
+   "$(kb_stub_count POST /dl-sequence/claim.json)"
 unset -f kb_stub_route
 unset CARD_OK_BODY
 
 # ---------------------------------------------------------------------------
-echo "== a card whose pr_number names a real PR is refused BEFORE the mint (card#9846) =="
+echo "== a card whose pr_number names a real PR is refused BEFORE the mint =="
 # The stamp is `kbcard patch --dl … --pr-url <…/pull/0>` without --pr, and kbcard refuses that
 # over a stored pr_number naming a real PR (the placeholder says "no PR yet" about a card that
 # names one). Refused THERE, the DL next-dl had already claimed would be orphaned, so adopt-to-dl
@@ -282,7 +275,7 @@ eq "…and says to re-vendor the lib, and that no DL was minted" "true|true" \
    "$(has 're-vendor the lib with this tool' "$_err")|$(has 'before any DL is minted' "$_err")"
 
 # ---------------------------------------------------------------------------
-echo "== an unreadable 2xx from the REAL next-dl stamps NOTHING (card#10230) =="
+echo "== an unreadable 2xx from the REAL next-dl stamps NOTHING =="
 # END-TO-END through the real bins, and the only place the property that matters is measurable:
 # next-dl does not stamp, THIS tool does. next-dl's claim endpoint answers 200 with an HTML page
 # (a gateway holding an expired SSO session, a WAF block page, a maintenance page). The claim
@@ -291,10 +284,9 @@ echo "== an unreadable 2xx from the REAL next-dl stamps NOTHING (card#10230) =="
 # duplicate correlation key the allocator exists to prevent, stamped onto a card by this tool.
 #
 # WHY THESE LEGS CAN FAIL, which is the whole reason for the checkout fixture: with no local
-# header and no readable board the scan refuses anyway, so every assertion here would pass
-# against the unfixed next-dl for the wrong reason. A local floor of DL-0300 over a board that
-# answers an empty card list makes the pre-fix behaviour an observable STAMP. Measured both
-# ways: against the pre-fix next-dl this block PATCHes DL-0301 onto the card at rc 0.
+# header and no readable board the scan refuses anyway, so every assertion here would pass for the
+# wrong reason. With a local floor of DL-0300 and a board that answers an empty card list, a
+# next-dl that fell back to the scan would stamp DL-0301 onto the card at rc 0.
 ATA_REAL="$TMP/ata-real"
 mkdir -p "$ATA_REAL"
 cp -pR "$HERE"/../bin/. "$ATA_REAL"/      # the REAL next-dl this time, not the logging stand-in
@@ -333,11 +325,9 @@ eq "…and the offline scan was never consulted"               "0" "$(kb_stub_co
 eq "…and the failure is named as the mint"                   "true" "$(has 'mint failed (next-dl)' "$_err")"
 eq "…and next-dl says a number may already be spent"         "true" \
    "$(has 'may ALREADY have allocated a number' "$_err")"
-# THE OTHER ARM IN WHICH THE CLAIM MAY HAVE SPENT, and the one round 1 left open: the claim POST
-# dies in TRANSPORT. curl exits non-zero having read no status, which is not evidence the request
-# never arrived — a reset or a lost response answers a claim the server already applied exactly
-# as an unopened connection does. Against the round-1 head this stamped DL-0301 onto the card at
-# rc 0, by the identical route the HTML-page leg above closes.
+# THE OTHER ARM IN WHICH THE CLAIM MAY HAVE SPENT: the claim POST dies in TRANSPORT. curl exits
+# non-zero having read no status, which is not evidence the request never arrived — a reset or a
+# lost response answers a claim the server already applied exactly as an unopened connection does.
 ata_real_run '' 52
 eq "⭐ the claim's transport DIED → rc 1"                      "1" "$_rc"
 eq "⭐ …and NOTHING was stamped (no PATCH)"                    "0" "$(npatch)"
@@ -356,15 +346,13 @@ unset KB_DL_CHECKOUT_GLOBS
 unset -f ata_real_run
 
 # ---------------------------------------------------------------------------
-# A VERIFY THAT MEASURED NOTHING IS NOT A VERIFY THAT FAILED (card#10241).
+# A VERIFY THAT MEASURED NOTHING IS NOT A VERIFY THAT FAILED.
 #
-# The disposition at both call sites is unchanged and stays fail-closed: an unconfirmed stamp
-# aborts at rc 1, because reporting a card as adopted on a read that did not happen is the one
-# outcome that must not exist here. What the rows below pin is the CAUSE the refusal states. The
-# shared predicate now separates "the index answered and this card is not in it" from "no by-ref
-# result could be read at all", and the old message asserted the first over both — so a 200
-# carrying an SSO gateway's HTML told the operator that "the dl_number/pr_url may not have
-# persisted", about a write that in fact landed, sending them to inspect the wrong end.
+# An unconfirmed stamp aborts at rc 1 either way: a card must never be reported as adopted on a read
+# that did not happen. What the rows below pin is the CAUSE the refusal states. "The index answered
+# and this card is not in it" and "no by-ref result could be read at all" are two causes: to say
+# "the dl_number/pr_url may not have persisted" when a 200 carried an SSO gateway's HTML sends the
+# operator to inspect a write that in fact landed.
 ATA_BYREF_BODY='{"data":[{"id":4242}]}'
 ATA_ISSUE_BYREF_BODY='{"data":[{"id":4242}]}'
 kb_stub_route() {
@@ -394,13 +382,13 @@ ata_verify_run '{"data":[]}' "$HIT"
 eq "a readable by-ref that does not carry the card → rc 1, VERIFY FAILED" "1" "$_rc"
 eq "…stating the measured cause"        "true" "$(has 'VERIFY FAILED' "$_err")"
 eq "…and not the unmeasured one"        "false" "$(has 'VERIFY UNMEASURED' "$_err")"
-# Each undecodable shape, named: the first three never reach a jq verdict, the fourth PARSES and
-# is the one the pre-change predicate scored identically to the empty answer above.
+# Each undecodable shape, named: the first three never reach a jq verdict, the fourth PARSES but
+# holds no card list.
 for _b in '<html><body>502 Bad Gateway</body></html>' '{"data":[{"id":42' '' '{"message":"your session has expired"}'; do
     ata_verify_run "$_b" "$HIT"
-    eq "an UNREADABLE by-ref verify → still rc 1 (fail-closed is unchanged)" "1" "$_rc"
-    eq "…but the cause is UNMEASURED, not a failed verify" "true" "$(has 'VERIFY UNMEASURED' "$_err")"
-    eq "…and it never claims the stamp may not have persisted" "false" \
+    eq "an UNREADABLE by-ref verify (${_b:-an empty body}) → still rc 1" "1" "$_rc"
+    eq "…but the cause is UNMEASURED, not a failed verify (${_b:-an empty body})" "true" "$(has 'VERIFY UNMEASURED' "$_err")"
+    eq "…and it never claims the stamp may not have persisted (${_b:-an empty body})" "false" \
        "$(has 'may not have persisted' "$_err")"
 done
 # The issue leg is a second call site of the same predicate, so it is driven separately: a DL
