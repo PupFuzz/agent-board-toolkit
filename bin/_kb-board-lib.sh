@@ -572,9 +572,10 @@ _kb_resolve_env() {
     [[ -r "$board_env" ]] || return 2
     local host_env="${KANBAN_HOST_ENV:-$HOME/.kanban-host.env}"
     # Snapshot the AMBIENT values, and clear each before the source that may set it (KBCARD_API
-    # only before the board file), so that a source reveals only what IT set. The token file is restored before every return: sourcing mutates the caller's
-    # shell, so without this a second kb_resolve_env call in one shell would read the FIRST board's
-    # values as its ambient tier and hand board B board A's token. Clearing without snapshotting
+    # only before the board file), so that a source reveals only what IT set. The token file is
+    # restored before every return: sourcing mutates the caller's shell, so without this a second
+    # kb_resolve_env call in one shell would read the FIRST board's values as its ambient tier and
+    # hand board B board A's token. Clearing without snapshotting
     # would be worse than the leak — it would silently delete the documented ambient tier.
     local amb_api="${KBCARD_API:-}" amb_tok="${KBCARD_TOKEN_FILE:-}"
     unset KBCARD_TOKEN_FILE
