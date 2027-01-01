@@ -1104,7 +1104,8 @@ _rtr_promote() {
         *)                                       printf '%s\n' "$out" ;;
     esac
 }
-_rtr_check() { case "$(_key_usability "$(_rtr_config "$1")" ref_token_regex)" in usable|absent) echo accepted ;; *) echo refused ;; esac; }
+# LC_ALL=C because release-artifacts-check pins it for the whole file.
+_rtr_check() { case "$(LC_ALL=C; _key_usability "$(_rtr_config "$1")" ref_token_regex)" in usable|absent) echo accepted ;; *) echo refused ;; esac; }
 for _v in '"DL-[0-9]+"' '"(DL|ADR)-[0-9]+"' '"DL-[0-9]+|"' '"\u2003"' 'null' \
           '"DL-[0-9+"' '"(DL-[0-9]+"' '"(a)\\2"' '"-[0-9]+"' '" "' '"\t\n"' 'true' '5' '{}' '[]' '["DL-[0-9]+"]'; do
     eq "both rule alike on $_v" "$(_rtr_check "$_v")" "$(_rtr_promote "$PRC" "$_v")"
