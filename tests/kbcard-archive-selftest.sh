@@ -13,9 +13,8 @@ source "$HERE/_kbcard-lib.sh"
 kb_stub_scrub_env
 
 echo "== cmd_archive / cmd_delete — arg guards + dry-run + non-TTY --hard refusal =="
-# These paths are network-free: a NUMERIC --task short-circuits resolve_task (no
-# search call), --dry-run returns before any API call, and the non-TTY --hard
-# guard refuses before the soft-delete — so no kb_api call is ever reached here.
+# No request is made here: a numeric --task is not looked up, --dry-run returns first, and --hard
+# without a terminal is refused before the delete.
 
 rc=0; cmd_archive >/dev/null 2>&1 || rc=$?
 eq "archive without --task → rc 2" "2" "$rc"
@@ -36,12 +35,8 @@ eq "delete --hard --dry-run includes force-delete"    "true"  "$(has 'force-dele
 
 # ---------------------------------------------------------------------------
 echo "== _kbc_archive_decision — null/absent .data fails closed before the board fetch =="
-# A 2xx whose .data is JSON null (trashed / permission-limited / edge card) yields
-# the literal "null" at rc 0 — the fetch `||` guard never fires. The bash guard must
-# short-circuit to a noprimitive token BEFORE fetch_board_cards / the shim run, so a
-# null card can never reach the shim as a source-less `{}` that would false-`ok`.
-# RED-when-reverted: without the guard the literal "null" card falls through to the
-# board fetch (sentinel set) → the unsafe path this guard closes.
+# A 2xx can carry a null .data (a trashed card). Passed on, it would look to the gate like a card
+# without sources, which may be archived.
 _saved_fbc="$(declare -f fetch_board_cards || true)"
 _FBC_SENTINEL="$(mktemp)"; : > "$_FBC_SENTINEL"
 kb_api() { printf '{"data":null}'; }
@@ -53,8 +48,7 @@ unset -f kb_api fetch_board_cards
 rm -f "$_FBC_SENTINEL"; unset _FBC_SENTINEL _dec
 
 echo "== _kbc_archive_decision — a card body carrying two JSON texts fails closed before the board fetch =="
-# The card and the board share one stdin stream into the gate's jq, so a second card text would be
-# read as the first BOARD text. Refused where the null card is, before anything is fetched.
+# The card and the board share the gate's stdin, so a second card text would be read as the board.
 _FBC_SENTINEL="$(mktemp)"; : > "$_FBC_SENTINEL"
 KB_API="https://kanban.test/api/v3" KB_TOKEN="stub-token" KB_BOARD_ID=42
 kb_api() { printf '{"data":{"id":42}}{"data":{"id":43}}'; }
@@ -69,12 +63,9 @@ unset KB_API KB_TOKEN KB_BOARD_ID
 rm -f "$_FBC_SENTINEL"; unset _FBC_SENTINEL _dec
 
 echo "== _kbc_archive_decision — a card over MAX_ARG_STRLEN still reaches the gate =="
-# Linux caps ONE argv string at MAX_ARG_STRLEN (32 pages = 131072 B) whatever ARG_MAX is, and a
-# card grows past that by accreting comments. The card must reach jq on stdin: carried as an
-# argument, exec fails E2BIG, the shim reads an empty stdin, and a card that is merely LONG is
-# refused as unverifiable — or, under --force, archived with no decision at all.
-# `python3` is stubbed with a projection so the assertion reads what the shim WOULD have read,
-# without depending on the framework primitive being resolvable on this host.
+# Linux caps one argument at 131072 bytes, and a card grows past that by its comments. As an argument it
+# would be refused as unverifiable, or archived without a decision under --force. `python3` is a
+# projection here: it shows what the gate would have read, without the framework module.
 _BIG_CARD_FILE="$(mktemp)"
 jq -nc '{data: {id: 42, name: "probe", description: ("x" * 140000)}}' > "$_BIG_CARD_FILE"
 eq "fixture: the card body is over MAX_ARG_STRLEN (witness: the cap is actually crossed)" "true" \
@@ -96,14 +87,8 @@ rm -f "$_BIG_CARD_FILE" "$_BIG_ERR_FILE"; unset _saved_fbc _BIG_CARD_FILE _BIG_E
 
 # ---------------------------------------------------------------------------
 echo "== cmd_archive — may_archive gate wiring (roundtable #39) =="
-# The gate DECISION (fetch card + board, run the shim over the framework primitive)
-# is a separate seam _kbc_archive_decision; here we stub THAT to canned tokens and
-# assert cmd_archive's wiring: block → refuse + NO PATCH, --force → PATCH + audited
-# override line, ok → PATCH, noprimitive → fail-loud refuse. Network-free: a numeric
-# --task short-circuits resolve_task, and kb_api is stubbed to record the PATCH.
-# RED-when-reverted: delete the gate call and the block/noprimitive refusals archive.
-# kb_api records the PATCH body to a FILE (a $()-subshell side effect on a global
-# would not survive the command-substitution boundary the stderr capture needs).
+# Only what cmd_archive does with the decision is tested here; the decision itself is replaced. The
+# PATCH is recorded in a file, because a variable set in a command substitution is lost.
 KB_LOG_FILE="$(mktemp)"; export KB_LOG_FILE
 _PATCH_FILE="$(mktemp)"; _ERR_FILE="$(mktemp)"
 trap 'rm -f "$KB_LOG_FILE" "$_PATCH_FILE" "$_ERR_FILE"' EXIT
@@ -115,7 +100,6 @@ _reset() { : > "$_PATCH_FILE"; : > "$KB_LOG_FILE"; }
 run() { rc=0; cmd_archive "$@" >/dev/null 2>"$_ERR_FILE" || rc=$?;
         err="$(cat "$_ERR_FILE")"; patched="$(cat "$_PATCH_FILE")"; logtxt="$(cat "$KB_LOG_FILE")"; }
 
-# blocked, no --force → refuse (rc 1), NO archive PATCH sent, drift-vocab line.
 _kbc_archive_decision() { printf 'blocked\tsource live (pr o/r#5) and no surviving twin — archive blocked'; }
 _reset; run --task 42
 eq "blocked → rc 1"                         "1"    "$rc"
@@ -123,20 +107,17 @@ eq "blocked → no archive PATCH sent"        ""     "$patched"
 eq "blocked → '⚠ archive withheld' line"    "true" "$(has '⚠ archive withheld: card #42' "$err")"
 eq "blocked → names --force override"        "true" "$(has 'pass --force to override' "$err")"
 
-# blocked + --force → archive PATCH IS sent + audited FORCED line on stderr + log.
 _reset; run --task 42 --force
 eq "force → archive PATCH sent"             "true" "$(has '"_action":"archive"' "$patched")"
 eq "force → audited FORCED line on stderr"  "true" "$(has '⚠ archive FORCED past live-source gate: card #42' "$err")"
 eq "force → override written to durable log" "true" "$(has 'ARCHIVE-FORCE task=42' "$logtxt")"
 
-# ok (gate cleared) → archive PATCH sent, no withheld/forced noise.
 _kbc_archive_decision() { printf 'ok\tall backing sources terminal or twin-covered'; }
 _reset; run --task 42
 eq "ok → archive PATCH sent"                "true"  "$(has '"_action":"archive"' "$patched")"
 eq "ok → no FORCED audit line"              "false" "$(has 'FORCED past live-source gate' "$err")"
 eq "ok → clean run, no override in log"     "false" "$(has 'ARCHIVE-FORCE' "$logtxt")"
 
-# noprimitive (gate unverifiable) → fail LOUD refuse, NO PATCH; --force still archives.
 _kbc_archive_decision() { printf 'noprimitive\tmay_archive primitive not found'; }
 _reset; run --task 42
 eq "noprimitive → rc 1 (fail-loud refuse)" "1"     "$rc"
@@ -146,11 +127,7 @@ _reset; run --task 42 --force
 eq "noprimitive + --force → archive PATCH sent"  "true" "$(has '"_action":"archive"' "$patched")"
 eq "noprimitive + --force → audited override"    "true" "$(has 'ARCHIVE-FORCE task=42' "$logtxt")"
 
-# gate-infra failure (e.g. python3 absent → the decision fetch exits non-zero). Under
-# --force the escape hatch must NOT be blocked by the very gate infra it bypasses: the
-# archive PATCH still goes AND the audited override line is STILL written (never a
-# silent forced archive). RED-when-reverted: without `|| decision=""` the set -e
-# assignment aborts cmd_archive so --force fails to archive at all.
+# --force must not be blocked by the gate that it bypasses, and must still write the audited line.
 _kbc_archive_decision() { return 127; }
 _reset; run --task 42 --force
 eq "force + gate-infra failure → archive PATCH sent" "true" "$(has '"_action":"archive"' "$patched")"
@@ -180,9 +157,7 @@ unset -f _kbc_archive_decision kb_api _reset run gate_child
 rm -f "$KB_LOG_FILE" "$_PATCH_FILE" "$_ERR_FILE" 2>/dev/null || true
 unset KB_LOG_FILE _PATCH_FILE _ERR_FILE; trap - EXIT
 
-# THE safety guard: --hard without --yes in a non-interactive shell refuses UP
-# FRONT (rc 2, before any soft-delete) — never leaves the card half-trashed.
-# </dev/null forces a non-TTY fd 0 so the check is deterministic in any CI shell.
+# Refused before the delete, or the card would be left half deleted. </dev/null: never a terminal.
 rc=0; err="$(cmd_delete --task 42 --hard </dev/null 2>&1)" || rc=$?
 eq "non-TTY --hard without --yes → rc 2"      "2"    "$rc"
 eq "non-TTY --hard refusal names --yes"       "true" "$(has '--yes' "$err")"
