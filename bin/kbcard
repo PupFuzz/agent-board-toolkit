@@ -4370,7 +4370,7 @@ cmd_unlink() {
 #   rc 0  APPLIED     — a read of what the server now holds agrees with what was asked.
 #   rc 1  NOT APPLIED — KNOWN: the request was refused, or the read-back says that the change did not
 #                       take (the HARD FAILURE message).
-#   rc 2  bad invocation — nothing was sent.
+#   rc 2  bad invocation — nothing was written.
 #   rc 3  UNVERIFIED  — the request went out and its answer was lost (_kbc_send), or the read-back
 #                       measured nothing. Re-read before acting on either reading.
 #
@@ -4461,7 +4461,7 @@ _kbc_confirm_stage() {
 }
 
 # _kbc_annotate_card <task-json>: the task with `stage` (its workflow_stage_id, as in `list`) and `column`
-# (the board's name for that stage). A field this tool cannot fill is OMITTED, never null: a
+# (this board env's name for that stage). A field this tool cannot fill is OMITTED, never null: a
 # `"stage": null` on a card that IS in a stage reads as "no stage". A null sent by the server is
 # removed as well.
 _kbc_annotate_card() {
@@ -5397,8 +5397,8 @@ _kbc_field_conversion_rerun_note() {
 # is not a 2xx, in this tool's words AND the server's own. Both calls of the ref-impact handshake fail
 # through here.
 #
-# <have-options> says whether the REQUEST carried --options. Only the no-answer case needs it: there the
-# conversion may already have landed (see _kbc_field_conversion_rerun_note).
+# <have-options> says whether the REQUEST carried --options. Only the case of no answer or a 5xx needs it:
+# there the conversion may already have landed (see _kbc_field_conversion_rerun_note).
 #
 # The status line, the token-masked body and the log line are what kb_api writes for a failed request;
 # kb_api_status_var is silent. The body must be printed: it names every offending card and is the only
@@ -5980,9 +5980,11 @@ main() {
     # The verbs below call lib functions that an older lib lacks. Each is asked for BEFORE the verb runs,
     # so that nothing is sent, instead of failing with `command not found` at or after the write.
     #
-    # Each line asks for the newest function its verb calls: a lib that defines that one defines the
-    # older ones. A function that only ONE FORM of a verb calls is asked for by that form (move
-    # --card-start, owner-migrate --apply, field retype), so that the other forms still run.
+    # create-card, move and patch ask for kb_stage_write, which sends their write; it is NOT the newest
+    # function they call. Each other line asks for the newest function its verb calls: a lib that
+    # defines that one defines the older ones. A function that only ONE FORM of a verb calls is asked
+    # for by that form (move --card-start, owner-migrate --apply, field retype), so that the other
+    # forms still run.
     case "$cmd" in
         create-card|move|patch)
             declare -F kb_stage_write >/dev/null \
