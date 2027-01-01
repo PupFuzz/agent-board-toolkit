@@ -21,7 +21,7 @@ and "which of its tasks are live". Those are hoisted here at that second real ca
 (canon #5) rather than copied, because the `lane_type == "done"` classification IS
 the terminal-state predicate both legs decide on — two divergent copies of it would
 be two answers to one question. The file's NAME stays `_kbc-archive-lib.py`: it is a
-vendorable path with two existing path-loaders, so renaming it to match the widened
+vendorable path with existing path-loaders, so renaming it to match the widened
 scope would cost every consumer a re-vendor to buy nothing.
 
 It is NOT importable by name (its filename carries hyphens, matching its sibling
@@ -52,9 +52,10 @@ import os
 
 
 def resolve_kanban_common() -> "str | None":
-    """Path to the plugin's bundled kanban_common.py, or None. Order mirrors
-    board-session-close resolve_reconcile_hook, targeting the examples/ copy the
-    reconcile hook path-loads (never the optional user-site coord package)."""
+    """Path to the plugin's bundled kanban_common.py, or None. Sources in the
+    order of board-session-close resolve_reconcile_hook, targeting the examples/ copy
+    the reconcile hook path-loads (never the optional user-site coord package). In the
+    plugin cache this takes the last path in string order, where that one sorts by version."""
     rel = os.path.join("templates", "kanban", "examples", "kanban_common.py")
     override = os.environ.get("KBCARD_KANBAN_COMMON")
     if override:

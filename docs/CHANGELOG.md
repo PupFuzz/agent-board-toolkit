@@ -9,6 +9,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 ### Changed
 
 - **card#16315** (#595) — **Inside `kbcard`, the long `patch` and `reorder` commands are now lists of short, named steps, and one shared step each reads a whole board and a single card.** Nothing changes for users: the commands, messages, exit codes and requests are the same. The one exception: when the error output is closed or full, some calls that send no request now exit with the documented code instead of `1`. **[vendor]** nothing to do.
+- **card#16315** (#594) — **The comments of the tools now say what is true of the code today.** In `next-dl` and `gh-code-search` they explain the code without its history, and in 20 other files false sentences are corrected. Nothing changes for users: no command, message, exit code or help text is different. **Upgrade:** none.
 
 ### Fixed
 

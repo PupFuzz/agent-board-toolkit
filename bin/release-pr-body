@@ -976,14 +976,9 @@ fi
 # AN EXPLICIT LEG IS STILL CHECKED FOR RESOLVABILITY — not for freshness (card#7525).
 # Honouring the handed-in ref verbatim is the point of the override, and this does NOT
 # second-guess which ref the caller meant: no fetch, no substitution, no widening. It asks
-# only whether the named ref EXISTS here, because skipping the fetch means nothing else ever
-# looks it up. `git log "$RANGE"` runs under `2>/dev/null` at four sites below, so a typo'd or
-# deleted ref is silent in every one of them: the two query modes (`--manifest`,
-# `--card-manifest`) print an EMPTY list at rc 0 — the machine-read surfaces, whose consumers
-# cannot tell that from a range with nothing in it — and the full body path aborts at
-# the `COUNT=` pipeline (pipefail + errexit) with rc 128 and NOT ONE BYTE on either stream,
-# naming neither the ref nor the flag. All three are "a typo is indistinguishable from a
-# genuinely empty range". Refusing by name replaces all three.
+# only whether the named ref EXISTS here, because skipping the fetch means a typo'd or deleted
+# ref would otherwise be refused only by a later git read, which names the range and not the
+# flag it came from. For `--head`, the behind-origin note below would also be skipped silently.
 #
 # `^{commit}` IS LOAD-BEARING, not decoration. `git rev-parse --verify -q <40-hex>` exits 0 for
 # a full-length hex string naming NO object — it verifies that the spelling can be turned into

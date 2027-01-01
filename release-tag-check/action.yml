@@ -110,7 +110,7 @@ runs:
         # carrying an empty value, which the script REJECTS (`--remote ""` and
         # `--timeout ""` both die at require_value/require_uint). Blank therefore means
         # "use the script's default", and the default VALUE exists in exactly one place:
-        # bin/release-tag-check, where it is argued. Restating 300/10/30 here would mint a
+        # bin/release-tag-check, where it is argued. Restating the values here would mint a
         # second copy that a change to the script could not move. --config is the deliberate
         # exception, on the same terms as the release-artifacts wrapper: it has a meaningful
         # default declared above, so a blank one is a wiring error (an unset repo variable),
