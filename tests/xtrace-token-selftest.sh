@@ -633,7 +633,7 @@ done
 # ARGUMENT is not followed into the callee's positional parameters, and a value packed into a
 # multi-field printf (next-dl's resolve_board_cfg) is followed only to that printf.
 cat > "$TMP/xt-paths.awk" <<'XTAWK'
-# c11204 — the token-PATH name set, derived to a fixed point (see the selftest § 6 header).
+# The token-PATH name set, derived to a fixed point (see the selftest § 6 header).
 # Output modes (-v mode=…):
 #   names  "<scope>\t<name>" for every derived member (scope: * = every file, a file, or file@func)
 #   msgs   "<file>:<line>:<ok|bad|transport>:<text>" for every message line naming a member
@@ -958,8 +958,15 @@ eq "kbcard move-board: control — the target still carries that path, through t
 h7="$(bash -c 'source "$1"; set -x; kb_path_shown "$2" >/dev/null' _ "$LIB" "$PB" 2>&1)"
 eq "kb_path_shown: an unsuspended call traces the value once, on the call line" "1" "$(grep -c "$PB" <<<"$h7" || true)"
 eq "kb_path_shown: control — that one line IS the call"       "true" "$(grep -q "^+ kb_path_shown $PB\$" <<<"$h7" && echo true || echo false)"
-# The runtime check is a standalone bin; it walks every declaring tier in one run.
-( KANBAN_HOST_ENV="$TMP/host-pasted.env" KBCARD_TOKEN_FILE="$PA" bash -x "$ROOT/bin/agent-board-toolkit-runtime-check" ) \
+# The runtime check is a standalone bin; it walks every declaring tier in one run. It fetches tags
+# in every toolkit checkout that PATH leads to, so this git refuses a fetch and logs it.
+mkdir -p "$TMP/gitshim"
+printf '#!/usr/bin/env bash
+if [[ " $* " == *" fetch "* ]]; then printf "%%s\n" "$*" >> "%s"; exit 1; fi
+exec %s "$@"
+' "$TMP/git-fetch.log" "$(command -v git)" > "$TMP/gitshim/git"
+chmod +x "$TMP/gitshim/git"
+( PATH="$TMP/gitshim:$PATH" KANBAN_HOST_ENV="$TMP/host-pasted.env" KBCARD_TOKEN_FILE="$PA" bash -x "$ROOT/bin/agent-board-toolkit-runtime-check" ) \
     >"$TMP/rc.out" 2>"$TMP/rc.err" || true
 rcall="$(cat "$TMP/rc.out" "$TMP/rc.err")"
 for v in "$PB" "$PH" "$PA"; do
