@@ -8,7 +8,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
-- **card#16315** (#PRNUM) — **Inside `kbcard`, the long `patch` and `reorder` commands are now lists of short, named steps, and one shared step each reads a whole board and a single card.** Nothing changes for users: the commands, messages, exit codes and requests are the same. **[vendor]** nothing to do.
+- **card#16315** (#595) — **Inside `kbcard`, the long `patch` and `reorder` commands are now lists of short, named steps, and one shared step each reads a whole board and a single card.** Nothing changes for users: the commands, messages, exit codes and requests are the same. The one exception: when the error output is closed or full, some calls that send no request now exit with the documented code instead of `1`. **[vendor]** nothing to do.
 
 ### Fixed
 
