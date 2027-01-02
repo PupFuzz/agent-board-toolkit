@@ -857,12 +857,16 @@ kb_stub_route() {
             [[ -z "${NDL_CLAIM_SPY:-}" ]] || tr '\0' '\n' < "/proc/$$/cmdline" > "$NDL_CLAIM_SPY"
             [[ -z "${NDL_CLAIM_SPY:-}" ]] || env >> "$NDL_CLAIM_SPY"
             [[ -z "${NDL_CLAIM_DROPS_TOKEN:-}" ]] || rm -f "$KB_STUB_TOKEN_FILE"
+            [[ -z "${NDL_TOKEN_BECOMES_FOLDER:-}" ]] || { rm -f "$KB_STUB_TOKEN_FILE"; mkdir "$KB_STUB_TOKEN_FILE"; }
             if [[ -n "${NDL_CLAIM_CURLFAIL:-}" ]]; then printf '!curl %s' "$NDL_CLAIM_CURLFAIL"
             else printf '%s\n%s' "$NDL_CLAIM_HTTP" "$NDL_CLAIM_BODY"; fi ;;
         "GET "*/boards/42/dl-sequence.json*)
+            [[ -z "${NDL_TOKEN_BECOMES_FOLDER:-}" ]] || { rm -f "$KB_STUB_TOKEN_FILE"; mkdir "$KB_STUB_TOKEN_FILE"; }
             if [[ -n "${NDL_PEEK_CURLFAIL:-}" ]]; then printf '!curl %s' "$NDL_PEEK_CURLFAIL"
             else printf '%s\n%s' "$NDL_PEEK_HTTP" "$NDL_PEEK_BODY"; fi ;;
-        "GET "*/tasks/search.json*) printf '%s\n%s' 200 "$NDL_BOARD_CARDS" ;;
+        "GET "*/tasks/search.json*)
+            [[ -z "${NDL_SEARCH_SPY:-}" ]] || env > "$NDL_SEARCH_SPY"
+            printf '%s\n%s' 200 "$NDL_BOARD_CARDS" ;;
     esac
 }
 export -f kb_stub_route
@@ -1108,7 +1112,38 @@ for _ndl_mode in "" --peek --require-counter; do
     eq "…and the only line names the path" "1|true" \
        "$(wc -l <<<"$err")|$(has "next-dl: token file not readable: $KB_STUB_TOKEN_FILE" "$err")"
 done
+# A folder that this user may not read is refused in the same way.
+if [[ "$(id -u)" -eq 0 ]]; then
+    echo "  SKIPPED: a folder that may not be read (root reads every folder)"
+else
+    chmod 000 "$KB_STUB_TOKEN_FILE"
+    for _ndl_mode in "" --peek --require-counter; do
+        # shellcheck disable=SC2086  # the empty mode is no argument
+        run_ndl --board dev $_ndl_mode
+        eq "token path is a folder that may not be read, '${_ndl_mode:-claim}' → rc 1, no number, NO request" \
+           "1||0" "$rc|$out|$(kb_stub_total)"
+        eq "…and the only line names the path" "1|true" \
+           "$(wc -l <<<"$err")|$(has "next-dl: token file not readable: $KB_STUB_TOKEN_FILE" "$err")"
+    done
+    chmod 700 "$KB_STUB_TOKEN_FILE"
+    rmdir "$KB_STUB_TOKEN_FILE"; : > "$KB_STUB_TOKEN_FILE"; chmod 000 "$KB_STUB_TOKEN_FILE"
+    run_ndl --board dev
+    eq "control: a token FILE that may not be read → the offline scan mints" "0|DL-0301|0" "$rc|$out|$(kb_stub_total)"
+    rm -f "$KB_STUB_TOKEN_FILE"; mkdir "$KB_STUB_TOKEN_FILE"
+fi
 rmdir "$KB_STUB_TOKEN_FILE"
+# The path becomes a folder while the claim or the peek is answered: the offline scan must not take
+# that for a board without a floor.
+for _ndl_mode in "" --peek; do
+    printf '%s\n' "$_ndl_tok_saved" > "$KB_STUB_TOKEN_FILE"
+    # shellcheck disable=SC2086  # the empty mode is no argument
+    NDL_TOKEN_BECOMES_FOLDER=1 NDL_CLAIM_HTTP=404 NDL_PEEK_HTTP=404 run_ndl --board dev $_ndl_mode
+    eq "token path becomes a folder during '${_ndl_mode:-claim}' → rc 1, no number, no board read" "1||1|0" \
+       "$rc|$out|$(kb_stub_total)|$(kb_stub_count_any "$SEARCH")"
+    eq "…after the fallback was announced, and naming the path" "true|true" \
+       "$(has "$FALLBACK" "$err")|$(has "next-dl: token file not readable: $KB_STUB_TOKEN_FILE" "$err")"
+    rmdir "$KB_STUB_TOKEN_FILE"
+done
 unset _ndl_mode
 # A pipe is no folder: its token reaches the claim.
 printf 'export KB_BOARD_ID=42\nexport KBCARD_TOKEN_FILE=/dev/stdin\n' > "$HOME/.kanban-pipetok-board.env"
@@ -1139,6 +1174,52 @@ done
 unset -f _ndl_pipe_leg
 unset _ndl_echo _ndl_flag
 rm -f "$HOME/.kanban-pipetok-board.env"
+# An answer with status 200 can repeat the header too: beside the number, where the number belongs,
+# or in a card of the offline scan.
+printf 'seen-once-tok\n' > "$KB_STUB_TOKEN_FILE"
+_ndl_cards_saved="$NDL_BOARD_CARDS"
+_ndl_traced_leg() {   # <label> <want rc|stdout> [<next-dl argument>...]
+    local label="$1" want="$2"; shift 2
+    kb_stub_reset; rc=0
+    bash -x "$NDL" --board dev "$@" >"$TMP/out" 2>"$TMP/err" || rc=$?
+    eq "bash -x, $label: the outcome, and the token is in neither stream" "$want|false" \
+       "$rc|$(cat "$TMP/out")|$(has 'seen-once-tok' "$(cat "$TMP/out" "$TMP/err")")"
+    eq "…control: the token was sent, and the trace goes on after the answer" "seen-once-tok|true" \
+       "$(head -1 "$KB_STUB_AUTH_LOG" | cut -f3)|$(has '+ case "$http" in' "$(cat "$TMP/err")")"
+}
+_ndl_e='"echo":"Bearer seen-once-tok"'
+NDL_CLAIM_BODY="{\"data\":{\"value\":93},$_ndl_e}" _ndl_traced_leg "a claim answered 200 with a number" "0|DL-0093"
+NDL_CLAIM_BODY="{\"data\":{},$_ndl_e}" _ndl_traced_leg "a claim answered 200 without a number" "1|"
+NDL_CLAIM_BODY='{"data":{"value":"Bearer seen-once-tok"}}' \
+    _ndl_traced_leg "a claim answered 200 with the header as its number" "1|"
+NDL_PEEK_BODY="{\"data\":{\"next\":222},$_ndl_e}" _ndl_traced_leg "a peek answered 200 with a number" "0|DL-0222" --peek
+NDL_PEEK_BODY="{\"data\":{},$_ndl_e}" _ndl_traced_leg "a peek answered 200 without a number" "0|DL-0301" --peek
+NDL_PEEK_HTTP=404 \
+    NDL_BOARD_CARDS="{\"data\":[{\"id\":7,$_ndl_e,\"payload\":{\"dl_number\":\"DL-0400\"}}],\"meta\":{\"last_page\":1,\"total\":1}}" \
+    _ndl_traced_leg "a card of the offline scan that holds the header" "0|DL-0401" --peek
+unset -f _ndl_traced_leg
+NDL_BOARD_CARDS="$_ndl_cards_saved"
+unset _ndl_e _ndl_cards_saved
+# The environment of curl, for both requests of a run that falls back: `tok` exported by the caller,
+# and a shell that exports every variable.
+for _ndl_flag in +a -a; do
+    kb_stub_reset; rc=0
+    tok=ambient NDL_CLAIM_SPY="$TMP/ndl-spy" NDL_SEARCH_SPY="$TMP/ndl-spy2" NDL_CLAIM_HTTP=404 \
+        bash "$_ndl_flag" "$NDL" --board dev >"$TMP/out" 2>"$TMP/err" || rc=$?
+    eq "bash $_ndl_flag, tok exported: control: both requests carried the token, and a number was given" \
+       "0|DL-0301|seen-once-tok seen-once-tok" "$rc|$(cat "$TMP/out")|$(cut -f3 "$KB_STUB_AUTH_LOG" | paste -sd' ')"
+    eq "…and it is in the environment of neither curl: claim" "true|false" \
+       "$(has 'NDL_SEARCH_SPY=' "$(cat "$TMP/ndl-spy")")|$(has 'seen-once-tok' "$(cat "$TMP/ndl-spy")")"
+    eq "…and it is in the environment of neither curl: board read" "true|false" \
+       "$(has 'NDL_SEARCH_SPY=' "$(cat "$TMP/ndl-spy2")")|$(has 'seen-once-tok' "$(cat "$TMP/ndl-spy2")")"
+done
+unset _ndl_flag
+# A token file with more lines: curl sends the first as the bearer and `# old: …` as its own header.
+printf 'seen-once-tok\n# old: spare-token\n' > "$KB_STUB_TOKEN_FILE"
+NDL_CLAIM_HTTP=500 NDL_CLAIM_BODY='{"Authorization":"Bearer seen-once-tok","# old":"spare-token","msg":"blocked"}' \
+    run_ndl --board dev
+eq "token file with a second line → what was sent is masked, the body still quoted" "1|false|false|true" \
+   "$rc|$(has 'seen-once-tok' "$err")|$(has 'spare-token' "$err")|$(has 'blocked' "$err")"
 printf '%s\n' "$_ndl_tok_saved" > "$KB_STUB_TOKEN_FILE"
 # ⭐ A CRLF OR TRAILING-SPACE TOKEN FILE (card#9777). The mask is a LITERAL match, and it used to
 # be taken over `$(cat …)`, which leaves a CR or a trailing space on the token — while curl drops the
