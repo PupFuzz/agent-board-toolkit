@@ -934,6 +934,15 @@ eq "both: the cardless DL-99 IS reported cardless"    "true"  "$(has '**Shipped 
 eq "both: …and the unsourced DL-77 is not in it"      "false" "$(has 'no tracking card:** DL-77' "$qboth")"
 eq "both: the unsourced line names DL-77"             "true"  "$(has 'no by-ref source:** DL-77' "$qboth")"
 eq "both: …and the create-a-card advice IS present"   "true"  "$(has 'Create (or correct) a board card' "$qboth")"
+# A pattern anchored to the start of a subject: the promoter has to find every ref it is handed.
+g -C "$QC" checkout -q -b anchored
+g -C "$QC" commit -q --allow-empty -m "DL-77: tracked"; g -C "$QC" commit -q --allow-empty -m "DL-99: untracked"
+cp "$QC/.release-pr.json" "$COV/qrepo.json"
+jq '.ref_token_regex = "^DL-[0-9]+"' "$COV/qrepo.json" > "$QC/.release-pr.json"
+qanch="$(qbody HEAD)"
+eq "anchored: both refs are checked"                  "true|true" \
+   "$(has 'no by-ref source:** DL-77' "$qanch")|$(has 'no tracking card:** DL-99' "$qanch")"
+cp "$COV/qrepo.json" "$QC/.release-pr.json"; g -C "$QC" checkout -q -
 # CONTROL — the SAME repo, the SAME range, the SAME board, under the single-repo DECLARATION.
 # Card #42 is attributable there, so DL-77 is simply covered and no second line exists: the
 # split above is repo qualification acting, not this fixture being unusual.
