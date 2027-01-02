@@ -18,6 +18,10 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
+- **card#16327** (#PRNUM) — **⚠ Exit status changed: `install-board-hooks` no longer replaces a repository's own hook when that hook is a link.** When `.git/hooks/pre-push` or `post-checkout` was a link to a script of the repository, the command replaced the link and ended with `rc 0`. The repository's own check no longer ran, and nothing said so.
+  - **Now `rc 1` instead of `rc 0`, and nothing is installed,** with a message that names the link and where it points. `--check` and `--allow-copies` refuse it too, and `board-session-close` no longer offers the command as the fix there.
+  - **Still replaced:** a broken link, and a link to a hook in any copy of the toolkit.
+  - **Upgrade:** if the command now stops in a repository, merge the toolkit's hook into your own by hand, or remove the link, and run it again. If you ran an earlier version in a repository whose hook was a link, look whether its own check still runs. **[vendor]** re-vendor `bin/install-board-hooks` to get it.
 - **card#16327** (#PRNUM) — **`board-card-start` no longer moves the wrong card for two kinds of branch name.** This matters only in a repository where a checkout moves cards (`git config kanban.automove-on-checkout true`), or when you run the tool by hand.
   - **A word that ends in "dl" is no longer read as a decision number.** `feat/card-4524-sdl2-port` and `fix/kdl-2-parser-card-4524` were read as DL-2. The card that carries DL-2 was moved and assigned instead of card 4524; if there was none, card 4524 got the false number DL-0002 when it had no number. Now `dl` counts only at the start of the name or after `/`, `-` or `_`, as `card` does: `fix/dl-2-x` is still DL-2, but `fix/x.dl-2` no longer is.
   - **When several cards carry the same decision number, the card that the branch names is moved.** With DL-5 on cards 100 and 200, `fix/card-200-dl-5` moved card 100, and the check at `git push` said that card 200 had not been looked at. A branch that names none of them still moves the first card that the board lists.

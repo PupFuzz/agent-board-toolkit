@@ -225,10 +225,12 @@ A bare `#<id>` (e.g. `(#2950)`) in a PR title does **not** match the bridge gram
 ## Install (per repo that you cut feature branches in)
 
 ```bash
-install-board-hooks /path/to/your-repo                        # installs the post-checkout + pre-push hooks; non-destructive
+install-board-hooks /path/to/your-repo                        # installs the post-checkout + pre-push hooks; refuses to replace your own
 git -C /path/to/your-repo config kanban.automove-on-checkout true   # ARM the auto-move — installing does not
 ```
 Re-run after `git pull`-ing a new toolkit version only if the hook set changed: the hook entries are symlinks, so their content tracks the toolkit automatically.
+
+**A hook of your own is never replaced.** When `post-checkout` or `pre-push` is already there as a file, or as a link to something that is not a toolkit hook, the installer stops with exit 1, names it, and installs neither hook. Merge the toolkit hook into yours by hand, or remove yours, and run it again. It does replace a broken link, and a link to a hook in any copy of the toolkit: the linked file is in a `hooks` folder with `bin/board-card-start` beside that folder, and its second line is the title line of the toolkit's hooks.
 
 **Installing and arming are two steps on purpose (card#9845), and the installer says so on every successful run** — it ends by printing that the command does NOT arm the auto-move, with the `git config` line that arms the repo it just wired and the one that reads its current state, on both the symlink and the `--allow-copies` terminus. It never arms the key itself: doing so as a side effect of `install-board-hooks` would restore the always-on behaviour this card removed, on every repo it touched, under a command whose name says nothing about it. The installer wires the hooks; the `git config` above is what lets `post-checkout` move a card, and an install without it leaves the auto-move OFF — see § [Arm it per repo](#arm-it-per-repo--unset-means-off-card9845) for why that is the default, and for the `payload.dl_number` stamp an unarmed repo also loses (release-grade, not just advisory noise). `pre-push`'s advisory needs no arming and is unaffected, except that in an unarmed repo its board-verdict leg has no record to repeat.
 
