@@ -278,9 +278,51 @@ for value in '"DL-[0-9]+"' '"dl-0*[0-9]+"' '""' 'null' 'false'; do
     eq "…and the DL-253 card is moved"              "true"  "$(moved 2)"
     eq "…and the request log sees the board read"   "true"  "$(has '/tasks' "$(cat "$GET_LOG")")"
 done
+printf '%s' "$GOOD_CONFIG" > "$TMP/release-pr.json"
+
+echo "== --dls: an item that the pattern does not find refuses at rc 2, before any request =="
+# dls_refused <list> <item the message names> [<args>]
+dls_refused() {
+    local list="$1" item="$2"; shift 2
+    : > "$GET_LOG"; run_prc --dls "$list" "$@"
+    eq "--dls '$list' → rc 2"                       "2"     "$rc"
+    eq "…naming '$item'"                            "true"  "$(has "no decision number in '$item'" "$err")"
+    eq "…without claiming there is nothing to do"   "false" "$(has 'nothing to do' "$out")"
+    eq "…and nothing was sent"                      ""      "$(requests)"
+}
+dls_refused "253"                "253"
+dls_refused "253,254"            "253 254"
+dls_refused "DL-253,254"         "254"
+dls_refused "DL-253 254"         "254"
+dls_refused $'DL-253\n254'       "254"
+dls_refused "card#253"           "card#253"
+dls_refused "none,DL-253"        "none"
+dls_refused ","                  ","
+dls_refused " "                  " "
+dls_refused "254" "254"          --cards 2
+for list in "DL-253" "dl-253" "DL-1,DL-253" "DL-1, DL-253" "DL-1 DL-253" $'DL-1\nDL-253\n' "DL-253," "#DL-253"; do
+    run_prc --dls "$list"
+    eq "control: --dls '$list' → rc 0"              "0"     "$rc"
+    eq "…and the DL-253 card is moved"              "true"  "$(moved 2)"
+done
+for list in "none" " none " "None"; do
+    run_prc --dls "$list"
+    eq "--dls '$list' → rc 0"                       "0"     "$rc"
+    eq "…with nothing to do"                        "true"  "$(has 'no shipped refs in range — nothing to do' "$out")"
+    run_prc --dls "$list" --cards 2
+    eq "…and --cards beside it still moves its card" "true" "$(moved 2)"
+done
 run_with_regex '"XX-[0-9]+"' --dls "DL-253"
-eq "a valid pattern that matches nothing is a success" "0"    "$rc"
-eq "…reported as nothing to do"                        "true" "$(has 'no shipped refs in range — nothing to do' "$out")"
+eq "another ref_token_regex decides the form → rc 2"   "2"    "$rc"
+eq "…and the message names that pattern"               "true" "$(has "the pattern in use is 'XX-[0-9]+'" "$err")"
+run_with_regex '"DL [0-9]+(,[0-9]+)*"' --dls "DL 7,253"
+eq "a match that holds a space and a comma is one item" "0|true" "$rc|$(moved 2)"
+
+run_with_regex '"XX-[0-9]+"' --dls "none"
+eq "the same pattern with 'none' → rc 0"               "0"    "$rc"
+run_prc_git
+eq "over a git range, a valid pattern that matches nothing is a success" "0"    "$rc"
+eq "…that never names the pattern"                     "false" "$(has 'ref_token_regex' "$err")"
 
 for bad in '' $'\n' '{"promote":' "$GOOD_CONFIG $GOOD_CONFIG" '[]' 'null' '{"promote":"x"}' '{"promote":false}'; do
     printf '%s' "$bad" > "$TMP/release-pr.json"; : > "$GET_LOG"; run_prc --dls "DL-253"

@@ -187,8 +187,7 @@ eq "guard still skips the wont_do card matched by id" "false" "$(has '/tasks/2.j
 eq "…and says so"                                     "true"  "$(has 'never resurrects declined/backlog cards' "$err")"
 
 echo "== --cards is STRICTLY numeric — a token spelling is a config error, not a parse =="
-# `--dls` is a token stream that gets grepped, so junk degrades to "matched nothing". An id
-# list is different: junk that greps down to a number would move a card nobody named.
+# Junk in an id list that greps down to a number would move a card nobody named.
 for bad_in in "card#1" "#1" "1,foo" "1;2" "1 2" $'1\n2' $'1\t2' "3,1 2"; do
   rc=0; err="$("$PRC" --config "$TMP/release-pr.json" --cards "$bad_in" 2>&1)" || rc=$?
   eq "--cards '$bad_in' → dies rc 2"                 "2"     "$rc"
