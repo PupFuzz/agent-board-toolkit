@@ -610,7 +610,7 @@ _tags_verbs() {
     fn != "" && $0 ~ ("^[[:space:]]+" flag "[)] ") { sub(/^cmd_/, "", fn); gsub(/_/, "-", fn); print fn }
     ' "$1" | LC_ALL=C sort -u
 }
-_tv_derived="$(_tags_verbs "$BIN" | tr '\n' ' ')"
+_tv_derived="$(_tags_verbs <(_kbc_whole "$BIN") | tr '\n' ' ')"
 eq "--tags verb derivation carries real data (positive control)" "false" \
    "$([[ -z "$_tv_derived" ]] && echo true || echo false)"
 eq "every verb taking --tags is driven here, and nothing driven is gone" \
@@ -694,7 +694,7 @@ echo "-- --add-tags / --remove-tags take --tags' refusal, and split the same way
 # Only patch takes them: the board refuses the delta keys on create. Derived, so a verb gaining
 # either flag reds here until it is driven.
 for _df in --add-tags --remove-tags; do
-    eq "$_df is parsed by patch alone" "patch " "$(_tags_verbs "$BIN" "$_df" | tr '\n' ' ')"
+    eq "$_df is parsed by patch alone" "patch " "$(_tags_verbs <(_kbc_whole "$BIN") "$_df" | tr '\n' ' ')"
 done
 # tg_delta <flag> — the list the PATCH sent under that flag's key.
 tg_delta() { kb_stub_bodies PATCH '/tasks/505.json' | jq -c --arg k "${1#--}" '.[$k | sub("-"; "_")]'; }

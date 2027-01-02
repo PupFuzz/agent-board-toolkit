@@ -149,7 +149,7 @@ eq "control: two verb markers with one name are reported" "list" "$(_twice "$mut
 
 # ---------------------------------------------------------------------------
 echo "== the arm of flags without a value matches the flags the verbs parse =="
-# _flag_arms <kbcard> — every flag a verb's parser has an arm for, one per line. The arm under test
+# _flag_arms <source> — every flag a verb's parser has an arm for, one per line. The arm under test
 # is not among them: it is the one arm with an empty body.
 _flag_arms() {
     sed -nE 's/^ +(--?[a-z][a-z-]*(\|--?[a-z][a-z-]*)*)\)($| +[^ ;].*)/\1/p' "$1" \
@@ -159,9 +159,9 @@ _flag_arms() {
 _novalue_arm() {
     _fn_src "$1" _kbc_wants_help | sed -nE 's/^ +(--accept[^)]*)\) ;;$/\1/p' | tr '|' '\n' | LC_ALL=C sort
 }
-_novalue_gaps() { LC_ALL=C comm -3 <(LC_ALL=C comm -23 <(_flag_arms "$1") <(_value_flags "$1")) <(_novalue_arm "$1") | tr -d '\t'; }
+_novalue_gaps() { LC_ALL=C comm -3 <(LC_ALL=C comm -23 <(_flag_arms <(_kbc_whole "$1")) <(_value_flags <(_kbc_whole "$1"))) <(_novalue_arm "$1") | tr -d '\t'; }
 eq "control: both sides hold real data" "true true" \
-   "$(has_line '--dry-run' "$(_flag_arms "$BIN")") $(has_line '--dry-run' "$(_novalue_arm "$BIN")")"
+   "$(has_line '--dry-run' "$(_flag_arms <(_kbc_whole "$BIN"))") $(has_line '--dry-run' "$(_novalue_arm "$BIN")")"
 eq "no flag is missing from the arm or stale in it" "" "$(_novalue_gaps "$BIN")"
 _rmut stale 's/|--brief|/|/' mut
 eq "control: a flag missing from the arm is reported" "--brief" "$(_novalue_gaps "$mut")"
@@ -223,8 +223,8 @@ _parsers() {
     local verb fn
     while read -r verb fn; do
         case "$fn" in _kbc_field_*) verb="field $verb" ;; esac
-        [[ "$(_fn_src "$1" "$fn")" != *'_kbc_unknown_arg '* ]] || echo "$verb|$fn"
-    done < <(sed -nE 's/^ +([a-z-]+)\) +((cmd|_kbc_field)_[a-z_]+) "\$@" ;;$/\1 \2/p' "$1")
+        [[ "$(_fn_src <(_kbc_whole "$1") "$fn")" != *'_kbc_unknown_arg '* ]] || echo "$verb|$fn"
+    done < <(sed -nE 's/^ +([a-z-]+)\) +((cmd|_kbc_field)_[a-z_]+) "\$@" ;;$/\1 \2/p' <(_kbc_whole "$1"))
 }
 # _option_gaps <kbcard> — every verb whose refusal names other options than its parser has arms for.
 # move has arms for --board and --to-board that only refuse, so they are not options it takes.
@@ -234,13 +234,13 @@ _option_gaps() {
         # shellcheck disable=SC2086  # `field create` is two words
         msg="$("$1" $verb --no-such-option 2>&1 >/dev/null)" || true
         named="$(sed -nE "s/^kbcard: $verb takes: (.*) \(more: kbcard help ${verb%% *}\)\$/\1/p" <<<"$msg" | tr ' ' '\n' | LC_ALL=C sort)"
-        parsed="$(_flag_arms <(_fn_src "$1" "$fn"))"
+        parsed="$(_flag_arms <(_fn_src <(_kbc_whole "$1") "$fn"))"
         [[ "$verb" != move ]] || parsed="$(grep -vxE -- '--board|--to-board' <<<"$parsed")"
         [[ "$(head -n1 <<<"$msg")" == "kbcard: unknown arg '--no-such-option' for $verb" ]] || echo "$verb: not named"
         LC_ALL=C comm -3 <(echo "$parsed") <(echo "$named") | tr -d '\t' | sed "s/^/$verb: /"
     done < <(_parsers "$1")
 }
-eq "one place words the refusal" "1" "$(grep -c "echo \"kbcard: unknown arg '" "$BIN")"
+eq "one place words the refusal" "1" "$(_kbc_whole "$BIN" | grep -c "echo \"kbcard: unknown arg '")"
 eq "control: the parsers read include a verb and a field sub-verb" "true true" \
    "$(has_line 'move|cmd_move' "$(_parsers "$BIN")") $(has_line 'field create|_kbc_field_create' "$(_parsers "$BIN")")"
 eq "every refusal names its verb and exactly that verb's options" "" "$(_option_gaps "$BIN")"

@@ -155,18 +155,26 @@ calls() {
 writes() { calls "$1" '"?(POST|PUT|PATCH|DELETE)"?( |$)'; }
 # unwrapped <file> — the function of each of those that does not name the wrapper before the sender.
 unwrapped() { writes "$1" | awk -F'\t' '$2 !~ /_kbc_(send|write) .*kb_(api|api_status_var|stage_write) /{ print $1 }'; }
-eq "no request bypasses it" "" "$(unwrapped "$BIN")"
+_kbc_whole "$BIN" > "$TMP/whole"
+eq "no request bypasses it" "" "$(unwrapped "$TMP/whole")"
 eq "the functions that send one are the ones driven here, and move-board" \
    "$({ printf '%s\n' "${CASES[@]}" | sed 's/ | .*//'; echo cmd_move_board; } | sort -u)" \
-   "$(writes "$BIN" | cut -f1 | sort -u)"
+   "$(writes "$TMP/whole" | cut -f1 | sort -u)"
 eq "…and so are the requests, counted" \
    "$({ printf '%s\n' "${CASES[@]}" | sed 's/ | [^|]*$//'; echo cmd_move_board; } | sort -u | wc -l | tr -d ' ')" \
-   "$(writes "$BIN" | wc -l | tr -d ' ')"
+   "$(writes "$TMP/whole" | wc -l | tr -d ' ')"
 # A sender's method can also be a variable, which writes() cannot read; no call here spells it so.
-eq "every sender call names its method in the source" "" "$(calls "$BIN" '"?[$]')"
-sed 's/^    resp="\$(_kbc_write link .*/    resp="$(\\/' "$BIN" > "$TMP/planted"
-eq "control: a request taken out of the wrapper is found" "cmd_link" "$(unwrapped "$TMP/planted")"
-eq "no sender is called with curl directly" "" \
-   "$(grep -vE '^[[:space:]]*#' "$BIN" | grep -E '(^|[|;&( ])curl +-' || true)"
+eq "every sender call names its method in the source" "" "$(calls "$TMP/whole" '"?[$]')"
+# planted <sed-script> — the path of kbcard's whole text after the script, which plants one fault.
+planted() { sed "$1" "$TMP/whole" > "$TMP/planted"; printf '%s' "$TMP/planted"; }
+eq "control: a request taken out of the wrapper is found" "cmd_link" \
+   "$(unwrapped "$(planted 's/^    resp="\$(_kbc_write link .*/    resp="$(\\/')")"
+eq "control: …and so is one in the field commands' own file" "_kbc_field_delete_call" \
+   "$(unwrapped "$(planted 's/^    _kbc_write "field delete" .*/    \\/')")"
+# direct_curl <file> — its lines that call curl.
+direct_curl() { grep -vE '^[[:space:]]*#' "$1" | grep -E '(^|[|;&( ])curl +-' || true; }
+eq "no sender is called with curl directly" "" "$(direct_curl "$TMP/whole")"
+eq "control: a curl planted in the field commands' own file is found" "curl -s x" \
+   "$(direct_curl "$(planted 's/^# _KBC_FIELD_TYPES:.*/curl -s x/')")"
 
 _summary "kbcard-lost-answer-selftest"

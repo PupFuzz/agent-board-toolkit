@@ -1225,6 +1225,10 @@ kb_require_positional() {
 # kb_redact_url_userinfo below reads that boundary too and takes it from the same
 # prose, for the same reason — see its own ⛔ note.
 #
+# ⛔ THE RESULT IS FOR COMPARING, NOT FOR PRINTING. A login that holds a raw '/', '?' or '#' ends
+# the authority early, and the "host" is then a piece of the username or password. A message
+# passes the base through kb_redact_url_userinfo first and prints the host of that.
+#
 # The scheme is stripped only when the string actually starts with one: `${u#*://}` alone
 # would match the FIRST `://` anywhere, so a schemeless `host/p?x://y` would parse as `y`.
 kb_url_host() {
@@ -1254,6 +1258,8 @@ kb_url_host() {
 # KB_API_RC_TRANSPORT below: the lib is sourced more than once in some shells, where a
 # `readonly` re-assignment is fatal.
 KB_URL_USERINFO_MASK='***'
+# What an operator does about a base whose host is not printed.
+KB_URL_HOST_HIDDEN_FIX="correct KBCARD_API (remove any space or Windows line end; in a login, write '/' as %2F, '?' as %3F and '#' as %23; write '@' as %40 in a login or a path)"
 
 # kb_redact_url_userinfo <url>: the url with any RFC 3986 USERINFO component replaced by
 # $KB_URL_USERINFO_MASK, its query and fragment dropped, and scheme, host, port and path
@@ -1370,8 +1376,14 @@ kb_require_known_api_host() {
     if [[ -n "$host" && ( "$host" == "$expect" || "$host" == *".$expect" ) ]]; then
         return 0
     fi
-    echo "$(_kb_prog): api base host '$host' is not '$expect' (or a subdomain of it) — refusing to use '$api_shown'" >&2
-    echo "$(_kb_prog):   → if '$host' IS your board host, set KANBAN_EXPECTED_HOST=\"$host\" in ~/.kanban-host.env; otherwise KBCARD_API in ~/.kanban-host.env (or \$KANBAN_HOST_ENV) is pointing somewhere you did not intend — check whether something rewrote it" >&2
+    # The parsed host can be a piece of a password, so a message takes the host of the masked base.
+    local host_shown; host_shown="$(kb_url_host "$(kb_redact_url_userinfo "$api")")"
+    echo "$(_kb_prog): api base host '$host_shown' is not '$expect' (or a subdomain of it) — refusing to use '$api_shown'" >&2
+    if [[ "$host_shown" == "$KB_URL_USERINFO_MASK" ]]; then
+        echo "$(_kb_prog):   → the host is not printed, because it cannot be told apart from a password: $KB_URL_HOST_HIDDEN_FIX in ~/.kanban-host.env (or \$KANBAN_HOST_ENV)" >&2
+        return 1
+    fi
+    echo "$(_kb_prog):   → if '$host_shown' IS your board host, set KANBAN_EXPECTED_HOST=\"$host_shown\" in ~/.kanban-host.env; otherwise KBCARD_API in ~/.kanban-host.env (or \$KANBAN_HOST_ENV) is pointing somewhere you did not intend — check whether something rewrote it" >&2
     return 1
 }
 
@@ -1407,7 +1419,8 @@ kb_require_https_host() {
     if [[ -n "$host" && ( "$host" == "$expect" || "$host" == *".$expect" ) ]]; then
         return 0
     fi
-    echo "$(_kb_prog): refusing to send token — api_base host '$host' is not '$expect' (or a subdomain of it); KANBAN_EXPECTED_HOST is the expected host" >&2
+    # The host of the masked base, as in kb_require_known_api_host.
+    echo "$(_kb_prog): refusing to send token — api_base host '$(kb_url_host "$(kb_redact_url_userinfo "$api")")' is not '$expect' (or a subdomain of it); KANBAN_EXPECTED_HOST is the expected host" >&2
     return 1
 }
 
@@ -2905,8 +2918,8 @@ KB_JQ_PR_URL_REF='def pr_url_ref:
 # about the card's attribution. The two are compared as spelled: for one URL both matches start at
 # the same `github.com/`, so they are byte-identical, and a value spelling one repo two ways is
 # read as two URLs (refused over a real number: pass both halves) rather than folded here, which
-# would be one more copy of the server's lowercasing of a by-ref source (the census in
-# tests/promote-source-qualify-selftest.sh § 3d counts those copies).
+# would be one more copy of the server's lowercasing of a by-ref source
+# (tests/canonicalize-source-copies-selftest.sh names the copies there are).
 #
 # THE KINDS. ok: `none` — no stored other half (absent, null, blank); `same` — the URL names the
 # same number; `placeholder` — the STORED URL is the pre-PR placeholder `.../pull/0` or

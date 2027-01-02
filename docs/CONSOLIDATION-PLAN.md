@@ -1567,7 +1567,7 @@ finding with no owner is abandoned, not filed.
     no longer the primitive's to make, and it is not the same claim as containment. `fail-closed`
     is now each call site's, which is what card#10241 corrected — the two callers where a non-hit
     is the PASS condition were fail-OPEN under a primitive that ruled for them.
-  - `_kbc_field_enumerate` (`bin/kbcard`) — reads `$fields`, which comes only from
+  - `_kbc_field_enumerate` (`bin/_kbc-field.sh`) — reads `$fields`, which comes only from
     `_kbc_fetch_fields`, and that read now refuses a body no custom-field set can be read out of.
     Stronger than that: it is reached only from `_kbc_field_set_options`' "field not defined" arm,
     i.e. only after that function already `map`ped the same value successfully, so by construction it
@@ -1618,7 +1618,7 @@ finding with no owner is abandoned, not filed.
   class item.
 
   **A NINTH row the instrument could not print, and the reason is a defect in the PREDICATE'S FORM**
-  (card#6426) — `_kbc_field_list` (`bin/kbcard`) pipes `_kbc_fetch_fields` straight into a bare
+  (card#6426) — `_kbc_field_list` (`bin/_kbc-field.sh`) pipes `_kbc_fetch_fields` straight into a bare
   `jq "map(…)"`. That is a genuine unguarded response parse — measured: `field list` against a `200`
   carrying `{"data":null}` exits **5** (*Cannot iterate over null*) — but the derivation's `R`
   predicate matches on the PRODUCING TOKEN (`kb_api|fetch_board_cards|curl`) and the producer here
@@ -1702,7 +1702,7 @@ finding with no owner is abandoned, not filed.
     bullet used to name — the later-page hole, where a server that omitted `meta.total` let a
     truncated list through at rc 0 — is closed under card#6630: an unreadable page > 1 is now rc 2,
     which `cmd_list` already aborts on.
-  - **`bin/kbcard` `_kbc_field_populated`** (card#6525, re-derived on every pass that touches
+  - **`bin/_kbc-field.sh` `_kbc_field_populated`** (card#6525, re-derived on every pass that touches
     that branch) — the populated-card census behind `field delete` and `field retype
     --restamp-dl` (the conversion itself needs no census: the server scans the board).
     **Re-running the producer derivation above on this tree returns 31 functions, not the 26

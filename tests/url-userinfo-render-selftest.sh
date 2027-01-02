@@ -26,17 +26,26 @@
 #   (`local url="$api$qs"`, `KB_API="$api"`, `api="${KB_API:-}"`), iterated to a fixed point.
 #
 #   ⛔ BEGINS WITH, not merely mentions. `out="$(curl … "$KB_API$path" …)"` MENTIONS the base and
-#   holds a RESPONSE BODY; `host="$(kb_url_host "$api")"` holds a host. A closure over every mention
-#   would make each ordinary message about a response a finding. A URL is BUILT by prefixing a base.
+#   holds a RESPONSE BODY. A closure over every mention would make each ordinary message about a
+#   response a finding. A URL is BUILT by prefixing a base.
+#
+#   F2  `host="$(kb_url_host "$api")"` makes `host` a member too. The parser ends the authority at
+#       the first '/', '?' or '#', so with a raw one of these in a login the "host" is a piece of
+#       the username or password. The host of the MASKED base is safe to print, and is no member.
 #
 #   ⛔ …AND NOT ACROSS A SANITISER. An assignment whose right-hand side calls
 #   `kb_redact_url_userinfo` / `redact_userinfo` does NOT propagate, or `api_shown` would be a
 #   member and every correctly masked message a finding.
 #
-# SANITISED SUBSTITUTIONS ARE REMOVED FIRST. `$(kb_url_host …)`, `$(kb_redact_url_userinfo …)` and
-# `$(redact_userinfo …)` are dropped from the line before the search, because a base that reaches the
-# output only through one of those is already safe. `board-snapshot`'s SKIPPED line is the live
-# example: it prints `$(kb_url_host "$API")`.
+# SANITISED SUBSTITUTIONS ARE REMOVED FIRST. `$(kb_redact_url_userinfo …)` and `$(redact_userinfo …)`
+# are dropped from the line before the search, because a base that reaches the output only through
+# one of those is already safe. `$(kb_url_host "$api")` is NOT dropped, for the reason in F2.
+#
+# TWO LINES MAY HOLD `$host`, `_UUR_ACCEPTED_HOST`; a raw base on them is still reported.
+#   `KB_OWNER_WHY=…`  Every caller of kb_owner_resolve has passed a host guard, so that host is the
+#                     declared one or a subdomain of it, and the operator copies it into the roster.
+#   `auth="$KB_URL_USERINFO_MASK@…`  The redactor building its own answer. Its `host` is another
+#                     variable of the same name, and this search does not know function scopes.
 #
 # A FINDING is then a non-comment line that interpolates a BASE_ID in one of two ways:
 #
@@ -88,6 +97,7 @@ _mktmp_scratch
 # that print their argument or write it to a file.
 _UUR_SANITISERS='kb_redact_url_userinfo|redact_userinfo'
 _UUR_BASE_SINKS='kb_url_host|host_ok|kb_require_https_host|kb_require_known_api_host|fetch_board_cards'
+_UUR_ACCEPTED_HOST='KB_OWNER_WHY=|auth="[$]KB_URL_USERINFO_MASK@'
 _UUR_WRITERS='echo|printf|die|bcs_skip|kb_bcs_log|kb_bcs_note|_bcs_verdict|board_unread|_kbc_board_cards|unusable|spent_refusal|degrade_or_refuse|step_summary|token_role_warn|_kbc_unverified|_kbc_lib_unruled|_kb_owner_warn'
 
 # _uur_base_ids <file> — BASE_IDS(file), one per line, C-collated. See THE PREDICATE above.
@@ -106,7 +116,7 @@ _uur_base_ids() {
                 }
             }
         }
-        # Assignment closure, to a fixed point, NOT across a sanitiser.
+        # Assignment closure, to a fixed point, NOT across a sanitiser. The kb_url_host strip is F2.
         do {
             grew = 0
             for (i = 1; i <= n; i++) {
@@ -120,6 +130,7 @@ _uur_base_ids() {
                 # interpolation. Anything else (a command substitution, a literal prefix) is a
                 # value derived from a base, not a url built on one.
                 head = rhs; sub(/^["'\'']/, "", head)
+                sub(/^\$\(kb_url_host[[:space:]]+"?/, "", head)
                 if (!match(head, /^\$\{?[A-Za-z_][A-Za-z0-9_]*/)) continue
                 id = substr(head, RSTART, RLENGTH); sub(/^\$\{?/, "", id)
                 if (id in base && id != lhs) note(lhs)
@@ -134,7 +145,7 @@ _uur_findings() {
     local f="$1" ids
     ids="$(_uur_base_ids "$f" | paste -sd'|' -)"
     [[ -n "$ids" ]] || return 0
-    awk -v ids="$ids" -v san="$_UUR_SANITISERS" -v writers="$_UUR_WRITERS" -v f="$f" '
+    awk -v ids="$ids" -v san="$_UUR_SANITISERS" -v writers="$_UUR_WRITERS" -v accepted="$_UUR_ACCEPTED_HOST" -v f="$f" '
     BEGIN { base = "\\$\\{?(" ids ")([^A-Za-z0-9_]|$)" }
     # Does <text> hold a base that is not at the start of a word?
     function inside_a_word(text,    before) {
@@ -150,9 +161,9 @@ _uur_findings() {
     {
         if ($0 ~ /^[[:space:]]*#/) next
         L = $0
-        # Drop every sanitised substitution before looking for a raw id: `$(kb_url_host "$API")`
-        # prints a HOST, and a message built from one was never in this population.
-        while (match(L, "\\$\\((" san "|kb_url_host)[^)]*\\)")) L = substr(L, 1, RSTART - 1) substr(L, RSTART + RLENGTH)
+        if (L ~ accepted) gsub(/[$]host/, "", L)
+        # Drop every sanitised substitution before looking for a raw id.
+        while (match(L, "\\$\\((" san ")[^)]*\\)")) L = substr(L, 1, RSTART - 1) substr(L, RSTART + RLENGTH)
         if (inside_a_word(L)) { report(); next }
         # Narrow to what the output statement is actually GIVEN — the text from the FIRST output
         # writer (or append) to end of line. A writer name occurring later inside the
@@ -306,6 +317,23 @@ url="$api/tasks/1.json"
 REQUESTS
 eq "M7: CONTROL — …and on a continuation line" "" \
    "$(_findings_after bin/board-card-start $'a_new_request GET \\\n    "$api/tasks/1.json"')"
+
+# M8 — THE PARSED HOST of a raw base is as unsafe as the base; the host of the masked one is not.
+while read -r src call; do
+    eq "M8: a raw base or its host, \`$call\` ($src), is REPORTED" \
+       "1: $call" "$(_findings_after "$src" "$call")"
+done <<'HOSTS'
+bin/_kb-board-lib.sh echo "api base host '$host' is refused" >&2
+bin/board-snapshot echo "api host '$(kb_url_host "$API")' is refused"
+bin/_kb-board-lib.sh KB_OWNER_WHY="no entry for '$host' at $KB_API"
+HOSTS
+while read -r src call; do
+    eq "M8: CONTROL — \`$call\` ($src) is allowed" "" "$(_findings_after "$src" "$call")"
+done <<'HOSTS'
+bin/_kb-board-lib.sh echo "api base host '$host_shown' is refused" >&2
+bin/board-snapshot echo "api host '$(kb_url_host "$(kb_redact_url_userinfo "$API")")' is refused"
+bin/_kb-board-lib.sh KB_OWNER_WHY="no entry for this board instance ('$host')"
+HOSTS
 
 echo "== THE GATE — no shipped tool renders a URL that can carry userinfo =="
 _FOUND="$(_uur_sweep "$ROOT")"

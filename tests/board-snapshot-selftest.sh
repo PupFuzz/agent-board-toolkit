@@ -452,6 +452,18 @@ _sp_both="$(KANBAN_HOST_ENV="$TMP/host-mismatch.env" bash "$BIN" 2>&1)" || true
 eq "CONTROL: stderr does carry the remediation"            "true" \
    "$(has 'KANBAN_EXPECTED_HOST' "$_sp_both")"
 
+# A raw '/' in the login ends the authority early, so the parsed host is a piece of the login.
+sed 's|^export KBCARD_API=.*|export KBCARD_API="https://PIECE/made-up@kanban.victim.corp/api/v3"|' \
+    "$KANBAN_HOST_ENV" > "$TMP/host-login.env"
+kb_stub_reset
+_sp_rc=0
+_sp_out="$(KANBAN_HOST_ENV="$TMP/host-login.env" bash "$BIN" 2>&1)" || _sp_rc=$?
+eq "a login in the api base: rc 0, nothing requested"      "0|0" "$_sp_rc|$(kb_stub_total)"
+eq "  …the skip line says the host is not printed"         "true" \
+   "$(has 'SKIPPED: the api host is not a declared one, and is not printed' "$_sp_out")"
+eq "  …and no piece of the login is on stdout or stderr"   "false|false" \
+   "$(has 'PIECE' "$_sp_out")|$(has 'made-up' "$_sp_out")"
+
 echo "== …and an UNCONFIGURED install is refused, not defaulted into looking configured =="
 # ⛔ THE PREFLIGHT USED TO PASS ON A BOX WITH NO HOST ENV. This bin defaulted API to
 # `https://YOUR-KANBAN-HOST/api/v3`, which is the literal KBCARD_API in

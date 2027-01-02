@@ -117,6 +117,19 @@ eq "summary carries a zero refusal count"           "true" "$(has '0 completenes
 eq "the gate says it is ON, naming the oracle"      "true" "$(has "completeness-gate ON (oracle $TMP/oracle;" "$err")"
 eq "no FAILED line when nothing was refused"        "false" "$(has 'REFUSED by the completeness gate' "$err")"
 
+echo "== the oracle does not get the board token =="
+# It also starts the repository's own line_obligation program, which would inherit it. The second run
+# has the names that the mover itself uses already exported: bash keeps the export of such a name.
+printf '#!/usr/bin/env bash\nenv | grep -c made-up-board-token > "%s"\nprintf "1\\tCOMPLETE\\t-\\n2\\tCOMPLETE\\t-\\n3\\tCOMPLETE\\t-\\n"\n' "$TMP/oracle-env" > "$TMP/oracle"
+KANBAN_WRITEBACK_TOKEN=made-up-board-token run_promote --require-complete --completeness "$TMP/oracle"
+eq "the run promotes, so the token was sent"        "0|true" "$rc|$(has '/tasks/1.json' "$patched")"
+eq "no variable of the oracle holds the token"      "0"    "$(cat "$TMP/oracle-env")"
+KANBAN_WRITEBACK_TOKEN=made-up-board-token TOKEN=x RAW_TOKEN=x AUTH_HEADER=x \
+  run_promote --require-complete --completeness "$TMP/oracle"
+eq "…nor when TOKEN, RAW_TOKEN and AUTH_HEADER were exported" "0|0" "$rc|$(cat "$TMP/oracle-env")"
+_oracle 0 "1	COMPLETE	-" "2	COMPLETE	-" "3	COMPLETE	-"
+run_promote --require-complete --completeness "$TMP/oracle"
+
 echo "== what the oracle is ASKED: the matched cards, this release's head, the integration branch =="
 # The mover owns the QUESTION; a wrong question is a right answer about the wrong release.
 # RED when: --release-head/--integration stop being passed, the head stops being a resolved sha,
