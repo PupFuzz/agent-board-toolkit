@@ -313,7 +313,7 @@ A repo can **lose** its hook wiring and nothing routine notices. The failure is 
 - A session-close reconcile sees only the **symptom** (a card still sitting in its backlog column) and corrects it as ordinary drift, **masking the cause** — so the wiring can stay dead for an unbounded time while every session ends "clean".
 - `agent-board-toolkit-drift-check` compares a repo's **vendored tool copies** against the toolkit. It says nothing about hook wiring, which is host state, not repo content.
 
-So `board-session-close` reports it. Under `── Git hook dispatch ──` it prints one line per local checkout, between a header and a summary that both carry the leg's scope:
+So `board-session-close` reports it. Under `── Git hook dispatch ──` it prints one line per checkout of its list (`BSC_WORKTREES`, see [`INSTALL.md`](INSTALL.md) §3), between a header and a summary that both carry the leg's scope:
 
 ```
 ── Git hook dispatch — does each checkout's post-checkout still reach board-card-start? ──
@@ -392,7 +392,7 @@ The exit status carries the same split, and it is `install-board-hooks`' own rat
 
 WIRED is the [dispatch check](#is-the-hook-still-wired--the-dispatch-check)'s own reader — called, not copied — so it resolves the dispatch directory exactly as that check does and inherits its reach-test bounds (§ [What the reach test can and cannot tell you](#what-the-reach-test-can-and-cannot-tell-you)). ARMED is the hook's own read, byte for byte: `git config --bool --get kanban.automove-on-checkout` answering `true`; any other answer — unset, false, or a value git cannot read as a boolean, quoted in git's own words — is what the hook treats as OFF. Both hooks also need `board-card-start` on `PATH`. **The `PATH` it reads is its own**; a hook runs with the `PATH` git has at dispatch time — that, `git push --no-verify`, a per-command `git -c core.hooksPath=` and the reach test's textual limits are printed as the git hooks' own fixed bound once per run whenever a `<repo-dir>` is named. A `<repo-dir>` git will not open that holds no `.git` is **UNMEASURED** (not a checkout, like a path with nothing there, a bare repository or a directory inside a work tree); a checkout git **refuses** — dubious ownership, a config value it cannot expand — is **NOT-LIVE**, quoted in git's words, because git dispatches no hook there.
 
-**Where it differs from the session-close dispatch check:** that leg is a host ritual over a fixed list of this host's checkouts and prints a verified wiring *remedy* per finding (which is why it runs `install-board-hooks --check`, with that dry run's probe write); this one takes the repos you name, answers *liveness* across both mechanisms, prints the arming command but no wiring remedy, and writes nothing.
+**Where it differs from the session-close dispatch check:** that leg is a host ritual over the checkouts that `BSC_WORKTREES` lists ([`INSTALL.md`](INSTALL.md) §3) and prints a verified wiring *remedy* per finding (which is why it runs `install-board-hooks --check`, with that dry run's probe write); this one takes the repos you name, answers *liveness* across both mechanisms, prints the arming command but no wiring remedy, and writes nothing.
 
 ## Manual use
 

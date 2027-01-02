@@ -315,7 +315,7 @@ _mktmp_scratch
 # cleared. Each tool still writes its own headers and notices, which is the write this file
 # measures. `bin/kbcard` needs no entry: `help all` reads no config.
 KBHOME="$TMP/emptyhome"; mkdir -p "$KBHOME"
-_bare_host="HOME=$KBHOME KBCARD_BOARD_ENV= KANBAN_HOST_ENV= KBCARD_API= KBCARD_TOKEN_FILE= KANBAN_EXPECTED_HOST= KANBAN_RECONCILE_HOOK=/nonexistent"
+_bare_host="HOME=$KBHOME KBCARD_BOARD_ENV= KANBAN_HOST_ENV= KBCARD_API= KBCARD_TOKEN_FILE= KANBAN_EXPECTED_HOST= KANBAN_RECONCILE_HOOK=/nonexistent BSC_WORKTREES="
 declare -A DRIVER_ENV=(
   ["bin/board-session-close"]="$_bare_host"
   ["bin/board-snapshot"]="$_bare_host"

@@ -7,6 +7,13 @@
 #
 # Usage: board-session-close [-h|--help]
 #
+# WHICH CHECKOUTS IT INSPECTS. The branch, git-hook and open-PR sections read one list of
+# folders: BSC_WORKTREES, separated by `:` as in PATH, for example
+#   export BSC_WORKTREES="$HOME/src/app:$HOME/src/api"
+# It is taken from the environment, else from ~/.kanban-host.env (or the file that
+# KANBAN_HOST_ENV names), else it is the five folders in _bsc_load_checkouts. Each section
+# names a folder of the list that holds no checkout, and says so when it inspected none.
+#
 # The inverse-drift leg (In-Review cards tracking no open PR) is DELEGATED to the
 # shipped, framework-maintained `kanban-reconcile.py --detect` — the sanctioned
 # conforming implementation of the inverse-drift CONTRACT (the framework coord
@@ -95,17 +102,46 @@ resolve_reconcile_hook() {
   return 1
 }
 
-# The local checkouts this ritual inspects — ONE list, read by BOTH the branch-reality
-# leg and the hook-dispatch leg (a second hardcoded copy is how two legs silently come
-# to disagree about which repos are covered). Host-local by nature: board-session-close
-# is the agent host's own session tool, not a vendored per-repo tool.
-BSC_WORKTREES=(
-  "$HOME/agent-webhook-bridge-dev"
-  "$HOME/agent-webhook-bridge-prod"
-  "$HOME/kanbanboard"
-  "$HOME/agent-board-toolkit"
-  "$HOME/agent-board-toolkit-prod"
-)
+# _bsc_load_checkouts — fill BSC_CHECKOUTS, the ONE list of local checkouts that every section
+# below reads, so that no two sections cover different repos.
+BSC_CHECKOUTS=()
+_bsc_load_checkouts() {
+  local list="${BSC_WORKTREES:-}" host_env="${KANBAN_HOST_ENV:-$HOME/.kanban-host.env}" dir
+  if [[ -z "$list" && -r "$host_env" ]]; then
+    # In a subshell, so that no other setting of the file reaches this report or its children, and
+    # untraced, because the file may hold a secret that `bash -x` would print.
+    # shellcheck disable=SC1090
+    list="$(set +x; . "$host_env" >/dev/null; printf '%s' "${BSC_WORKTREES:-}")"
+  fi
+  if [[ -z "$list" ]]; then
+    BSC_CHECKOUTS=(
+      "$HOME/agent-webhook-bridge-dev"
+      "$HOME/agent-webhook-bridge-prod"
+      "$HOME/kanbanboard"
+      "$HOME/agent-board-toolkit"
+      "$HOME/agent-board-toolkit-prod"
+    )
+    return 0
+  fi
+  BSC_CHECKOUTS=()
+  while IFS= read -r -d : dir; do
+    [[ -n "$dir" ]] || continue
+    # The shell leaves a `~` inside quotes as it is.
+    case "$dir" in \~/*) dir="$HOME/${dir#\~/}" ;; esac
+    BSC_CHECKOUTS+=("$dir")
+  done <<< "$list:"
+}
+
+# _bsc_name_absent <line-prefix> — one line for each folder of the list that holds no checkout, and
+# one when none does, so that an empty section cannot read as "no open work".
+_bsc_name_absent() {
+  local wt present=0
+  for wt in ${BSC_CHECKOUTS[@]+"${BSC_CHECKOUTS[@]}"}; do
+    if [[ -e "$wt/.git" ]]; then present=1; else echo "$1$(basename "$wt"): — no checkout at ${wt} (skipped)"; fi
+  done
+  [[ "$present" -eq 1 ]] || echo "  ⚠ no checkout was inspected, so this section says nothing about open work — name your checkouts in BSC_WORKTREES (see --help)"
+}
+
 # The hooks install-board-hooks installs. post-checkout is load-bearing (it is what moves
 # the card to In Progress, in a repo ARMED per BSC_ARM_NOTE below); pre-push is the fail-soft
 # branch-name advisory, which needs no arming.
@@ -456,7 +492,7 @@ _bsc_main_checkout() {
 #
 # CONTRACT: the argument is ABSOLUTE and names a directory or a path that does not exist yet. All
 # three call sites satisfy that (`$root` comes from `rev-parse --show-toplevel`, the repo comes
-# from the BSC_WORKTREES `$HOME/…` entries, and the dispatch/installer directories come from
+# from the BSC_CHECKOUTS `$HOME/…` entries, and the dispatch/installer directories come from
 # `_ibh_hooks_dir`, which joins a relative core.hooksPath onto `$root` before echoing). There is
 # deliberately no relative-path arm: that state cannot occur here, and the `pwd` it would need
 # speaks for the CALLER's cwd — a deleted one at that. A final component that is a symlink to a
@@ -716,7 +752,7 @@ _bsc_hook_dispatch_report() {
   # Canon #9: an empty result is a measurement that never happened. Never print an all-clear
   # over zero inspected checkouts — say what was and was not measured.
   if [[ "$inspected" -eq 0 ]]; then
-    echo "  (0 checkout(s) inspected, ${skipped} skipped, ${findings} finding(s) — NOTHING was verified here; point this at your checkouts before reading it as clean)"
+    echo "  (0 checkout(s) inspected, ${skipped} skipped, ${findings} finding(s) — NOTHING was verified here; name your checkouts in BSC_WORKTREES, see --help, before reading it as clean)"
   elif [[ "$findings" -eq 0 ]]; then
     echo "  (${inspected} inspected / ${skipped} skipped — no findings: every INSPECTED checkout has a runnable post-checkout that textually calls board-card-start; that is what ✓ asserts, not that a card will move — ${BSC_ARM_NOTE})"
   else
@@ -825,6 +861,7 @@ main() {
   local pr_max=10
   local pr_key pr_dup pr_k
   local -a pr_dirs pr_seen
+  _bsc_load_checkouts
   echo "═══ SESSION-CLOSE RECONCILIATION ═══"
   echo "Fix any board card below that doesn't match the git/PR reality, then close."
   echo
@@ -835,7 +872,7 @@ main() {
   _bsc_advisory_leg board-snapshot -x "board snapshot" "see above" ""
   echo
   echo "── Local branch reality (cross-check against the cards above) ──"
-  for wt in "${BSC_WORKTREES[@]}"; do
+  for wt in ${BSC_CHECKOUTS[@]+"${BSC_CHECKOUTS[@]}"}; do
     d="$(basename "$wt")"
     [[ -e "$wt/.git" ]] || continue
     b="$(git -C "$wt" branch --show-current 2>/dev/null || true)"
@@ -848,6 +885,7 @@ main() {
     fi
     echo "• ${d}: branch=${b:-?}${dirty}"
   done
+  _bsc_name_absent "• "
   echo
   echo "── Git hook dispatch — does each checkout's post-checkout still reach board-card-start? ──"
   echo "   (report-only; remediation is yours: install-board-hooks <repo-dir> — ${BSC_ARM_NOTE})"
@@ -856,10 +894,10 @@ main() {
   # Report-only by design: the finding count is deliberately NOT folded into the ritual's
   # exit code (which stays owned by the inverse-drift leg) — a lost hook is an operator fix,
   # not a reason to fail a session close.
-  _bsc_hook_dispatch_report "${BSC_WORKTREES[@]}" || true
+  _bsc_hook_dispatch_report ${BSC_CHECKOUTS[@]+"${BSC_CHECKOUTS[@]}"} || true
   echo
   echo "── Open PRs (each should have a card in In Review / Held) ──"
-  # Derived from BSC_WORKTREES rather than a third hardcoded repo list: one query per
+  # Derived from BSC_CHECKOUTS rather than a third hardcoded repo list: one query per
   # unique GitHub repo, since a second checkout of the same repo (a -prod deploy clone)
   # reports the same open PRs. First PRESENT checkout of each distinct remote wins, in
   # list order. The `-e .git` filter necessarily runs BEFORE the remote read (there is no
@@ -879,7 +917,7 @@ main() {
   # fewer repos, with no diff anywhere to record it, replacing a failure mode that at
   # least needed a human to edit a literal. An extra query is the harmless direction.
   pr_dirs=(); pr_seen=()
-  for wt in "${BSC_WORKTREES[@]}"; do
+  for wt in ${BSC_CHECKOUTS[@]+"${BSC_CHECKOUTS[@]}"}; do
     d="$(basename "$wt")"
     [[ -e "$wt/.git" ]] || continue
     pr_key="$(git -C "$wt" remote get-url origin 2>/dev/null || true)"
@@ -913,6 +951,7 @@ main() {
       echo "  ${d}: ⚠ only the first ${pr_max} are shown, there are more — run 'gh pr list --limit 1000' in ${wt} for the rest"
     fi
   done
+  _bsc_name_absent "  "
   echo
   echo "── Inverse-drift check — In-Review cards with NO open PR (#3651), plus un-carded open PRs ──"
   echo "   (delegated to the shipped kanban-reconcile.py --detect; read-only)"

@@ -17,12 +17,12 @@
 #      missing / dangling / non-executable / not reaching board-card-start / symlinked into
 #      another toolkit checkout, while staying report-only.
 #   4. the Open-PRs leg (card#5358) — which repos it queries, that each queried repo's output
-#      is labelled with that repo's name, that a repo with no local checkout is skipped, and
+#      is labelled with that repo's name, that a repo with no local checkout is named, and
 #      that a failing `gh` and a cut list are each reported without stopping the repos after it.
-#   5. the branch-reality leg (card#5370) — the OTHER BSC_WORKTREES consumer: that every present
+#   5. the branch-reality leg (card#5370) — the OTHER BSC_CHECKOUTS consumer: that every present
 #      checkout gets one line under its own name in list order, that the dirty suffix tracks the
 #      porcelain output in both directions, that an unresolvable branch renders `?` whether git
-#      answered empty or refused, and that a checkout-less entry is skipped rather than queried.
+#      answered empty or refused, and that a checkout-less entry is named and not queried.
 #   6. the ADVISORY SIBLING DELEGATIONS — one block per leg: `_kbc-archive-eligible.py`
 #      (card#5371), `dependabot-deploy-reconcile` (card#6277) and `_kbc-stale-blocker.py`
 #      (card#7113). Their shared rc contract INVERTS surface 2's: a missing sibling and a
@@ -47,6 +47,9 @@ _need -r "$BIN"
 
 _mktmp_scratch          # TMP + EXIT-cleanup trap
 UB="/usr/bin:/bin"
+# The list of checkouts is a setting of the host that runs this suite, so neither of its two
+# sources may reach a case that does not set it.
+unset BSC_WORKTREES KANBAN_HOST_ENV
 
 # run_resolve <HOME> <PATH> <OVERRIDE> — resolve in a hermetic env; echo "rc|stdout".
 run_resolve() {
@@ -217,7 +220,7 @@ eq "the skip is re-emitted as a ⚠ warning on STDERR naming the board key" \
 
 # ---------------------------------------------------------------------------
 # The Open-PRs leg (card#5358) — the `gh pr list` loop, since card#5227 over a query set
-# DERIVED from BSC_WORKTREES by de-duplicating on the remote URL rather than its own
+# DERIVED from BSC_CHECKOUTS by de-duplicating on the remote URL rather than its own
 # literal repo list. The cases above never reach it: $SCRATCH holds no checkouts, so the
 # leg's `-e .git` guard skips every entry and $SHIM/gh is never executed. Its repo set,
 # its per-repo label and its skip guard were therefore free to change with a green suite
@@ -231,7 +234,7 @@ eq "the skip is re-emitted as a ⚠ warning on STDERR naming the board key" \
 # ---------------------------------------------------------------------------
 echo "== Open-PRs leg — fixture =="
 PRHOME="$TMP/prs"; mkdir -p "$PRHOME"
-# All FIVE BSC_WORKTREES entries exist here ON PURPOSE: the two -prod clones must be
+# All FIVE BSC_CHECKOUTS entries exist here ON PURPOSE: the two -prod clones must be
 # absent from the query because the PR list excludes them, not because the `-e .git`
 # skip guard fired. Without them present, the absence assertions below would pass on a
 # leg that queried every repo it was given.
@@ -304,7 +307,7 @@ run_prs() {
 echo "== Open-PRs leg — queries exactly the three unique GitHub repos, in list order =="
 rc="$(run_prs)"
 eq "the ritual still exits 0" "0" "$rc"
-eq "exactly the three unique repos are queried, in BSC_WORKTREES order, with the same argv" \
+eq "exactly the three unique repos are queried, in list order, with the same argv" \
 "agent-webhook-bridge-dev|pr list --state open --limit 11
 kanbanboard|pr list --state open --limit 11
 agent-board-toolkit|pr list --state open --limit 11" "$(cat "$GH_LOG")"
@@ -389,8 +392,12 @@ eq "a missing checkout does not change the ritual's exit code" "0" "$rc"
 eq "the checkout-less repo is not queried; the other two still are (witness in the same log)" \
 "agent-webhook-bridge-dev|pr list --state open --limit 11
 agent-board-toolkit|pr list --state open --limit 11" "$(cat "$GH_LOG")"
-eq "…and the skipped repo produces no labelled output either" "false" \
-   "$(has '  kanbanboard: ' "$(cat "$OUTF")")"
+prblock() { sed -n '/── Open PRs/,/^$/p' "$OUTF"; }
+eq "…and the skipped repo is named with its folder, and nothing else is said of it" \
+   "  kanbanboard: — no checkout at $PRHOME/kanbanboard (skipped)" "$(prblock | grep '^  kanbanboard: ')"
+eq "…and a repo that is there is not called absent" "1" "$(prblock | grep -c 'no checkout at')"
+eq "…and the section does not say that nothing was inspected" "false" \
+   "$(has 'no checkout was inspected' "$(cat "$OUTF")")"
 mv "$PRHOME/kanbanboard/.git-off" "$PRHOME/kanbanboard/.git"
 
 echo "== Open-PRs leg — a cut list says that it is cut =="
@@ -425,7 +432,7 @@ eq "gh's stderr is suppressed, so its failure never reaches the ritual's stderr"
 
 # ---------------------------------------------------------------------------
 # The '── Local branch reality ──' leg (card#5370) — main's FIRST loop, and the OTHER
-# consumer of BSC_WORKTREES (so card#5227's dedupe-on-remote-URL lands on this leg's input
+# consumer of BSC_CHECKOUTS (so card#5227's dedupe-on-remote-URL lands on this leg's input
 # too, and the Open-PRs block above pinned only the PR side).
 #
 # Nothing asserted on it before: every case above runs main with a HOME holding no
@@ -433,7 +440,7 @@ eq "gh's stderr is suppressed, so its failure never reaches the ritual's stderr"
 # never executed — from there, a leg that works and a leg that renders nothing are
 # indistinguishable.
 #
-# The CHECKOUT TREE is reused — $PRHOME already creates all five BSC_WORKTREES entries, and
+# The CHECKOUT TREE is reused — $PRHOME already creates all five BSC_CHECKOUTS entries, and
 # a second one would be a second thing to keep in step with that list. The SHIM is its own:
 # $PRSHIM/git answers `remote get-url origin` and stays a silent `exit 0` for everything
 # else ON PURPOSE, and a git that answered `branch --show-current` or `status --porcelain`
@@ -496,7 +503,7 @@ brblock() { sed -n '/── Local branch reality/,/^$/p' "$OUTF" | sed '1d;$d'; 
 # share the log and are not this block's subject.
 brcalls() { grep -E '\|(branch --show-current|status --porcelain)$' "$BR_LOG" || true; }
 
-echo "== branch-reality leg — one line per PRESENT checkout, in BSC_WORKTREES order =="
+echo "== branch-reality leg — one line per PRESENT checkout, in list order =="
 rc="$(run_br)"
 eq "the branch-reality run exits 0" "0" "$rc"
 eq "every present checkout gets exactly one line, in list order, under its OWN name" \
@@ -537,7 +544,7 @@ eq "an EMPTY branch answer renders 'branch=?'" "true" \
 eq "a REFUSED branch query renders 'branch=?' as well" "true" \
    "$(has '• agent-board-toolkit-prod: branch=?' "$(brblock)")"
 
-echo "== branch-reality leg — a checkout-less entry is SKIPPED, not rendered as unknown =="
+echo "== branch-reality leg — a checkout-less entry is named as absent, not rendered as unknown =="
 mv "$PRHOME/kanbanboard/.git" "$PRHOME/kanbanboard/.git-off"
 rc="$(run_br)"
 eq "a missing checkout leaves the branch-reality run's exit code alone" "0" "$rc"
@@ -545,8 +552,8 @@ eq "witness: that entry really has no checkout in this run" "false" \
    "$([[ -e "$PRHOME/kanbanboard/.git" ]] && echo true || echo false)"
 eq "witness: …while the entries around it still do" "true" \
    "$([[ -e "$PRHOME/agent-board-toolkit/.git" ]] && echo true || echo false)"
-eq "the checkout-less entry gets NO line — not even a 'branch=?' one" "false" \
-   "$(has '• kanbanboard: ' "$(brblock)")"
+eq "the checkout-less entry gets one line that names its folder, and no 'branch=' one" \
+   "• kanbanboard: — no checkout at $PRHOME/kanbanboard (skipped)" "$(brblock | grep '^• kanbanboard: ')"
 eq "…and git is never asked about it, while the other four still are" \
 "agent-webhook-bridge-dev|branch --show-current
 agent-webhook-bridge-dev|status --porcelain
@@ -557,6 +564,59 @@ agent-board-toolkit|status --porcelain
 agent-board-toolkit-prod|branch --show-current
 agent-board-toolkit-prod|status --porcelain" "$(brcalls)"
 mv "$PRHOME/kanbanboard/.git-off" "$PRHOME/kanbanboard/.git"
+
+echo "== the list of checkouts is a setting: BSC_WORKTREES, else the host env, else the five =="
+WTHOME="$TMP/wt/home"; WTSRC="$TMP/wt/src"
+mkdir -p "$WTHOME/in home/.git" "$WTSRC/one/.git" "$WTSRC/two/.git"
+# run_wt [VAR=value]… — the ritual with a HOME that holds none of the five, and both stubs recording.
+run_wt() {
+    : > "$BR_LOG"; : > "$GH_LOG"
+    env HOME="$WTHOME" PATH="$WTSHIM:$UB" KANBAN_RECONCILE_HOOK="$goodhook" BR_LOG="$BR_LOG" \
+        GH_LOG="$GH_LOG" "$@" bash "$QBIN" >"$OUTF" 2>"$ERRF"; echo $?
+}
+WTSHIM="$TMP/wt/shim"; mkdir -p "$WTSHIM"
+cp "$BRSHIM/git" "$WTSHIM/git"; cp "$PRSHIM/gh" "$WTSHIM/gh"
+# _names_of <file> — the checkouts that stub was run in, each once, in order, on one line.
+_names_of() { cut -d'|' -f1 "$1" | awk '!s[$0]++' | paste -sd, -; }
+
+rc="$(run_wt)"
+eq "no setting, none of the five present: the exit code is unchanged" "0" "$rc"
+eq "…the branch section names all five folders" "5" "$(brblock | grep -cF "— no checkout at $WTHOME/")"
+eq "…and so does the open-PR section" "5" "$(prblock | grep -cF "— no checkout at $WTHOME/")"
+eq "…each says that no checkout was inspected, and names the setting" "1|1" \
+   "$(brblock | grep -c 'no checkout was inspected.*BSC_WORKTREES')|$(prblock | grep -c 'no checkout was inspected.*BSC_WORKTREES')"
+eq "…and the hook section names the setting too" "true" \
+   "$(has 'BSC_WORKTREES' "$(grep 'NOTHING was verified here' "$OUTF")")"
+
+rc="$(run_wt BSC_WORKTREES="$WTSRC/one:~/in home:$WTSRC/gone:")"
+eq "a set list is the one inspected, in its order, a leading ~/ and a space included" \
+   "one,in home" "$(_names_of "$BR_LOG")"
+eq "…by the open-PR section as well" "one,in home" "$(_names_of "$GH_LOG")"
+eq "…its absent folder is named in both sections, and no other" \
+   "• gone: — no checkout at $WTSRC/gone (skipped)|  gone: — no checkout at $WTSRC/gone (skipped)" \
+   "$(brblock | grep 'no checkout at')|$(prblock | grep 'no checkout at')"
+eq "…and by the hook section" "true" "$(has "• gone: — no checkout at $WTSRC/gone (skipped)" \
+   "$(sed -n '/── Git hook dispatch/,/^$/p' "$OUTF")")"
+eq "…and nothing says that no checkout was inspected" "false" \
+   "$(has 'no checkout was inspected' "$(cat "$OUTF")")"
+
+printf 'echo noise\nexport BSC_WORKTREES="%s"\n' "$WTSRC/two" > "$WTHOME/.kanban-host.env"
+rc="$(run_wt)"
+eq "the list in ~/.kanban-host.env is used" "two" "$(_names_of "$BR_LOG")"
+eq "…and what that file prints stays out of the report" "false" "$(has 'noise' "$(cat "$OUTF")")"
+printf 'export KBCARD_TOKEN_FILE=pasted-secret\n' >> "$WTHOME/.kanban-host.env"
+rc="$(run_wt SHELLOPTS=xtrace)"
+eq "under \`bash -x\` the list is still read, and the file's other lines are not printed" "two|false" \
+   "$(_names_of "$BR_LOG")|$(has 'pasted-secret' "$(cat "$ERRF")")"
+eq "witness: that run was traced" "true" "$(has '_bsc_load_checkouts' "$(cat "$ERRF")")"
+rc="$(run_wt BSC_WORKTREES="$WTSRC/one")"
+eq "a list in the environment wins over it" "one" "$(_names_of "$BR_LOG")"
+mv "$WTHOME/.kanban-host.env" "$TMP/wt/other.env"
+rc="$(run_wt KANBAN_HOST_ENV="$TMP/wt/other.env")"
+eq "KANBAN_HOST_ENV names another host env" "two" "$(_names_of "$BR_LOG")"
+rc="$(run_wt BSC_WORKTREES=":")"
+eq "a list without a folder in it inspects nothing, and says so" "|1" \
+   "$(_names_of "$BR_LOG")|$(brblock | grep -c 'no checkout was inspected')"
 
 # ---------------------------------------------------------------------------
 # The git-hook DISPATCH check (card#5200). Real fixture repos (`git init` in a temp dir),
