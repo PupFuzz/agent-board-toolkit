@@ -332,8 +332,8 @@ _ask_own_prs() {
           | [ $p.nodes[]? | select(. != null and .merged == true)
               | { number, own: (.mergeCommit.oid == $s[$i]), tip: (.headRefOid == $s[$i]),
                   fork: ((.headRepository.id | type) != "string" or .headRepository.id != $repo.id) } ] as $merged
-          # One merge can close several pull requests, each with this merge commit: ours goes first, after
-          # every one that made the commit.
+          # One merge can close several pull requests, each with this merge commit. Ours goes first, and
+          # one that did not make the commit goes last.
           | ([ $merged[] | select(.own) ] | sort_by(.tip, .fork)[0]) as $own
           | if $p == null then "ERR commit \($s[$i]) is not on GitHub; push the branch that holds it"
             elif $own != null and ($own.tip | not) then "\($s[$i]) \($own.number) \($own | if .fork then .number else "-" end)"
