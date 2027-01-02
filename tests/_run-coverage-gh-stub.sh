@@ -11,6 +11,7 @@
 # THE FIXTURE CHOOSES, NOT THIS FILE. Every answer is a file under $RCC_FIX, so a case selects
 # a state by writing a directory rather than by teaching this stub a rule:
 #     $RCC_FIX/pr.json         repos/O/N/pulls/<n>
+#     $RCC_FIX/open.json       repos/O/N/pulls?state=open…
 #     $RCC_FIX/files.json      repos/O/N/pulls/<n>/files
 #     $RCC_FIX/runs.json       repos/O/N/actions/runs?head_sha=…
 #     $RCC_FIX/states.json     repos/O/N/actions/workflows
@@ -62,6 +63,7 @@ case "$endpoint" in
     */actions/runs\?*)               body="$FIX/runs.json" ;;
     */contents/.github/workflows\?*) body="$FIX/workflows.json" ;;
     */contents/.github/workflows/*)  name="${endpoint#*/contents/.github/workflows/}"; body="$FIX/wf/${name%%\?*}" ;;
+    */pulls\?state=open*)            body="$FIX/open.json" ;;
     */pulls/*/files)                 body="$FIX/files.json" ;;
     */pulls/*)                       body="$FIX/pr.json" ;;
     *) echo "run-coverage-gh-stub: no fixture rule for endpoint '$endpoint'" >&2; exit 2 ;;

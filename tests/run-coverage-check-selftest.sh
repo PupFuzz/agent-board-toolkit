@@ -71,11 +71,11 @@ KB_PROG_NAME="run-coverage-check"
 #
 # A case writes a DIRECTORY, never a rule inside the stub. `_fix_build` is called by every
 # mutator, so a case reads as a sequence of facts about one pull request.
-HEADSHA=""; BASEREF=""; CHANGED=0; RUNS_TOTAL=""
+HEADSHA=""; BASEREF=""; CHANGED=0; RUNS_TOTAL=""; TWIN=""
 
 _fix_reset() {
     rm -rf "$FIX"; mkdir -p "$FIX/wf"
-    HEADSHA="$SHA40"; BASEREF="dev"; CHANGED=0; RUNS_TOTAL=""
+    HEADSHA="$SHA40"; BASEREF="dev"; CHANGED=0; RUNS_TOTAL=""; TWIN=""
     : > "$FIX/filelist"; : > "$FIX/runlist"; : > "$FIX/statelist"
     _fix_build
 }
@@ -85,6 +85,10 @@ _fix_reset() {
 _fix_build() {
     printf '{"number":7,"state":"open","head":{"sha":"%s"},"base":{"ref":"%s"},"changed_files":%s}\n' \
         "$HEADSHA" "$BASEREF" "$CHANGED" > "$FIX/pr.json"
+    # The open list always holds this PR itself and one with another head; TWIN adds one with this head.
+    jq -n --arg sha "$HEADSHA" --arg twin "$TWIN" \
+        '[{number:7,head:{sha:$sha}},{number:8,head:{sha:("0"*40)}}]
+         + (if $twin=="" then [] else [{number:($twin|tonumber),head:{sha:$sha}}] end)' > "$FIX/open.json"
     jq -R -s 'split("\n")|map(select(length>0))|map({filename:.})' < "$FIX/filelist" > "$FIX/files.json"
     local total
     total="$RUNS_TOTAL"
@@ -555,6 +559,182 @@ run_rcc
 eq "it is UNMEASURED" "UNMEASURED" "$(_state_of pathy.yml)"
 eq "…and says the derivation is what is wrong" "true" \
    "$(has 'the derivation is wrong, not the repo' "$RCC_OUT")"
+
+# ---------------------------------------------------------------------------
+# WHOSE RUN IS IT — only a run started by a pull-request trigger of this workflow is evidence.
+# ---------------------------------------------------------------------------
+_wf_both() { _fix_wf "$1" <<'YML'
+name: both
+on:
+  push:
+  pull_request:
+    paths: ['bin/**']
+YML
+}
+echo "== a push run on the same head is not the pull request's run =="
+_fix_reset
+_wf_both both.yml
+_fix_state both.yml active
+_fix_changed "bin/tool"
+_fix_run both.yml push success
+run_rcc
+eq "only a push run ⇒ MISSING" "MISSING" "$(_state_of both.yml)"
+eq "…at rc 1" "1" "$RCC_RC"
+eq "…and the push run is named, so the line does not contradict the PR page" "true" \
+   "$(has 'push/success' "$(_line MISSING both.yml)")"
+_fix_run both.yml pull_request failure
+run_rcc
+eq "with a pull_request run beside it ⇒ RAN" "RAN" "$(_state_of both.yml)"
+eq "…and the evidence printed is the pull_request run alone" "true|false" \
+   "$(has 'pull_request/failure' "$RCC_OUT")|$(has 'push/success' "$RCC_OUT")"
+
+echo "== a push run does not contradict a correct skip =="
+_fix_reset
+_wf_both both.yml
+_fix_state both.yml active
+_fix_changed "docs/README.md"
+_fix_run both.yml push success
+run_rcc
+eq "a path-skipped workflow with a push run is SKIPPED" "SKIPPED" "$(_state_of both.yml)"
+eq "…at rc 0" "0" "$RCC_RC"
+
+echo "== a pull_request_target run is evidence for a pull_request_target trigger, and only there =="
+_fix_reset
+_fix_wf target.yml <<'YML'
+name: target
+on:
+  pull_request_target:
+YML
+_wf_plain plain.yml
+_fix_state target.yml active; _fix_state plain.yml active
+_fix_run target.yml pull_request_target success
+_fix_run plain.yml pull_request_target success
+run_rcc
+eq "the workflow that has the trigger RAN" "RAN" "$(_state_of target.yml)"
+eq "the workflow that has only pull_request is MISSING" "MISSING" "$(_state_of plain.yml)"
+
+echo "== another open pull request with the same head: whose run it is cannot be told =="
+_fix_reset
+_wf_both both.yml; _wf_plain ran.yml; _wf_plain none.yml
+for w in both ran none; do _fix_state "$w.yml" active; done
+_fix_changed "docs/README.md"
+_fix_run ran.yml pull_request success
+run_rcc
+eq "witness: with no such pull request the run counts" "RAN" "$(_state_of ran.yml)"
+TWIN=9; _fix_build
+run_rcc
+eq "the workflow with a run is UNMEASURED" "UNMEASURED" "$(_state_of ran.yml)"
+eq "…and the other pull request is named, the one with another head is not" "true|false" \
+   "$(has '#9' "$(_line UNMEASURED ran.yml)")|$(has '#8' "$RCC_OUT")"
+eq "the workflow without a run is still MISSING" "MISSING" "$(_state_of none.yml)"
+eq "the path-skipped workflow without a run is still SKIPPED" "SKIPPED" "$(_state_of both.yml)"
+rm "$FIX/wf/none.yml"; _fix_build
+run_rcc
+eq "with nothing missing that is rc 2, never rc 0" "2" "$RCC_RC"
+_fix_run both.yml pull_request success
+run_rcc
+eq "a run where none was expected is put down to the other pull request" "true|false" \
+   "$(has '#9' "$(_line UNMEASURED both.yml)")|$(has 'the derivation is wrong' "$RCC_OUT")"
+
+echo "== the list of open pull requests is unreadable =="
+TWIN=""; _fix_build
+FAIL="pulls?state=open" run_rcc
+eq "the workflow with a run is UNMEASURED" "UNMEASURED" "$(_state_of ran.yml)"
+eq "…at rc 2, and the reason is the list" "2|true" \
+   "$RCC_RC|$(has 'could not read the open pull requests' "$(_line UNMEASURED ran.yml)")"
+
+# ---------------------------------------------------------------------------
+# THE FILTER SIGNS, as GitHub's filter pattern cheat sheet defines them.
+# ---------------------------------------------------------------------------
+# _glob <pattern> <changed-file> — the state of a workflow with that one `paths:` pattern.
+_glob() {
+    _fix_reset
+    printf "name: g\non:\n  pull_request:\n    paths:\n      - '%s'\n" "$1" > "$FIX/wf/g.yml"
+    _fix_state g.yml active
+    _fix_changed "$2"
+    run_rcc
+    _state_of g.yml
+}
+echo "== '**/' also matches no folder at all =="
+eq "**/*.sh owes a run for x.sh"                "MISSING" "$(_glob '**/*.sh' x.sh)"
+eq "**/*.sh owes a run for a/b/x.sh"            "MISSING" "$(_glob '**/*.sh' a/b/x.sh)"
+eq "**/*.sh is skipped for x.md"                "SKIPPED" "$(_glob '**/*.sh' x.md)"
+eq "docs/**/*.md owes a run for docs/README.md" "MISSING" "$(_glob 'docs/**/*.md' docs/README.md)"
+eq "docs/**/*.md is skipped for docsREADME.md"  "SKIPPED" "$(_glob 'docs/**/*.md' docsREADME.md)"
+eq "**/docs/** is skipped for mydocs/a.md"      "SKIPPED" "$(_glob '**/docs/**' mydocs/a.md)"
+eq "a**/b keeps its slash when ** is no whole folder name" "SKIPPED" "$(_glob 'a**/b' ab)"
+
+echo "== '?' means zero or one of the character before it =="
+eq "*.jsx? owes a run for page.js"   "MISSING" "$(_glob '*.jsx?' page.js)"
+eq "*.jsx? owes a run for page.jsx"  "MISSING" "$(_glob '*.jsx?' page.jsx)"
+eq "*.jsx? is skipped for page.jsxy" "SKIPPED" "$(_glob '*.jsx?' page.jsxy)"
+eq "a.?b reads the dot as a dot"     "SKIPPED" "$(_glob 'a.?b' axb)"
+for g in '?.md' '!?.md' '*?.md' 'a??.md' '**/?.md'; do
+    eq "$g: no plain character before the sign ⇒ UNMEASURED" "UNMEASURED" "$(_glob "$g" a.md)"
+done
+
+# ---------------------------------------------------------------------------
+# TWO PULL-REQUEST TRIGGERS, AND A VALUE ON THE TRIGGER LINE.
+# ---------------------------------------------------------------------------
+echo "== a trigger whose types cannot be confirmed does not hide the other trigger =="
+for order in "pull_request pull_request_target" "pull_request_target pull_request"; do
+    read -r first second <<< "$order"
+    _fix_reset
+    {
+        printf 'name: two\non:\n'
+        for t in "$first" "$second"; do
+            printf '  %s:\n' "$t"
+            if [[ "$t" == pull_request_target ]]; then printf '    types: [closed]\n'; fi
+        done
+    } > "$FIX/wf/two.yml"
+    _fix_state two.yml active
+    run_rcc
+    eq "$first first: the missing pull_request run is reported" "MISSING" "$(_state_of two.yml)"
+    eq "…and the trigger that was left out is named" "true" \
+       "$(has 'pull_request_target: types names no activity this PR object can confirm' "$(_line MISSING two.yml)")"
+done
+_fix_run two.yml pull_request_target success
+run_rcc
+eq "a run of the left-out trigger is no evidence for the other" "MISSING" "$(_state_of two.yml)"
+
+_fix_reset
+_fix_wf two.yml <<'YML'
+name: two
+on:
+  pull_request:
+    paths: ['bin/**']
+  pull_request_target:
+    types: [labeled]
+YML
+_fix_state two.yml active
+_fix_changed "docs/a.md"
+_fix_run two.yml pull_request_target success
+run_rcc
+eq "a run of the left-out trigger does not contradict the other's skip" "SKIPPED" "$(_state_of two.yml)"
+
+_fix_reset
+_fix_wf two.yml <<'YML'
+name: two
+on:
+  pull_request:
+    types: [labeled]
+  pull_request_target:
+    types: [closed]
+YML
+_fix_state two.yml active
+run_rcc
+eq "with no trigger left, the workflow is out of scope" "true" \
+   "$(has '0 unmeasured, 1 out-of-scope' "$RCC_OUT")"
+
+echo "== a value on the trigger line is UNMEASURED, never ignored =="
+for v in '{branches: [main]}' '{}' 'null'; do
+    _fix_reset
+    printf 'name: inline\non:\n  push: {branches: [main]}\n  pull_request: %s\n' "$v" > "$FIX/wf/inline.yml"
+    _fix_state inline.yml active
+    run_rcc
+    eq "pull_request: $v ⇒ UNMEASURED" "UNMEASURED" "$(_state_of inline.yml)"
+    eq "…and the value is named" "true" "$(has "pull_request: value on the trigger line this parser does not read: $v" "$RCC_OUT")"
+done
 
 # ---------------------------------------------------------------------------
 # THE REFUSAL SURFACE. rc 2 is the single 'stands behind nothing' code, and a usage error is a

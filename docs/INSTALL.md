@@ -132,6 +132,14 @@ This is the local counterpart to the CI-side `KANBAN_EXPECTED_HOST` in §4/§5; 
 
 > **If a tool suddenly refuses with `api base host '…' is not '…'`, read it as a question about `~/.kanban-host.env`, not about the tool.** Either the host you meant is not the one declared — fix whichever line is wrong — or something rewrote that file. The refusal names both ways out. When it shows the host as `***`, the tool cannot tell the host from a password and prints neither. The address holds a login with a raw `/`, `?` or `#`, or, with or without a login, a space, a Windows line end or an `@` in the path. Correct `KBCARD_API`: remove any space or Windows line end; in a login, write `/` as `%2F`, `?` as `%3F` and `#` as `%23`; write `@` as `%40` in a login or a path.
 
+**Also export `BSC_WORKTREES` if you use `board-session-close`**: the folders of your local checkouts, separated by `:` as in `PATH`.
+
+```bash
+export BSC_WORKTREES="$HOME/src/app:$HOME/src/api"
+```
+
+`board-session-close` looks for local branches, git hooks and open pull requests in these folders only. Without the setting it uses the five folders that `_bsc_load_checkouts` in `bin/board-session-close` lists, which fit the toolkit's own development host. It names each folder that holds no checkout, and says so when it inspected none. A value in the environment wins over the one in this file.
+
 ## 3b. Per-board config + token
 
 Each board you manage needs one env file and one token file. The `--board <name>` flag selects `~/.kanban-<name>-board.env`.
