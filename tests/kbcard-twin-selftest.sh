@@ -84,6 +84,15 @@ eq "every twin is listed, most shared words first, then by id, each as id, stage
    $'9\x1f48\x1fWeekly security scan fails on the sandbox host\n5\x1f48\x1fWeekly sandbox security scan\n7\x1f51\x1fSandbox weekly security scan, again' "$rows"
 eq "a title with a newline is listed on one row" "1" \
    "$(_kbc_twin_score "alpha bravo charlie" "$TWIN_RULE" <<<"[$(card 3 48 $'alpha bravo\ncharlie')]" | wc -l | tr -d ' ')"
+# The fields are split on the US byte; one inside a title must not look like a fourth.
+eq "every control character in a title is listed as ?, and the three fields stay apart" \
+   $'3\x1f48\x1falpha?[2K?[1A bravo? ?[1A charlie? ?' \
+   "$(_kbc_twin_score "alpha bravo charlie" "$TWIN_RULE" <<<"[$(card 3 48 $'alpha\e[2K\e[1A bravo\x7f \xc2\x9b[1A charlie\x1f \a')]")"
+PLAIN_TITLE=$'alpha bravo charlie: café, naïve, 日本, 👩‍💻 ✅ “quoted” –\xc2\xa0ok'
+eq "accented letters, emoji and other non-ASCII text are listed unchanged" $'3\x1f48\x1f'"$PLAIN_TITLE" \
+   "$(_kbc_twin_score "alpha bravo charlie" "$TWIN_RULE" <<<"[$(card 3 48 "$PLAIN_TITLE")]")"
+eq "a tab and a line break in a title are listed as a space" $'3\x1f48\x1falpha bravo charlie' \
+   "$(_kbc_twin_score "alpha bravo charlie" "$TWIN_RULE" <<<"[$(card 3 48 $'alpha\tbravo\ncharlie')]")"
 eq "an empty board lists nothing" "" "$(_kbc_twin_score "alpha bravo charlie" "$TWIN_RULE" <<<'[]')"
 
 # ---------------------------------------------------------------------------
@@ -212,6 +221,23 @@ eq "KB_TWIN_BOARDS naming the board itself → rc 2, and that board is read once
 eq "  …and its twin is listed once" "1" "$(grep -c '^  701 ·' <<<"$err")"
 kbc --board solo "${CC[@]}" --name "$NEW_TITLE" --not-duplicate-of 9999
 eq "--not-duplicate-of naming a card that is not listed → rc 2, NO card created" "2|0" "$rc|$(kb_stub_count POST /tasks.json)"
+
+echo "-- a title cannot move or erase text on the terminal --"
+# `ESC[1A ESC[2K` erases the line above it: here the name of another listed card.
+TW_OWN_PLAIN="$TW_OWN" TW_OTHER_PLAIN="$TW_OTHER"
+TW_OWN="$(printf '{"data":[%s],"meta":{"total":1}}' "$(card 701 50 $'\e[1A\e[2K'"$OWN_TITLE")")"
+TW_OTHER="$(printf '{"data":[%s],"meta":{"total":1}}' "$(card 801 48 "$OTHER_TITLE"$'\xc2\x9b1A\xc2\x9b2K\r')")"
+kbc --board pair "${CC[@]}" --name "$NEW_TITLE"
+eq "titles with control characters on both boards → still rc 2, NO card created" "2|0" "$rc|$(kb_stub_count POST /tasks.json)"
+eq "  …no control character is printed" "0" "$(_ctl_count "$err")"
+eq "  …each card keeps its own line, its id readable" "true|true" \
+   "$(has $'\n'"  701 · pair · wont_do · ?[1A?[2K$OWN_TITLE"$'\n' "$err")|$(has $'\n'"  801 · other · backlog · $OTHER_TITLE?1A?2K "$'\n' "$err")"
+eq "  …and the override names both" "true" "$(has '--not-duplicate-of 701,801' "$err")"
+kbc --board pair "${CC[@]}" --name "$NEW_TITLE" --not-duplicate-of 701,801
+eq "  …and it is accepted: rc 0, one POST" "0|1" "$rc|$(kb_stub_count POST /tasks.json)"
+eq "  control: the count sees the characters in the stored titles" "5" \
+   "$(_ctl_count "$(jq -r '.data[].name' <<<"$TW_OWN$TW_OTHER")")"
+TW_OWN="$TW_OWN_PLAIN" TW_OTHER="$TW_OTHER_PLAIN"; unset TW_OWN_PLAIN TW_OTHER_PLAIN PLAIN_TITLE
 
 echo "-- refusals made before any request --"
 kbc --board solo "${CC[@]}" --name "$NEW_TITLE" --not-duplicate-of 70x

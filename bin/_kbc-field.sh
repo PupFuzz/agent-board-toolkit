@@ -572,7 +572,7 @@ _kbc_field_restamp_dl() {
         # kb_dl_canon's own message would print the stored value raw. The summary below names every
         # refused value through c0_header, which is for DISPLAY only: the checks read $stored.
         if ! canon="$(kb_dl_canon "$stored" 2>/dev/null)"; then
-            shown="$(jq -r --argjson i "$i" "$_KBC_C0_DEFS"'.[$i].value | if type == "string" then c0_header else tojson end' <<<"$rows")"
+            shown="$(jq -r --argjson i "$i" "$_KBC_C0_DEFS"'.[$i].value | if type == "string" then c0_header else c0_json end' <<<"$rows")"
             notdl+=("$tid ('$shown')")
             continue
         fi
@@ -690,7 +690,7 @@ _kbc_field_retype() {
     # acknowledges EXACTLY the ids THIS run was shown, never a guessed set or one from an earlier run.
     if [[ -n "$accept_ref" && -n "$ref_ids" && "$ref_ids" != "[]" ]]; then
         echo "kbcard: --accept-ref-impact: the server's refusal names $(jq 'length' <<<"$ref_ids") card(s) whose external-reference correlation this conversion MOVES — re-sending with exactly that set acknowledged." >&2
-        ( kb_xtrace_off; kb_parse_resp "$resp" -r '.meta.offenders[]? | select(.category == "ref_impact") | "kbcard:   card \(.task_id): \((.refs_before // []) | join(" "))  ->  \((.refs_after // []) | join(" "))"' ) >&2
+        ( kb_xtrace_off; kb_parse_resp "$resp" -r "$_KBC_C0_DEFS"'.meta.offenders[]? | select(.category == "ref_impact") | "kbcard:   card \(.task_id): \((.refs_before // []) | join(" "))  ->  \((.refs_after // []) | join(" "))" | c0_header' ) >&2
         # The server caps meta.offenders and not meta.ref_impact_task_ids, so this path can acknowledge more moves
         # than it prints. meta.offenders_truncated does not tell: it is about the whole offender list.
         local shown_ref n_ref
