@@ -69,6 +69,7 @@ lint_silent "glued cardN correlates → silent"      "fix/card4524-x"
 lint_silent "card-N correlates → silent"           "fix/card-4524-x"
 lint_silent "typed leading id correlates → silent" "fix/4524-slug"
 lint_silent "a DL branch → silent"                 "feature/dl212-event-gated"
+lint_has    "sdl2 is no DL, so card_N still warns" "feat/card_4524-sdl2-port"
 lint_silent "no card-ish signal → silent"          "docs/adoption-guide"
 lint_silent "embedded 'card' (discard_42) → silent" "feature/discard_42-x"
 lint_silent "single-digit (card_3) → silent ({2,})" "fix/card_3-x"
@@ -102,6 +103,15 @@ expect_out "typed leading id"                       "712"  _bcs_card_id "fix/712
 expect_out "explicit beats a typed leading id"      "4524" _bcs_card_id "fix/712/card-4524"
 expect_out "a DL-only branch carries no card id"    ""     _bcs_card_id "feature/dl212-event-gated"
 expect_out "a malformed spelling carries no card id" ""    _bcs_card_id "fix/card_4524-x"
+
+echo "== _bcs_dl_token — the DL the mover and the lint read, only at a token boundary =="
+expect_out "DL at the start of the name"            "dl-2"   _bcs_dl_token "dl-2-x"
+expect_out "DL after /"                             "dl-2"   _bcs_dl_token "fix/dl-2-x"
+expect_out "DL after -, upper case, no separator"   "DL0005" _bcs_dl_token "fix/card-200-DL0005"
+expect_out "DL after _"                             "dl5"    _bcs_dl_token "fix/x_dl5"
+expect_out "inside a word (sdl2)"                   ""       _bcs_dl_token "feat/card-4524-sdl2-port"
+expect_out "inside a word (kdl-2)"                  ""       _bcs_dl_token "fix/kdl-2-parser-card-4524"
+expect_out "a DL after such a word is still read"   "dl-5"   _bcs_dl_token "fix/kdl-2-dl-5"
 
 echo "== _bcs_uint_lt — a digit-string compare that cannot wrap (the verdict leg's staleness compare) =="
 expect_rc "712 < 1000"                                  0 _bcs_uint_lt 712 1000
@@ -1532,6 +1542,30 @@ if command -v git >/dev/null 2>&1 && [[ -n "${TMP:-}" && "${HOME:-}" == "${TMP:-
     KB_STUB_SEARCH_DATA="$_d89" KB_STUB_SEARCH_TOTAL=1 _vrun fix/712-dl-89
     _varm "DL resolved, typed leading id differs (not in the bridge grammar)" fix/712-dl-89 resolved "card #4242 (DL-89)"
     eq "typed id + DL: the subject is the DL's card" "4242|712" "$(_vget fix/712-dl-89 subject)|$(_vget fix/712-dl-89 card)"
+    # Several cards carry the DL: the one the branch names is chosen, whatever its place in the list.
+    _d5='[{"id":6200,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"DL-5"}},{"id":4242,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"DL-0005"}}]'
+    for _nb in fix/card-4242-dl-5 fix/4242-dl-5; do
+        KB_STUB_SEARCH_DATA="$_d5" KB_STUB_SEARCH_TOTAL=2 _vrun "$_nb"
+        _varm "two cards carry DL-5, $_nb" "$_nb" resolved "card #4242 (DL-5)"
+        eq "$_nb: 4242 is the one card moved, with no conflict line" '{"workflow_stage_id":84}|false|0' \
+           "$(kb_stub_bodies PATCH /tasks/4242.json | jq -cS 'select(has("workflow_stage_id"))')|$(has "DL wins" "$_out")|$(kb_stub_count_any /tasks/6200.json)"
+    done
+    KB_STUB_SEARCH_DATA="$_d5" KB_STUB_SEARCH_TOTAL=2 _vrun fix/card-712-dl-5
+    _varm "two cards carry DL-5, the branch names a third" fix/card-712-dl-5 not_checked \
+        "DL-5 resolved card #6200; the branch's own card #712 was not judged"
+    # "dl" inside a word is no DL: neither a card that carries that number is taken, nor the number stamped.
+    _d2='[{"id":6200,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"DL-2"}}]'
+    for _nb in feat/card-4242-sdl2-port fix/kdl-2-parser-card-4242; do
+        for _sd in "$_d2" '[]'; do
+            KB_STUB_SEARCH_DATA="$_sd" KB_STUB_SEARCH_TOTAL="$(jq length <<< "$_sd")" _vrun "$_nb"
+            _varm "$_nb, board holds $_sd" "$_nb" resolved "card #4242 (#4242)"
+            eq "$_nb, board holds $_sd: 4242 is moved, nothing is stamped" '{"workflow_stage_id":84}|' \
+               "$(kb_stub_bodies PATCH /tasks/4242.json | jq -cS 'select(has("workflow_stage_id"))')|$(kb_stub_bodies PATCH /tasks/4242.json | grep dl_number || true)"
+        done
+    done
+    KB_STUB_SEARCH_DATA='[{"id":4242,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"DL-2"}}]' KB_STUB_SEARCH_TOTAL=1 \
+        _vrun fix/dl-2-x
+    _varm "fix/dl-2-x still reads DL-2" fix/dl-2-x resolved "card #4242 (DL-2)"
     # A DL the search DID match whose card then reads 404: the branch's own id (712) was never asked
     # about, so the record must not call it absent — the lint would accuse a number nobody judged.
     KB_STUB_SEARCH_DATA='[{"id":6200,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"DL-88"}}]' KB_STUB_SEARCH_TOTAL=1 \

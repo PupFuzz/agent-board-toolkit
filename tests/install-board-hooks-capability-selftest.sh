@@ -742,15 +742,72 @@ eq "control — a pre-armed repo is still armed after an install, and the statem
    "$_rc|$(git -C "$r4" config --bool --get kanban.automove-on-checkout 2>/dev/null)|$(has "$_armsay" "$_out")"
 unset _armsay
 
+# A second copy of the toolkit whose hooks differ from this one's, as another version's would.
+_toolkit_copy() {   # <name> → its root
+    local t="$TMP/$1" h
+    mkdir -p "$t/bin" "$t/hooks"
+    cp -- "$TOOLKIT/bin/board-card-start" "$t/bin/"
+    for h in post-checkout pre-push; do
+        { cat "$TOOLKIT/hooks/$h"; echo "# this copy"; } > "$t/hooks/$h"
+    done
+    chmod +x "$t"/hooks/*
+    printf '%s' "$t"
+}
+
+echo "== installer — a link to a hook that is NOT the toolkit's is refused, and nothing is written =="
+_ownlink() {   # <label> <link-target-as-stored> — refused on every mode, the link left as it was
+    local m l="$r/.git/hooks/pre-push"
+    rm -rf "$r/.git/hooks"; mkdir -p "$r/.git/hooks"; ln -s -- "$2" "$l"
+    for m in "" --check --allow-copies; do
+        _run - ${m:+"$m"} "$r"
+        eq "$1 ${m:-install}: rc 1, stdout silent" "1|" "$_rc|$_out"
+        eq "$1 ${m:-install}: the first line of stderr names the link and its target" "true" \
+           "$(has "refusing to replace a linked hook that is not the toolkit's: $l -> $2" "$(head -1 <<< "$_err")")"
+        eq "$1 ${m:-install}: the link is unchanged and post-checkout was not installed" "$2|1" \
+           "$(readlink -- "$l")|$(_installed "$r")"
+    done
+}
+r="$(_fresh_repo own-link)"
+mkdir -p "$r/scripts" "$r/hooks" "$r/bin"
+printf '#!/bin/sh\nexit 1\n' > "$r/scripts/pre-push"
+_ownlink "a script of the repository" "$r/scripts/pre-push"
+_ownlink "…by a relative link"        "../../scripts/pre-push"
+# A repo that vendors a toolkit tool in bin/ and keeps its own hooks in hooks/ has a toolkit's layout.
+cp "$TOOLKIT/bin/board-card-start" "$r/bin/"; cp "$r/scripts/pre-push" "$r/hooks/pre-push"
+_ownlink "its own hook beside a vendored tool" "$r/hooks/pre-push"
+# A hook that someone started from the toolkit's and added a check to.
+{ cat "$TOOLKIT/hooks/pre-push"; echo 'exec ./scripts/lint'; } > "$r/scripts/pre-push"
+_ownlink "a hook made from the toolkit's" "$r/scripts/pre-push"
+
+echo "== installer — a broken link, and a link to any copy of the toolkit, are still replaced =="
+_replaced() {   # <label> <link-target> — pre-push is linked to it; the install repoints it
+    rm -rf "$r/.git/hooks"; mkdir -p "$r/.git/hooks"; ln -s -- "$2" "$r/.git/hooks/pre-push"
+    _run - "$r"
+    eq "$1: rc 0 and the link is now this toolkit's" "0|$TOOLKIT/hooks/pre-push" \
+       "$_rc|$(readlink -- "$r/.git/hooks/pre-push")"
+}
+r="$(_fresh_repo toolkit-link)"
+_replaced "a broken link"                 "$TMP/no-such-toolkit/hooks/pre-push"
+_replaced "another copy of the toolkit"   "$(_toolkit_copy second-toolkit)/hooks/pre-push"
+_replaced "the wrong hook of this toolkit" "$TOOLKIT/hooks/post-checkout"
+_replaced "this toolkit (a re-run)"       "$TOOLKIT/hooks/pre-push"
+# The tools as copies in a folder not named bin: the installer's own links must not stop its re-run.
+_flat="$TMP/flat"; mkdir -p "$_flat/tools" "$_flat/hooks"
+cp "$IBH" "$_flat/tools/"; cp "$TOOLKIT"/hooks/p* "$_flat/hooks/"
+r="$(_fresh_repo flat-tools)"
+_rc=0; { bash "$_flat/tools/install-board-hooks" "$r" && bash "$_flat/tools/install-board-hooks" "$r"; } >/dev/null 2>&1 || _rc=$?
+eq "tools in a folder not named bin: a second run still installs" "0" "$_rc"
+
 echo "== installer — a copies install does not write THROUGH a previous symlink =="
 # `cp src dst` with dst an existing symlink writes into the link's TARGET: re-installing over a
 # symlink install would rewrite this toolkit's own hook source.
 r="$(_fresh_repo overwrite)"
 mkdir -p "$r/.git/hooks"
-printf 'original\n' > "$TMP/link-target"
-ln -s -- "$TMP/link-target" "$r/.git/hooks/post-checkout"
+_other="$(_toolkit_copy other-toolkit)"
+ln -s -- "$_other/hooks/post-checkout" "$r/.git/hooks/post-checkout"
 _run "$LN_COPY" --allow-copies "$r"
-eq "the previous link's target is untouched" "original" "$(cat "$TMP/link-target")"
+eq "the previous link's target is untouched" "$(cat "$TOOLKIT/hooks/post-checkout")"$'\n'"# this copy" \
+   "$(cat "$_other/hooks/post-checkout")"
 eq "…and the hook is now a real file"        "false"    "$([ -L "$r/.git/hooks/post-checkout" ] && echo true || echo false)"
 
 echo "== installer — the per-entry post-'ln' assertion catches what the probe's stand-in cannot =="
