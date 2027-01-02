@@ -1034,14 +1034,11 @@ finding with no owner is abandoned, not filed.
   at all) and a complete, successful read of a board carrying no `dl_number` stamp both still mint
   from the local header scan, and a named, reachable board reaches either. `bin/next-dl`'s header
   and its `board_dl_max` exit-code note own that enumeration; this doc does not restate it.
-  **One measured path recorded here rather than fixed, because fixing it changes what the tool
-  accepts:** a token file that is a DIRECTORY passes `kb_resolve_env`'s `-r` test, so the config
-  resolves, `cat` fails, and the board is read with an EMPTY bearer. The `cat` status is not fatal
-  for the reason this document already measures above — `board_dl_max` is called inside a command
-  substitution, and no such subshell inherits `errexit` without `inherit_errexit`. The outcome is then the server's: measured against the test stub, a `401` reaches
-  the rc-1 refusal and a readable `2xx` mints. It sits behind the same acceptance-change gate as
-  `cmd_comments`' `false` instance recorded further down this document, not behind card#6631's
-  ruling.
+  **A token path that is a FOLDER is outside that bound: it refuses.** A folder passes
+  `kb_resolve_env`'s `-r` test, or comes back as its rc 5 when the user may not read it, so
+  `resolve_board_cfg` tests for a folder itself and returns a status of its own. `next-dl` then mints
+  nothing and sends nothing more, in every mode. The other tools refuse a folder where they read the token
+  (`kb_load_config`, `kb_read_token`).
   `kbcard archive` substitutes `[]` for the twin census. That last one was recorded here as safe *by contract rather than by
   measurement*; it has since been measured — the same card with `surviving_cards: []` returns
   `blocked … no surviving twin — archive withheld (fail-closed)` where the populated census returns
