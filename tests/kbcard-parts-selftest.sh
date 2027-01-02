@@ -36,4 +36,24 @@ run_copy help
 eq "without any of them: one line that names them all" "1|1|${PARTS[*]}" \
    "$rc|$(grep -c '' <<<"$err")|$(grep -oE '_kbc-[a-z-]+\.sh' <<<"$err" | LC_ALL=C sort | paste -sd' ' -)"
 
+echo "== the recipe of docs/INSTALL.md finds every file a copied kbcard reads =="
+# The recipe starts with a cd to the checkout in HOME, which is this one here.
+ln -s "$(cd "$HERE/.." && pwd)" "$HOME/agent-board-toolkit"
+recipe="$(sed -n '/^> cd ~\/agent-board-toolkit\/bin$/,/^> ```$/p' "$HERE/../docs/INSTALL.md" | sed '$d; s/^> //')"
+needs="$(bash -c "$recipe")"
+# needed_by <file> — the files that the recipe lists for it, one per line.
+needed_by() { sed -n "s/^$1 needs: //p" <<<"$needs" | tr ' ' '\n' | grep -v '^$\|^(nothing)$' || true; }
+# What kbcard names, and what its _kbc-* files name in turn.
+rm -rf "$COPY"; mkdir "$COPY"
+for f in kbcard $(needed_by kbcard) $(for p in $(needed_by kbcard | grep '^_kbc-'); do needed_by "$p"; done); do
+    cp "$HERE/../bin/$f" "$COPY/"
+done
+kb_stub_board_config dev 42 'export KB_TITLE_BAR=on'
+run_copy --board dev title-check --name 'Show the due date on the card'
+eq "a copy of what it lists checks a title against the rules" "0||kbcard: title-check: the title passes the plain-language card rules" \
+   "$rc|$out|$err"
+for f in _kb-board-lib.sh _card-text-rules.json _kbc-may-archive.py _kbc-archive-lib.py "${PARTS[@]}"; do
+    eq "…and holds $f" "true" "$([[ -e "$COPY/$f" ]] && echo true || echo false)"
+done
+
 _summary "kbcard-parts-selftest"
