@@ -59,8 +59,8 @@
 # pre-commit framework, Husky, many Windows setups), git dispatches hooks ONLY from there —
 # installing into .git/hooks would be a SILENT no-op (the symlink is created, install reports
 # success, the hook never fires; #4281). Non-destructive: refuses to replace an existing hook that
-# is a file, or a link to anything but a toolkit hook (a repo's own hook is never lost). It does
-# replace a broken link, and a link into any copy of the toolkit. Refuses a hooksPath that resolves inside
+# is a file, or a link to anything but a toolkit hook. It does replace a broken link, and a link
+# to what _ibh_is_toolkit_hook takes for a hook of any copy of the toolkit. Refuses a hooksPath that resolves inside
 # the tracked work tree (a machine-specific absolute symlink there would show as a work-tree
 # change and break on other clones) — it guides the operator instead of polluting the tree.
 # SEPARATED GIT TOPOLOGIES (the git COMMON dir is not <root>/.git): a --separate-git-dir checkout
