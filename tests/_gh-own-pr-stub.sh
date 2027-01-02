@@ -26,6 +26,10 @@
 #        $GH_STUB_BROUGHT_IN    space-separated `<full sha>:<number>`: that commit came in with merged
 #                               pull request #number, whose merge commit is another commit.
 #        $GH_STUB_ALSO_MERGED   the same shape: that commit is #number's merge commit too.
+#        $GH_STUB_BARE          when set, the two unrelated pull requests are left out.
+#        $GH_STUB_FAST_FORWARD  the same, and the commit is #number's own head as well, as for a pull
+#                               request whose branch was fast-forwarded. A head commit is answered only
+#                               when the query asks for it.
 
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
     GH_OWN_PR_STUB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_gh-own-pr-stub.sh"
@@ -66,6 +70,7 @@ owned="$(git log --topo-order --reverse --format='%H%x09%s' $shas -- | awk -F'\t
 jq -nj --arg shas "$shas" --arg owned "$owned" --arg unknown "${GH_STUB_UNKNOWN:-}" \
     --arg forks "${GH_STUB_FORK_PRS:-}" --arg headless "${GH_STUB_HEADLESS_PRS:-}" \
     --arg brought "${GH_STUB_BROUGHT_IN:-}" --arg also "${GH_STUB_ALSO_MERGED:-}" \
+    --arg bare "${GH_STUB_BARE:-}" --arg ff "${GH_STUB_FAST_FORWARD:-}" --argjson tips "$(jq '.query | contains("headRefOid")' <<<"$data")" \
     --argjson heads "$(jq '.query | contains("headRepository { id }")' <<<"$data")" '
     def words: split(" ") | map(select(. != ""));
     def listed($h): words | map(split(":") | select(.[0] == $h) | .[1] | tonumber);
@@ -73,13 +78,15 @@ jq -nj --arg shas "$shas" --arg owned "$owned" --arg unknown "${GH_STUB_UNKNOWN:
         elif (.number | tostring) as $n | $headless | words | index($n) then . + { headRepository: null }
         elif (.number | tostring) as $n | $forks + " 9001" | words | index($n) then . + { headRepository: { id: "R_fork" } }
         else . + { headRepository: { id: "R_own" } } end;
+    def tip: if $tips then { headRefOid: ("3" * 40) } + . else del(.headRefOid) end;
     ($owned | split("\n") | map(select(. != "") | split(" ") | {(.[0]): (.[1] | tonumber)}) | add // {}) as $own
     | ($shas | split("\n")) as $s
     | [ { number: 9001, merged: false, mergeCommit: { oid: ("0" * 40) } },
-        { number: 9002, merged: true,  mergeCommit: { oid: ("1" * 40) } } ] as $other
+        { number: 9002, merged: true,  mergeCommit: { oid: ("1" * 40) } } ] | (if $bare == "" then . else [] end) as $other
     | { data: { repository: ({ id: "R_own" } + ([ range(0; $s | length) as $i | $s[$i] as $h
           | { ("c\($i)"): (if $h == $unknown then null else
               ($other + ($brought | listed($h) | map({ number: ., merged: true, mergeCommit: { oid: ("2" * 40) } }))
+                      + ($ff | listed($h) | map({ number: ., merged: true, mergeCommit: { oid: $h }, headRefOid: $h }))
                       + ($also | listed($h) | map({ number: ., merged: true, mergeCommit: { oid: $h } })) + (if $own[$h] then [ { number: $own[$h], merged: true, mergeCommit: { oid: $h } } ] else [] end)) as $n
-              | { associatedPullRequests: { totalCount: ($n | length), nodes: ($n | map(head)) } } end) } ] | add)) } }'
+              | { associatedPullRequests: { totalCount: ($n | length), nodes: ($n | map(head | tip)) } } end) } ] | add)) } }'
 printf '\n200'

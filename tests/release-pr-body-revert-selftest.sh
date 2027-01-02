@@ -556,4 +556,31 @@ _fault "fault: the body path's reverted-merge side from before the range"       
 FC_OUT="$(cd "$RB" && PATH="$FS:$PATH" FAULT="--is-shallow-repository" "$BIN" --classify-commits --base v0.1.0 --head HEAD 2>/dev/null | awk 'BEGIN { FS = "\037" } $1 == "shipped" && $5 ~ /feat: x/ { print "shipped" }')"
 eq "fault: the shallow probe fails closed — the reverted copy is never shipped" "" "$FC_OUT"
 
+echo "== a title that ends in half a character hides no commit from the body =="
+# RED when: one of the reads of titles runs in a UTF-8 locale, where `read` then takes the line break too.
+# Oldest first: Z (#11), from before the range, a half title that names DL-8, W (#21), Z reverted, W reverted,
+# K (#23). `tail` ends there; `main` merges a branch that holds #31. Above each of these but V is a half title,
+# which is listed right before it and must not hide it; the DL-8 one is the last line that is read.
+HT="$T/half"; g init -q "$HT"
+_htc() { echo "$1" >> "$HT/$1"; g -C "$HT" add "$1"; g -C "$HT" commit -qm "$2"; }
+# _half: the last commit, its `@@` made the first of three bytes. `git commit` would repair such a message.
+_half() { g -C "$HT" reset -q --hard "$(g -C "$HT" cat-file commit HEAD | LC_ALL=C sed $'s/@@/\342/' | g -C "$HT" hash-object -t commit -w --stdin)"; }
+_htc z "feat: z DL-2 (#11)"; HT_Z="$(g -C "$HT" rev-parse HEAD)"; g -C "$HT" tag v0.1.0; _htc o "docs: o DL-8 @@"; _half
+_htc w "feat: w DL-5 (#21)"; HT_W="$(g -C "$HT" rev-parse HEAD)"; _htc a "docs: a @@"; _half
+g -C "$HT" revert --no-edit "$HT_Z" >/dev/null; HT_RZ="$(g -C "$HT" rev-parse --short HEAD)"; _htc b "docs: b @@"; _half
+g -C "$HT" revert --no-edit "$HT_W" >/dev/null; HT_V="$(g -C "$HT" rev-parse --short HEAD)"; _htc k "fix: k DL-6 (#23)"
+g -C "$HT" checkout -q -b train; _htc p "fix: p DL-7 (#31)"; _htc q "docs: q @@"; _half
+g -C "$HT" checkout -q main; g -C "$HT" merge -q --no-ff -m "Merge branch train" train
+g -C "$HT" checkout -q -b tail HEAD~1; _htc y "docs: y @@"; _half
+echo '{"tag_format": "v{{version}}","ref_token_regex":"DL-[0-9]+"}' > "$HT/.release-pr.json"
+_ht() { (cd "$HT" && LC_ALL=C.UTF-8 RELEASE_PR_REVIEW_VERIFIER=off "$BIN" --version 0.2.0 --base v0.1.0 "$@" 2>/dev/null); }
+HT_OUT="$(_ht --head tail)" || true
+eq "the change before such a title has its row, its decision number and its place in the review count" "true|DL-6 DL-8|true" \
+   "$(has '- **#23** (`DL-6`) fix: k DL-6' "$HT_OUT")|$(_ht --head tail --manifest | paste -sd' ' -)|$(has "any of the 8 bundled changes" "$HT_OUT")"
+eq "…and a reverted one before such a title is named as reverted" "true" \
+   "$(has "Reverted in this range, so not shipped by it: #21 (DL-5), reverted by $HT_V." "$HT_OUT")"
+eq "…whether it is in the range or shipped before it" "true" \
+   "$(has "Reverted by this range, shipped before it: #11 (DL-2), reverted by $HT_RZ." "$HT_OUT")"
+eq "…and so has one inside a merge" "true" "$(has '- **#31** (`DL-7`) fix: p DL-7' "$(_ht --head main)")"
+
 _summary "release-pr-body-revert-selftest"

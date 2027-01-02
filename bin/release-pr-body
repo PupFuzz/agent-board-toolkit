@@ -21,8 +21,9 @@
 #   release-pr-body --classify-commits --base REF --head REF [--withhold-forks]
 #                                     # print which commits in REF..REF ship, one classified line per
 #                                     # non-merge commit (contract: commit_rows below); needs no config.
-#                                     # --withhold-forks: a commit of a fork's pull request ships nothing,
-#                                     # and what it says it reverts is left in doubt
+#                                     # --withhold-forks: a commit of a fork's pull request, or of a
+#                                     # security advisory's private fork, ships nothing, and what it says
+#                                     # it reverts is left in doubt
 #
 # STDOUT IS THE BODY, AND ONLY THE BODY (DL-224). It is written for the person installing the
 # release: the scope line, `## Highlights`, `## Bundled` (opened by its one `Review:` sentence —
@@ -196,6 +197,15 @@ require_resolvable() { # <flag> <ref>
 # pull request it is comes from a fork, or, for a commit that is none, when any MERGED pull request
 # GitHub lists for it does: that is how a fork's own commits arrive in a merge-commit or rebase merge.
 # An open pull request does not count, because anyone can open one that holds our commits.
+# Two cases need more than that:
+#   - A PULL REQUEST WHOSE OWN HEAD IS THE COMMIT DID NOT MAKE IT. GitHub may record such a one when a
+#     branch is fast-forwarded while its pull request is open. It is the commit's pull request only when
+#     no other one made the commit, and it never settles that the commit is ours.
+#   - A SECURITY ADVISORY'S PRIVATE FORK. GitHub lists no pull request of it, but titles the merge exactly
+#     `Merge commit from fork`. So a commit that GitHub calls nobody's is looked up in local history: what
+#     such a merge brought in, or the commit of that title where the repository squashes, is the fork's.
+#     A rebase leaves no sign, whether of the advisory itself or of the release pull request that holds its
+#     merge, and its commits then count as ours.
 # own_subject <subject>: the part of a subject that speaks for the commit itself. A subject starting
 # `Revert "` or `Reapply "` (git 2.43 and later writes `Reapply` for a revert of a revert) quotes
 # the original it reverts, so only the text AFTER its last `"` is its own; with no closing `"` the
@@ -269,8 +279,9 @@ gh_auth() {
     || die "no GitHub token — which pull request a commit is has to be asked of GitHub, and is never guessed from its subject. Set GITHUB_TOKEN (or GH_TOKEN) to a token with \`pull-requests: read\` on this repo, or sign in with \`gh auth login\`; in a workflow, pass GITHUB_TOKEN: \${{ github.token }} and grant \`pull-requests: read\`"
 }
 
-# OWN_PRS: what GitHub answered, one `<sha> <pull request or -> <fork's pull request or ->` line per
-# commit asked about.
+# OWN_PRS: what GitHub answered, one `<sha> <pull request or -> <whose>` line per commit asked about.
+# <whose> is a fork's pull request, `-` when a pull request of ours made the commit, or `?` when GitHub
+# names neither.
 # load_own_prs <shas>: ask about the commits in <shas> (one per line), 100 to a request. EVERY
 # FAILURE IS FATAL: an unanswered question read as "no pull request" would call a reviewed change
 # unreviewed and leave its card unpromoted at rc 0.
@@ -306,7 +317,7 @@ _ask_own_prs() {
     | { variables: { o: $o, r: $r },
         query: ("query($o: String!, $r: String!) { repository(owner: $o, name: $r) { id"
           + ([ range(0; $s | length) | " c\(.): object(oid: \"\($s[.])\") { ...own }" ] | add)
-          + " } } fragment own on Commit { associatedPullRequests(first: 100) { totalCount nodes { number merged mergeCommit { oid } headRepository { id } } } }") }')"
+          + " } } fragment own on Commit { associatedPullRequests(first: 100) { totalCount nodes { number merged mergeCommit { oid } headRefOid headRepository { id } } } }") }')"
   out="$(curl -sS -g --retry 3 --retry-max-time 60 --connect-timeout 10 --max-time 60 -w '\n%{http_code}' \
            -H @- -H 'Content-Type: application/json' --data "$payload" "$url" <<<"$GH_AUTH_HEADER" 2>/dev/null)" || rc=$?
   code="${out##*$'\n'}"
@@ -320,14 +331,15 @@ _ask_own_prs() {
         else .data.repository as $repo | range(0; $s | length) as $i
           | $repo["c\($i)"].associatedPullRequests as $p
           | [ $p.nodes[]? | select(. != null and .merged == true)
-              | { number, own: (.mergeCommit.oid == $s[$i]),
+              | { number, own: (.mergeCommit.oid == $s[$i]), tip: (.headRefOid == $s[$i]),
                   fork: ((.headRepository.id | type) != "string" or .headRepository.id != $repo.id) } ] as $merged
-          # One merge can close several pull requests, each with this merge commit: ours goes first.
-          | ([ $merged[] | select(.own) ] | sort_by(.fork)) as $own
+          # One merge can close several pull requests, each with this merge commit. Ours goes first, and
+          # one that did not make the commit goes last.
+          | ([ $merged[] | select(.own) ] | sort_by(.tip, .fork)[0]) as $own
           | if $p == null then "ERR commit \($s[$i]) is not on GitHub; push the branch that holds it"
-            elif ($own | length) > 0 then "\($s[$i]) \($own[0].number) \($own[0] | if .fork then .number else "-" end)"
+            elif $own != null and ($own.tip | not) then "\($s[$i]) \($own.number) \($own | if .fork then .number else "-" end)"
             elif ([ $p.nodes[]? | select(. != null) ] | length) != $p.totalCount then "ERR the pull requests of \($s[$i]) came back incomplete"
-            else "\($s[$i]) - \([ $merged[] | select(.fork) | .number ][0] // "-")" end
+            else "\($s[$i]) \($own.number // "-") \([ $merged[] | select(.fork) | .number ][0] // "?")" end
         end' 2>/dev/null)" || rows="ERR the answer could not be parsed"
   fi
   case "$rows" in
@@ -352,12 +364,41 @@ own_pr() {
   a="${a% *}"
   if [ "$a" != - ]; then printf '%s' "$a"; fi
 }
-# fork_pr <sha>: the fork's pull request a commit came from, or nothing.
-fork_pr() {
+# load_advisories <range>: set ADVISORIES to one `<sha> <merge>` line for every commit of the range that the
+# merge of a security advisory's private fork brought in, the merge included; a squash is its own merge.
+# Only the range is read: the merge that brought a commit in comes after it, and a branch nobody merged
+# must not withhold anything. `bin/card-completeness` has its own copy;
+# tests/mirror-pair-parity-selftest.sh § 13 compares the two.
+ADVISORIES=$'\n'
+load_advisories() {
+  local LC_ALL=C log sha parents title in c   # C: LINES ARE READ AS BYTES
+  _clone_is_full || true   # asked once here: fork_src runs in a subshell, which cannot keep the answer
+  log="$(git log --format='%H%x1f%P%x1f%s' "$1")" || die "git log $1 failed: what came in from a security advisory's fork cannot be read"
+  while IFS=$'\x1f' read -r sha parents title; do
+    [ "$title" = "Merge commit from fork" ] || continue
+    case "$parents" in
+      *" "*) in="$(git rev-list "$sha^1..$sha")" || die "git rev-list $sha failed: what came in from a security advisory's fork cannot be read" ;;
+      *) in="$sha" ;;
+    esac
+    while read -r c; do ADVISORIES="$ADVISORIES$c $sha"$'\n'; done <<< "$in"
+  done <<< "$log"
+}
+# fork_src <sha>: where a commit that is not ours came from: the fork's pull request, or
+# `advisory:<full sha of the merge>`. Nothing for a commit of ours. `shallow` when GitHub calls it nobody's
+# and the clone is shallow: a merge the clone cut off may have brought it in.
+fork_src() {
   local a
   a="$(_pr_answer "$1")" || exit 2
   a="${a#* }"
-  if [ "$a" != - ]; then printf '%s' "$a"; fi
+  case "$a" in
+    -) return 0 ;;
+    '?') ;;
+    *) printf '%s' "$a"; return 0 ;;
+  esac
+  case "$ADVISORIES" in
+    *$'\n'"$1 "*) a="${ADVISORIES#*$'\n'"$1 "}"; printf 'advisory:%s' "${a%%$'\n'*}"; return 0 ;;
+  esac
+  _clone_is_full || printf shallow
 }
 
 # CHECKED GIT READS (card#11662). A classification is only as good as its reads: a `git` call whose
@@ -369,6 +410,10 @@ fork_pr() {
 # reads one through `$(…)` adds `|| exit 2`, because errexit is off inside the `$(commit_rows …)`
 # these run under, and the body path hoists its own substitutions to top level (REVERTED_LINES,
 # BUNDLE_UNITS) so the exit is not swallowed by a here-document.
+# LINES ARE READ AS BYTES. In a UTF-8 locale bash's `read` (seen in 5.2) takes the first byte of a character together
+# with the byte after it, even when that byte is the separator. So a commit subject that ends in half a
+# character would join the next line to its own, and hide that commit. Every `read` of lines that hold a
+# commit's text therefore runs under LC_ALL=C.
 # _gl <format> <rev>: `git log -1 --format=<format> <rev>`.
 _gl() { git log -1 --format="$1" "$2" || die "git log -1 $2 failed: a commit this range classifies cannot be read"; }
 # _parents <rev>: the parents of a commit, space separated (none for a root commit).
@@ -376,6 +421,12 @@ _parents() {
   local l
   l="$(git rev-list --parents -n 1 "$1")" || die "git rev-list --parents $1 failed: the history cannot be read"
   case "$l" in *" "*) printf '%s' "${l#* }" ;; esac
+}
+# _clone_is_full: 0 unless the clone is shallow, or git does not say.
+IS_SHALLOW=""
+_clone_is_full() {
+  [ -n "$IS_SHALLOW" ] || IS_SHALLOW="$(git rev-parse --is-shallow-repository 2>/dev/null || echo unknown)"
+  [ "$IS_SHALLOW" = false ]
 }
 # _short <rev>: the abbreviated sha of a commit.
 _short() { git rev-parse --short "$1" || die "git rev-parse --short $1 failed: a commit this range classifies cannot be read"; }
@@ -447,7 +498,6 @@ _is_ancestor() {
 # in relative to ANY of its parents are in RV_DOUBTED — with `-m 1` in mind that is the merged side,
 # but relative to the side parent it is also every mainline commit made while the branch was open —
 # since which of them it took back is unknown.
-IS_SHALLOW=""
 revert_scan() {
   local sha="$1" lines r k rs ks p other="" anc="" one doubtful copies="" par subj_self quoted_self out
   RV_TARGETS=""; RV_TAKEN=""; RV_DOUBTED=""; RV_COPIES=""; RV_KEPT=""; RV_LOST=""; RV_UNMEASURED=""; RV_WHY=""
@@ -459,7 +509,6 @@ revert_scan() {
     /^This reverts commit / { t = hexrun(substr($0, 21)) }
     END { if (t != "") print t " -" }')"
   [ -n "$lines" ] || return 0
-  [ -n "$IS_SHALLOW" ] || IS_SHALLOW="$(git rev-parse --is-shallow-repository 2>/dev/null || echo unknown)"
   while read -r r k; do
     [ -n "$r" ] || continue
     if rs="$(git rev-parse -q --verify "$r^{commit}" 2>/dev/null)"; then
@@ -467,7 +516,7 @@ revert_scan() {
         RV_TARGETS="$RV_TARGETS$rs"$'\n'; anc="$anc$rs $k"$'\n'
         continue
       fi
-    elif [ "$IS_SHALLOW" != false ]; then
+    elif ! _clone_is_full; then
       RV_UNMEASURED=1; RV_WHY="${RV_WHY:-shallow}"
     fi
     other="$other$r"$'\n'
@@ -554,7 +603,7 @@ _rv_copies() {
     || die "git patch-id failed over the change $sha undoes"
   if [ -n "$key" ]; then
     log_s="$(git log --no-merges --format='%H%x1f%s' "$RANGE")" || die "git log $RANGE failed: the range cannot be read"
-    while IFS=$'\x1f' read -r h s; do
+    while LC_ALL=C IFS=$'\x1f' read -r h s; do
       if [ -n "$h" ] && [ "$(printf '%s' "$s" | _rv_bare)" = "$key" ]; then cands="$cands$h"$'\n'; fi
     done <<< "$log_s"
   fi
@@ -569,7 +618,7 @@ _rv_copies() {
   while read -r h; do
     [ -n "$h" ] || continue
     if [ "$WITHHOLD_FORKS" = 1 ]; then
-      fork="$(fork_pr "$h")" || exit 2
+      fork="$(fork_src "$h")" || exit 2
       if [ -n "$fork" ]; then continue; fi
     fi
     if [ "$h" != "$sha" ] && _is_ancestor "$h" "$sha"; then found="$found$h"$'\n'; fi
@@ -613,9 +662,11 @@ _rv_copies() {
 #                    back: a live revert whose targets are doubted (RV_DOUBTED), or an unmeasured
 #                    commit — so a possibly-reverted change is not promoted, and is not called
 #                    reverted. Under --withhold-forks it is also the `fork` commit whose claim (below)
-#                    leaves this one in doubt, over however many reverts.
-#   fork             only under --withhold-forks: a commit from a fork's pull request that no revert
-#                    certainly takes back. It ships nothing, and <related> is that pull request's NUMBER.
+#                    leaves this one in doubt, over however many reverts, or the word `shallow`: whose
+#                    the commit is cannot be told in a shallow clone (fork_src).
+#   fork             only under --withhold-forks: a commit from a fork that no revert certainly takes back.
+#                    It ships nothing, and <related> is the NUMBER of the fork's pull request, or, for the
+#                    private fork of a security advisory, `advisory:<full sha of its merge>`.
 #                    Its `This reverts commit` lines are its author's CLAIM: what they name is in doubt,
 #                    never taken back, so a fork can withhold a commit of ours but never make one ship.
 # LIVENESS IS DECIDED NEWEST FIRST, over `--topo-order`, where every revert precedes what it
@@ -652,13 +703,12 @@ commit_rows() {
   local range="$1" sha subj body class rel t dead="" doubt="" kind="" out recs prs fork by own held
   # Both `git log` streams are captured by a checked command, never read through `< <(git log …)`:
   # a stream that dies partway would end its loop quietly and leave the commits after it with no row
-  # (CHECKED GIT READS). A record is three US-separated fields ended by a 0x1e, so a body of any
-  # text survives.
-  recs="$(git log --topo-order --no-merges --format='%H%x1f%s%x1f%b%x1e' "$range")" \
+  # (CHECKED GIT READS). Git ends a record with NUL, the one byte a commit message cannot put in this
+  # output. Bash cannot hold a NUL, so 0x1e stands for it, and a 0x1e of the message becomes a space:
+  # at any other end, a stranger's message could hold a record of its own that speaks for another commit.
+  recs="$(git log -z --topo-order --no-merges --format='%H%x1f%b' "$range" | LC_ALL=C tr '\036\000' ' \036')" \
     || die "git log over $range failed: the range cannot be read, so it cannot be classified"
-  while IFS=$'\x1f' read -r -d $'\x1e' sha subj body; do
-    sha="${sha#$'\n'}"
-    [ -n "$sha" ] || continue
+  while LC_ALL=C IFS=$'\x1f' read -r -d $'\x1e' sha body; do
     revert_scan "$sha" "$body"
     rel=""
     case "$dead" in *$'\n'"$sha "*) rel="${dead#*$'\n'"$sha "}"; rel="${rel%%$'\n'*}" ;; esac
@@ -670,7 +720,8 @@ commit_rows() {
     rel=""
     case "$doubt" in *$'\n'"$sha "*) rel="${doubt#*$'\n'"$sha "}"; rel="${rel%%$'\n'*}" ;; esac
     fork=""; by="$sha"
-    if [ "$WITHHOLD_FORKS" = 1 ]; then fork="$(fork_pr "$sha")" || exit 2; fi
+    if [ "$WITHHOLD_FORKS" = 1 ]; then fork="$(fork_src "$sha")" || exit 2; fi
+    if [ "$fork" = shallow ]; then fork=""; rel="${rel:-shallow}"; fi
     if [ -n "$fork$rel$RV_UNMEASURED" ]; then
       # Not measured, a fork's, or possibly taken back by a commit that is: whatever it takes back is
       # possibly taken back too, so it is in doubt, never shipped and never called reverted.
@@ -702,7 +753,7 @@ commit_rows() {
   kind=$'\n'"$kind"
   recs="$(git log --no-merges --format='%H%x1f%s' "$range")" \
     || die "git log over $range failed: the range cannot be read, so it cannot be classified"
-  while IFS=$'\x1f' read -r sha subj; do
+  while LC_ALL=C IFS=$'\x1f' read -r sha subj; do
     [ -n "$sha" ] || continue
     out="${kind#*$'\n'"$sha "}"; out="${out%%$'\n'*}"
     class="${out%% *}"; rel="${out#* }"; [ "$rel" != - ] || rel=""
@@ -798,6 +849,7 @@ if [ "$CLASSIFY_ONLY" = 1 ]; then
   require_resolvable --head "$HEAD_REF"
   RANGE="$BASE..$HEAD_REF"
   range_prs "$RANGE"
+  if [ "$WITHHOLD_FORKS" = 1 ]; then load_advisories "$RANGE"; fi
   commit_rows "$RANGE"
   exit 0
 fi
@@ -1183,7 +1235,7 @@ COMMIT_ROWS="$(commit_rows "$RANGE")"
 # card or DL named only inside a revert's quoted original is not shipped (card#11602). (The `## Bundled` rows are derived per PR instead — see bundle_units below.)
 shipped_text() {
   local _c _s _p _r t
-  while IFS=$'\x1f' read -r _c _s _p _r t; do
+  while LC_ALL=C IFS=$'\x1f' read -r _c _s _p _r t; do
     [ -n "$t" ] && printf '%s\n' "$t"
   done <<< "$COMMIT_ROWS"
   return 0
@@ -1263,7 +1315,7 @@ _units_walk() { # <tip> [<exclude>...]
   local -a ps ex
   log="$(git log --first-parent --format='%H%x1f%h%x1f%P%x1f%s' "$tip" --not ${BASE:+"$BASE"} "$@")" \
     || die "git log --first-parent $tip failed: the bundled changes cannot be read"
-  while IFS=$'\x1f' read -r sha h parents subj; do
+  while LC_ALL=C IFS=$'\x1f' read -r sha h parents subj; do
     [ -n "$sha" ] || continue
     read -r -a ps <<< "$parents"
     if [ "${#ps[@]}" -lt 2 ]; then
@@ -1291,7 +1343,7 @@ _units_walk() { # <tip> [<exclude>...]
       esac
       printf '%s\x1f%s\x1f%s\n' "$pr" "$h" "$title"
     fi
-    while IFS= read -r line; do
+    while LC_ALL=C IFS= read -r line; do
       case "$line" in
         ''|$'\x1f'*|'?'*) ;;
         *) printf '%s\n' "$line" ;;
@@ -1322,7 +1374,7 @@ open_span() {
 bundle_lines() {
   local found=0 units
   units="$BUNDLE_UNITS"
-  while IFS=$'\x1f' read -r pr _ subj; do
+  while LC_ALL=C IFS=$'\x1f' read -r pr _ subj; do
     [ -n "$subj" ] || continue
     if [ "$pr" = '?' ]; then pr=""; fi
     found=1
@@ -1410,7 +1462,7 @@ review_sentence() {
   local units prs shas unm sha pr m
   units="$BUNDLE_UNITS"
   prs=""; shas=""; unm=""; m=0
-  while IFS=$'\x1f' read -r pr sha _; do
+  while LC_ALL=C IFS=$'\x1f' read -r pr sha _; do
     [ -n "$sha" ] || continue
     case "$pr" in
       '')  shas="${shas:+$shas, }$sha"; m=$((m + 1)) ;;
@@ -1541,7 +1593,7 @@ reverted_item() {
 # history means that commit was rewritten; in a SHALLOW clone it may as well be an ancestor the clone
 # cut off, so it is not asserted there.
 _why_rewritten() {
-  if [ "$IS_SHALLOW" = false ]; then
+  if _clone_is_full; then
     printf 'its `This reverts commit` line names a commit that is not in its history (a rebase or a cherry-pick rewrote it), and this commit has that commit'"'"'s subject or the change it undoes'
   else
     printf 'its `This reverts commit` line names a commit this shallow clone cannot read (a rebase or a cherry-pick may have rewritten it, or it may be an ancestor the clone cut off), and this commit has that commit'"'"'s subject or the change it undoes'
@@ -1598,7 +1650,7 @@ reverted_lines() {
   inrange="$(git rev-list "$RANGE")" || die "git rev-list $RANGE failed: the range cannot be read"
   inrange=$'\n'"$inrange"$'\n'
   # The changes named below that shipped before the range: range_prs did not ask about them.
-  while IFS=$'\x1f' read -r c sha _p rel _t; do
+  while LC_ALL=C IFS=$'\x1f' read -r c sha _p rel _t; do
     [ "$c" = revert ] || continue
     body="$(_gl %b "$sha")" || exit 2
     revert_scan "$sha" "$body"
@@ -1607,7 +1659,7 @@ reverted_lines() {
     done
   done <<< "$COMMIT_ROWS"
   load_own_prs "${outside%$'\n'}"
-  while IFS=$'\x1f' read -r c sha _p rel _t; do
+  while LC_ALL=C IFS=$'\x1f' read -r c sha _p rel _t; do
     case "$c" in
       reverted) item="$(reverted_item "$sha" "$rel")" || exit 2; in="${in:+$in; }$item" ;;
       revert)

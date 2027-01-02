@@ -81,12 +81,18 @@
 #   card's `pr_url` naming it, would let an outsider choose a card. A commit whose merged pull request
 #   came from another repository, or from a head repository GitHub no longer names, ships nothing:
 #   neither its DL tokens nor its number. Each such pull request is named on one `⊘` line and counted
-#   as `fork-prs-withheld`. If it finished a card, move that card by hand or pass it with `--cards`.
+#   as `fork-prs-withheld`. What came in from the private fork of a security advisory gives no card
+#   either: GitHub lists no pull request of it, so it is known by the merge GitHub titles exactly `Merge
+#   commit from fork`. Each such commit has its own `⊘` line, and each such merge counts as one pull
+#   request. If it finished a card, move that card by hand or pass it with `--cards`.
 #   It is not a withheld CARD: if the rest of the release promotes none, the last of the STATES below
 #   decides the exit code as if the fork's commits were not there.
 #   A fork can hold back a card of yours, never move one. `--cards` is the remedy in each case:
 #     - a commit that is no pull request's merge commit, but is also listed in a merged pull request
 #       from a fork, counts as the fork's;
+#     - your own work in an advisory's private fork counts as the fork's, and so does a commit that is no
+#       pull request's merge commit and is on the second side of a merge with that title;
+#     - in a shallow clone, a commit that GitHub names no pull request for is NOT MEASURED;
 #     - a commit that a fork's `This reverts commit` line names, or that such a commit reverted, is
 #       NOT MEASURED: the line is a claim, not a fact.
 #   A decision number after the quoted title of a `Revert "…"` / `Reapply "…"` subject is not read
@@ -192,9 +198,9 @@
 #        · `program-withheld` / `partial-held`: the two holds above;
 #        · `commits-unmeasured`: nobody can say whether the commit is live (a shallow clone, a
 #          revert that cannot be traced through the history or through a rebase or cherry-pick, or a
-#          revert that a fork claims), or whether a decision number after a quoted title is its own
-#          (above). Nothing is promoted from what is in doubt, and the commit is named
-#          `⚠ … NOT MEASURED` on stderr;
+#          revert that a fork claims), whose it is (a shallow clone), or whether a decision number
+#          after a quoted title is its own (above). Nothing is promoted from what is in doubt, and the
+#          commit is named `⚠ … NOT MEASURED` on stderr;
 #        · `commits-uncredited`: the subject ends `(#N)` but GitHub records the commit as no pull
 #          request's merge commit (a cherry-pick, a rebased copy, a direct push), and #N's own merge
 #          is not in the range. It is matched to no card by that number and is named on stderr;
@@ -835,7 +841,9 @@ else
   ROWS="$(env ${PR_REPO:+"GITHUB_REPOSITORY=$PR_REPO"} "$RPB" --classify-commits --withhold-forks --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
   [ "$ROWS_RC" -eq 0 ] || die "$RPB --classify-commits exited $ROWS_RC over $RANGE (its reason is above) — refusing to promote from a range nothing classified. A release-pr-body older than this mover has no --classify-commits or no --withhold-forks (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER${NO_REPO_HINT}"
   SHIPPED_TEXT=""; PR_NUMS=""; UNMEASURED_N=0; UNCREDITED=""; UNCREDITED_N=0; FORK_PRS=" "; FORK_N=0
-  while IFS=$'\x1f' read -r rc_class rc_sha rc_pr rc_rel rc_text rc_held; do
+  # LC_ALL=C: in a UTF-8 locale a subject that ends in half a character makes `read` take the line break
+  # too, and the next commit's row is lost.
+  while LC_ALL=C IFS=$'\x1f' read -r rc_class rc_sha rc_pr rc_rel rc_text rc_held; do
     [ -n "$rc_sha" ] || continue
     if [ -n "$rc_text" ]; then SHIPPED_TEXT="$SHIPPED_TEXT$rc_text"$'\n'; fi
     if [ -n "$rc_pr" ]; then PR_NUMS="$PR_NUMS$rc_pr"$'\n'
@@ -848,15 +856,20 @@ else
     fi
     case "$rc_class" in
       fork)
-        case "$FORK_PRS" in *" $rc_rel "*) continue ;; esac
-        FORK_PRS="$FORK_PRS$rc_rel "; FORK_N=$((FORK_N + 1))
-        echo "  ⊘ pull request #$rc_rel: from another repository (a fork), or from one GitHub no longer names — no card is promoted from it. If it finished a card, move that card by hand or pass it with --cards" >&2 ;;
+        fork_known=1
+        case "$FORK_PRS" in *" $rc_rel "*) ;; *) fork_known=0; FORK_PRS="$FORK_PRS$rc_rel "; FORK_N=$((FORK_N + 1)) ;; esac
+        case "$rc_rel" in
+          advisory:*) echo "  ⊘ $(git rev-parse --short "$rc_sha"): came in from the private fork of a security advisory, merged as $(git rev-parse --short "${rc_rel#advisory:}") — no card is promoted from it. If it finished a card, move that card by hand or pass it with --cards" >&2 ;;
+          *) [ "$fork_known" = 1 ] || echo "  ⊘ pull request #$rc_rel: from another repository (a fork), or from one GitHub no longer names — no card is promoted from it. If it finished a card, move that card by hand or pass it with --cards" >&2 ;;
+        esac ;;
       reverted|revert-reverted)
         echo "  ⊘ $(git rev-parse --short "$rc_sha"): reverted in this range by $(git rev-parse --short "$rc_rel") — it ships nothing, so no PR or DL it names is promoted from it" >&2 ;;
       unmeasured)
         UNMEASURED_N=$((UNMEASURED_N + 1))
         if [[ $'\n'"$ROWS" == *$'\nfork\x1f'"$rc_rel"$'\x1f'* ]]; then
           echo "  ⚠ $(git rev-parse --short "$rc_sha"): NOT MEASURED — commit $(git rev-parse --short "$rc_rel"), from a fork's pull request, claims to revert it or a revert of it, and a fork's claim is not taken as fact; nothing it names is promoted from it. If it is live, promote its card with --cards" >&2
+        elif [ "$rc_rel" = shallow ]; then
+          echo "  ⚠ $(git rev-parse --short "$rc_sha"): NOT MEASURED — GitHub names no pull request that made it, and in a shallow clone nobody can say whether a security advisory's private fork brought it in; nothing it names is promoted from it. Deepen the clone (fetch-depth: 0) and re-run, or promote its card with --cards" >&2
         elif [ -n "$rc_rel" ]; then
           echo "  ⚠ $(git rev-parse --short "$rc_sha"): NOT MEASURED — $(git rev-parse --short "$rc_rel") may revert it, and whether it does cannot be read from the history (the release body's \`Not measured for a revert\` line says why); nothing it names is promoted from it. Promote its card by hand if it is live" >&2
         else
