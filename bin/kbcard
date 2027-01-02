@@ -2190,7 +2190,7 @@ _kbc_ref_pair_guard() {
         _kbc_pr_named_guard "patch on task $task" "$(jq -c '.payload // {}' <<<"$data")" "$payload" >/dev/null || named_rc=$?
     fi
     if (( ${#refusals[@]} )); then
-        printf '%s\n' "${refusals[@]}" >&2
+        for r in "${refusals[@]}"; do _kbc_c0_line "$r"; done >&2
         return 2
     fi
     (( named_rc == 0 )) || return 2
@@ -2263,7 +2263,7 @@ _kbc_pr_named_guard() {
             echo "kbcard: $ctx: REFUSING — the pr_number/pr_url check returned '$disp:$kind', which this kbcard does not know how to act on. NOTHING WAS WRITTEN." >&2
             return 2 ;;
     esac
-    echo "kbcard: $ctx: REFUSING — this write would leave the card holding $held with $why. A PR number is a per-repo counter, so a card names a pull request only through a pr_url naming its repo and that number (agent-webhook-bridge DL-429). Pass the pair: --pr $num --pr-url https://github.com/<owner>/<repo>/pull/$num.$unlink NOTHING WAS WRITTEN." >&2
+    _kbc_c0_line "kbcard: $ctx: REFUSING — this write would leave the card holding $held with $why. A PR number is a per-repo counter, so a card names a pull request only through a pr_url naming its repo and that number (agent-webhook-bridge DL-429). Pass the pair: --pr $num --pr-url https://github.com/<owner>/<repo>/pull/$num.$unlink NOTHING WAS WRITTEN." >&2
     return 2
 }
 
@@ -3508,6 +3508,11 @@ _KBC_C0_DEFS='
         | tojson | explode
         | map(if c0_ctl then 92, 117, 48, 48, $hex[. / 16 | floor], $hex[. % 16] else . end) | implode;'
 
+# _kbc_c0_line <text>: a finished message that quotes text from the board, as one line through c0_header.
+_kbc_c0_line() {
+    printf '%s' "$1" | jq -Rrs "$_KBC_C0_DEFS"'c0_header'
+}
+
 # _kbc_comments_render: the comments ARRAY on STDIN as text — per comment a header line, then the content
 # indented two spaces on EVERY line, because an unindented line would read as a new comment. Content and
 # header are both untrusted: see c0_safe and c0_header above.
@@ -3717,7 +3722,7 @@ cmd_archive() {
     if [[ -z "$force" ]]; then
         local decision token reason
         decision="$(_kbc_archive_decision "$task")"
-        token="${decision%%$'\t'*}"; reason="${decision#*$'\t'}"
+        token="${decision%%$'\t'*}"; reason="$(_kbc_c0_line "${decision#*$'\t'}")"
         case "$token" in
             ok) : ;;   # gate cleared — proceed to the PATCH below
             blocked)
@@ -3739,7 +3744,7 @@ cmd_archive() {
         if [[ -z "$decision" ]]; then
             token=""; reason="archive-gate infra could not run — forced without a verified decision"
         else
-            token="${decision%%$'\t'*}"; reason="${decision#*$'\t'}"
+            token="${decision%%$'\t'*}"; reason="$(_kbc_c0_line "${decision#*$'\t'}")"
         fi
         if [[ "$token" != "ok" ]]; then
             local line="⚠ archive FORCED past live-source gate: card #$task — $reason"
