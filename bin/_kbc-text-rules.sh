@@ -424,9 +424,10 @@ _kbc_twin_rule() {
 # _kbc_twin_score <title> <rule-json>: read one board's cards (the board search's JSON array) on
 # stdin and print a row for each card whose title is a twin of <title> under <rule-json>, the rule
 # file's `twin` section: `id<US>stage id<US>title`, most shared words first, then by id. Tabs and
-# line breaks in a title become spaces, so a row is one line. No request, no config read.
+# line breaks in a title become spaces, so a row is one line, and its other control characters
+# become `?`. No request, no config read.
 _kbc_twin_score() {
-    jq -r --arg t "$1" --argjson r "$2" '
+    jq -r --arg t "$1" --argjson r "$2" "$KB_JQ_C0_DEFS"'
         def toks: ascii_downcase | [scan($r.token_ere)]
             | map(select(length >= $r.min_token_length)) | unique - $r.stop_words;
         ($t | toks) as $mine
@@ -436,7 +437,7 @@ _kbc_twin_score() {
            | select($shared >= $r.min_shared and $shared / $union >= $r.min_share_of_union)
            | {id, stage: .workflow_stage_id, name, shared: $shared}]
         | sort_by(-.shared, .id) | .[]
-        | [(.id | tostring), (.stage | tostring), (.name | gsub("[\t\r\n]"; " "))] | join("\u001f")'
+        | [(.id | tostring), (.stage | tostring), (.name | gsub("[\t\r\n]"; " ") | c0_header)] | join("\u001f")'
 }
 
 # _kbc_twin_board_rows <label> <title> <rule-json>: read the whole board of the loaded config and print

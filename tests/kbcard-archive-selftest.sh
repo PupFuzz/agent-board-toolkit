@@ -115,6 +115,19 @@ eq "force → archive PATCH sent"             "true" "$(has '"_action":"archive"
 eq "force → audited FORCED line on stderr"  "true" "$(has '⚠ archive FORCED past live-source gate: card #42' "$err")"
 eq "force → override written to durable log" "true" "$(has 'ARCHIVE-FORCE task=42' "$logtxt")"
 
+# The reason names the card's source, whose repository is read from a URL stored on the card.
+_kbc_archive_decision() { printf 'blocked\tsource live (pr o/r\033[1A\033[2K#5) and no surviving twin'; }
+_reset; run --task 42
+eq "a control character in the reason → rc 1, printed as ?" "1|0|true" \
+   "$rc|$(_ctl_count "$err")|$(has 'card #42 — source live (pr o/r?[1A?[2K#5) and no surviving twin' "$err")"
+_reset; run --task 42 --force
+eq "…and with --force, as ? on stderr and in the log" "0|0|true" \
+   "$(_ctl_count "$err")|$(_ctl_count "$logtxt")|$(has 'o/r?[1A?[2K#5' "$logtxt")"
+
+_kbc_archive_decision() { printf 'noprimitive\tsource of o/r\033[2K#5 unreadable'; }
+_reset; run --task 42
+eq "…and when the gate could not run" "1|0|true" "$rc|$(_ctl_count "$err")|$(has 'o/r?[2K#5' "$err")"
+
 _kbc_archive_decision() { printf 'ok\tall backing sources terminal or twin-covered'; }
 _reset; run --task 42
 eq "ok → archive PATCH sent"                "true"  "$(has '"_action":"archive"' "$patched")"

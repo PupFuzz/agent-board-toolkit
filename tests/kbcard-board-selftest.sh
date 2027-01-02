@@ -824,6 +824,15 @@ eq "  …the key is sanitized, a clean string still prints raw" "true|true" \
 eq "  …a string holding a control or a leading \" prints as its JSON encoding, recoverable exactly" "true|true|true|true" \
    "$([[ "$(sed -n 's/^  note=//p' <<<"$mb_held" | jq -j .)" == "$MB_EVIL_NOTE" ]] && echo true || echo false)|$([[ "$(sed -n 's/^  clip=//p' <<<"$mb_held" | jq -j .)" == "$MB_EVIL_CLIP" ]] && echo true || echo false)|$([[ "$(sed -n 's/^  tab=//p' <<<"$mb_held" | jq -j .)" == "$MB_EVIL_TAB" ]] && echo true || echo false)|$([[ "$(sed -n 's/^  quoted=//p' <<<"$mb_held" | jq -j .)" == "$MB_LOOKALIKE" ]] && echo true || echo false)"
 
+MB_EVIL_CSI=$'é\xc2\x9b2K\x7f👩‍💻'
+MB_PRE_BODY="$(jq -nc --arg c "$MB_EVIL_CSI" \
+    '{data:{id:901,board_id:42,workflow_stage_id:48,payload:{("k" + $c):"v",csi:$c,list:[$c],plain:"é 👩‍💻"}}}')" \
+    mbc move-board --task 901 --to-board tgt --column prioritized --dry-run
+eq "M10c DEL and U+0080–U+009F: none printed, the key sanitized, plain text raw" "0|true|true" \
+   "$(_ctl_count "$err")|$(has $'\n  ké?2K?👩‍💻=v\n' "$err")|$(has $'\n  plain=é 👩‍💻\n' "$err")"
+eq "  …the string and the list decode back to the exact value" "true|true" \
+   "$([[ "$(sed -n 's/^  csi=//p' <<<"$err" | jq -j .)" == "$MB_EVIL_CSI" ]] && echo true || echo false)|$([[ "$(sed -n 's/^  list=//p' <<<"$err" | jq -j '.[0]')" == "$MB_EVIL_CSI" ]] && echo true || echo false)"
+
 echo "-- the read BEFORE the write refuses when it is not a measurement --"
 for _h in "500|{}" "200|<html>502</html>" "403|{}"; do
     MB_PRE_HTTP="${_h%%|*}" MB_PRE_BODY="${_h#*|}" mbc "${MB_ARGS[@]}"

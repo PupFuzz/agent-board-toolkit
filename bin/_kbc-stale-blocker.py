@@ -544,8 +544,8 @@ def main() -> int:
             errors += 1
             continue
         except Exception as e:  # noqa: BLE001
-            print(f"⚠ kbc-stale-blocker: board {bid} ({key}): board read FAILED — {e}; "
-                  f"not scanned, and its cards resolve only as UNRESOLVED",
+            print(f"⚠ kbc-stale-blocker: board {bid} ({key}): board read FAILED — "
+                  f"{lib.display(e)}; not scanned, and its cards resolve only as UNRESOLVED",
                   file=sys.stderr)
             errors += 1
             continue
@@ -609,7 +609,8 @@ def main() -> int:
                 where = (corpus.stage_name.get((corpus.card_board(card, bid),
                                                 card.get("workflow_stage_id")))
                          or f"stage {card.get('workflow_stage_id')}")
-                row = (card.get("id"), key, where, rid, detail, _quote(line))
+                row = (lib.display(card.get("id")), key, lib.display(where), rid,
+                       lib.display(detail), lib.display(_quote(line)))
                 if verdict == "terminal":
                     findings.append(row)
                 elif verdict == "out-of-tenant":

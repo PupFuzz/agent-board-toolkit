@@ -25,6 +25,7 @@ source "$KB_LIB"
 # Asked by definedness, on stdout at rc 0 like the SKIPPED lines below: beside an older lib the
 # roster read would fail on stderr only and silently render the hardcoded default boards.
 declare -F kb_snapshot_boards_file >/dev/null || { echo "── Dev board snapshot — SKIPPED: the _kb-board-lib.sh beside this script predates kb_snapshot_boards_file — re-vendor it together with board-snapshot (INSTALL.md §6b) ──"; exit 0; }
+[[ -n "${KB_JQ_C0_DEFS:-}" ]] || { echo "── Dev board snapshot — SKIPPED: the _kb-board-lib.sh beside this script predates KB_JQ_C0_DEFS — re-vendor it together with board-snapshot (INSTALL.md §6b) ──"; exit 0; }
 kb_load_host_env   # cannot fail (reads no token)
 # NO BAKED FALLBACK. This used to default to `https://YOUR-KANBAN-HOST/api/v3`, and that
 # placeholder is the literal KBCARD_API in examples/kanban-host.env.example — so on a box with
@@ -267,23 +268,23 @@ board_report() {  # $1 = board env file   $2 = label ;  snapshot → stdout, unt
         --arg ip "${KB_STAGE_IN_PROGRESS:-}" \
         --arg ir "${KB_STAGE_IN_REVIEW:-}" \
         --arg hl "${KB_STAGE_HELD:-}" \
-        '(fromjson? // null) as $p
+        "$KB_JQ_C0_DEFS"'(fromjson? // null) as $p
          | (try ($p
                  | [ .data.workflows[]?.stages[]?
                      | select(.name != null)
-                     | {(.id|tostring): ((.name | tostring | gsub("\\s+"; " "))[0:32])} ]
+                     | {(.id|tostring): ((.name | tostring | gsub("\\s+"; " ") | c0_header)[0:32])} ]
                  | add // {})
             catch {}) as $bn
          | [$ip,$ir,$hl]
          | map(select(. != ""))
          | map({(.): ($bn[.] // ("stage " + .))})
          | add // {}')"
-    printf '%s' "$data" | jq -r --arg label "$label" --arg floor "$floor" --argjson names "$names" '
+    printf '%s' "$data" | jq -r --arg label "$label" --arg floor "$floor" --argjson names "$names" "$KB_JQ_C0_DEFS"'
         (. // []) as $t
         | ($names | keys | map(tonumber)) as $infl
         | "• \($label): in-flight \($floor)\([$t[]|select(.workflow_stage_id as $s|$infl|index($s))]|length)",
           ([$t[] | select(.workflow_stage_id as $s | $infl | index($s))
-            | "    #\(.id) [\($names[(.workflow_stage_id|tostring)])] \(.name[0:68])"] | .[])
+            | "    #\(.id) [\($names[(.workflow_stage_id|tostring)])] \(.name[0:68] | tostring | c0_header)"] | .[])
       ' 2>/dev/null || echo "• ${label}: (parse error)"
 
     # ── untriaged section (→ fd 3): cards NOT in a terminal column (Shipped/
@@ -296,7 +297,7 @@ board_report() {  # $1 = board env file   $2 = label ;  snapshot → stdout, unt
     printf '%s' "$data" | jq -r --arg label "$label" --arg floor "$floor" \
         --arg shipped "${KB_STAGE_SHIPPED_TO_DEV:-}" \
         --arg released "${KB_STAGE_RELEASED_TO_MAIN:-}" \
-        --arg wontdo "${KB_STAGE_WONT_DO:-}" '
+        --arg wontdo "${KB_STAGE_WONT_DO:-}" "$KB_JQ_C0_DEFS"'
         ([$shipped, $released, $wontdo] | map(select(. != "") | tonumber)) as $term
         | ((. // [])
            | map(select(((.workflow_stage_id as $s | $term | index($s)) | not)
@@ -304,7 +305,7 @@ board_report() {  # $1 = board env file   $2 = label ;  snapshot → stdout, unt
            | sort_by(.id) | reverse) as $u
         | if ($u | length) > 0 then
             "⚠ \($label): \($floor)\($u | length) UNTRIAGED — run the /triage-cards skill (newest first):",
-            ($u[0:6][] | "    #\(.id) [stage \(.workflow_stage_id)] \(.name[0:60])"),
+            ($u[0:6][] | "    #\(.id) [stage \(.workflow_stage_id)] \(.name[0:60] | tostring | c0_header)"),
             (if ($u | length) > 6 then "    … +\($floor)\(($u | length) - 6) more" else empty end)
           else empty end
       ' 2>/dev/null >&3 \

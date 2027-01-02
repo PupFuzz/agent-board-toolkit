@@ -470,14 +470,14 @@ cmd_move_board() {
     kb_xtrace_restore _kbmb_x
     from_id="$(jq -r '.board_id // "?"' <<<"$card")"
     # The values too, since the board keeps none of them. They are text from the board printed just
-    # above the [y/N] prompt, where a C0 control could erase or forge this warning. So a key goes
+    # above the [y/N] prompt, where a control character could erase or forge this warning. So a key goes
     # through c0_header, and a string value that holds a control is printed as its JSON encoding, which
     # keeps the exact value on one `  key=value` line. A string that starts with `"` is encoded too, so
     # a leading `"` always means JSON.
-    held="$(jq -r "$_KBC_C0_DEFS"'
+    held="$(jq -r "$KB_JQ_C0_DEFS"'
       .payload | if . == null or . == {} then "" elif type == "object" then
-        to_entries | map("  \(.key | c0_header)=\(.value | if type == "string" and (startswith("\"") | not) and (explode | all(. >= 32)) then . else tojson end)") | join("\n")
-      else "  \(tojson)" end' <<<"$card")"
+        to_entries | map("  \(.key | c0_header)=\(.value | if type == "string" and (startswith("\"") | not) and . == c0_header then . else c0_json end)") | join("\n")
+      else "  \(c0_json)" end' <<<"$card")"
     uid="$(jq -r '.assigned_user_id // empty' <<<"$card")"
     # From the READ, not from --board: a task id is global, so the card may be on a third board.
     if [[ "$from_id" == "$to_id" ]]; then

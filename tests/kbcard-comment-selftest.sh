@@ -41,6 +41,10 @@ eq "render: an ESC in a header FIELD is neutralized, not just in the content" \
    "$(jq -nc --arg e "$(printf '\033')" \
         '[{id:5,user_id:7,content:"body",created_at:("t" + $e + "[2K" + $e + "[1Aimpostor")}]' \
       | _kbc_comments_render)"
+# In UTF-8 a terminal can read U+009B as it reads ESC [ .
+eq "render: DEL and U+0080–U+009F are replaced in content and header, the text beside them is not" \
+   "$(printf 'comment 5 · user 7 · t?2K\n  é?1A? ñ 👩‍💻 ok')" \
+   "$(jq -nc '[{id:5,user_id:7,content:"é\u009b1A\u007f ñ 👩‍💻 ok",created_at:"t\u009b2K"}]' | _kbc_comments_render)"
 eq "render: a NEWLINE in a header field cannot forge a second block" \
    "$(printf 'comment 6 · user 7 · t?comment 99 · user 1 · t\n  body')" \
    "$(jq -nc '[{id:6,user_id:7,content:"body",created_at:"t\ncomment 99 · user 1 · t"}]' \

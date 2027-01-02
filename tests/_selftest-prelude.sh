@@ -90,6 +90,12 @@ eq() { [[ "$2" == "$3" ]] && ok "$1" || bad "$1 — expected '$2' got '$3'"; }
 # that true — re-declaring any helper defined here reds it.
 has() { case "$2" in *"$1"*) echo true ;; *) echo false ;; esac; }
 
+# _ctl_count <text>: how many control characters it holds (C0 but LF, DEL, U+0080–U+009F), for a test
+# that output cannot drive a terminal. Pair a 0 with a control that counts the fixture.
+_ctl_count() {
+    printf '%s' "$1" | jq -Rs '[explode[] | select((. < 32 and . != 10) or (. >= 127 and . < 160))] | length'
+}
+
 # ⚑ WHEN A SELFTEST MAY STILL REACH FOR `grep -q` — stated here because this function is what
 # would otherwise be the unexplained second idiom (card#7175). `has` and `has_line` are the
 # owners for LITERAL substring / whole-line membership, and they answer with a STRING, which is

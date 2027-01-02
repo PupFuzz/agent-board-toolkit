@@ -416,6 +416,7 @@ _DELETED="$TMP/deleted.marker"
 _CT_FORCE_HTTP=""      # answer every change-type call with this status …
 _CT_FORCE_BODY=""      # … and this body (the 413 rails, a 404 race, a capped list)
 _CT_UNREADABLE=""      # the conversion 2xxs with a body nothing can be read out of
+_CT_REF=""             # refs_before's one entry, when a case needs its own
 _CT_REFIMPACT=""       # task ids whose external-reference correlation the conversion MOVES
 _CT_REFIMPACT_SHIFT="" # the acknowledged set no longer matches (it moved under the lock)
 _CT_REFIMPACT_GONE=""  # the ref impact DISAPPEARED under the row lock: the ack is refused
@@ -462,7 +463,7 @@ _seed() {
     _FETCH_RC=0; _POST_FAIL=""; _POST_NOID=""; _PATCH_FAIL=""; _PATCH_LOST=""; _PATCH_NOOP=""
     _DELETE_NOOP=""; _FIELDS_FAIL_AFTER_DELETE=""; _GET_TASK_FAIL=""; _FIELDS_UNREADABLE=""
     _POST_UNREADABLE=""; _GET_TASK_UNREADABLE=""
-    _CT_FORCE_HTTP=""; _CT_FORCE_BODY=""; _CT_UNREADABLE=""; _CT_REFIMPACT=""
+    _CT_FORCE_HTTP=""; _CT_FORCE_BODY=""; _CT_UNREADABLE=""; _CT_REFIMPACT=""; _CT_REF=""
     _CT_REFIMPACT_SHIFT=""; _CT_TYPE_MOVED=""; _CT_REFIMPACT_GONE=""
     _CT_REFIMPACT_CAP=""; _CT_UNSEEN_CARRIERS=0; _CT_LIVE_GROWTH=""
     _CT_DEFINITION_STUCK=""; _POST_NOT_INDEXED=""; _FIELDS_FAIL_ON_READ=""
@@ -635,10 +636,10 @@ kb_api_status() {
                 # one expression, so the cap cannot apply to one of them and not the
                 # other — which is exactly the shape the client has to disclose.
                 cap="${_CT_REFIMPACT_CAP:-$(jq 'length' <<<"$ids")}"
-                offenders="$(jq -c --argjson n "$cap" \
+                offenders="$(jq -c --argjson n "$cap" --arg ref "${_CT_REF:-1|github_pr|acme/widgets|15}" \
                     'map({task_id:., value:"1", category:"ref_impact",
                           reason:"This conversion changes the card external-reference correlation.",
-                          refs_before:["1|github_pr|acme/widgets|15"],
+                          refs_before:[$ref],
                           refs_after:["1|github_pr|acme/widgets|1"]}) | .[0:$n]' <<<"$ids")"
                 if [[ -z "$ack" ]]; then
                     printf '422\n%s' "$(jq -nc --argjson id "$id" --arg k "$key" --arg f "$from" --arg t "$to" --argjson ids "$ids" --argjson off "$offenders" \
@@ -1405,6 +1406,17 @@ eq "…and the conversion landed"                       '"number"' "$(jq -c '.[0
 eq "…with no truncation notice, since nothing was capped" "false" \
    "$(has 'moves being acknowledged are shown above' "$ERR")"
 
+# A ref is card text. `ESC[1A ESC[2K` in one would erase the line of the card above it.
+_seed "$_F_DL_STR" "$_B_MIXED"
+_CT_REFIMPACT="7 9"; _CT_REF=$'1|github_pr|é\e[1A\e[2K\n\xc2\x9b2K|15'
+rc=0; ERR="$(_kbc_field_retype --field dl_number --to number --accept-ref-impact 2>&1 >/dev/null)" || rc=$?
+eq "control characters in a ref → rc 0 as before, none printed" "0|0" "$rc|$(_ctl_count "$ERR")"
+eq "…each card still has its own whole line"           "true|true" \
+   "$(has $'\nkbcard:   card 7: 1|github_pr|é?[1A?[2K??2K|15  ->  1|github_pr|acme/widgets|1\n' "$ERR")|$(has $'\nkbcard:   card 9: 1|github_pr|é?[1A?[2K??2K|15  ->  1|github_pr|acme/widgets|1' "$ERR")"
+eq "…and the ids acknowledged are the same"            '[7,9]' \
+   "$(jq -c '.acknowledge_ref_impact' "$TMP/ct-body-2.json")"
+eq "control: the count sees the characters in the ref" "3" "$(_ctl_count "$_CT_REF")"
+
 # meta.offenders is capped at MAX_REPORTED_OFFENDERS; meta.ref_impact_task_ids is NOT.
 # This path prints from the capped key and acknowledges the uncapped one, and it never
 # calls _kbc_field_change_type_report, so that arm's truncation notice cannot fire here:
@@ -1884,6 +1896,10 @@ rc=0; ERR_C0="$(_kbc_field_retype --field dl_number --to string --restamp-dl 2>&
 eq "restamp-dl: an ESC in a non-DL stored value prints escaped" "1|true|0" \
    "$rc|$(has "NOT a DL number, so nothing was written: 7 ('not?[2K-dl')" "$ERR_C0")|$(_c0_raw "$ERR_C0")"
 eq "…and that card is left exactly as it was" '"not\u001b[2K-dl"' "$(jq -c '.[0].payload.dl_number' "$_BOARD")"
+_seed "$_F_DL_STR" '[{"id":7,"payload":{"dl_number":["a\u009b2K","é"]}}]'
+rc=0; ERR_C0="$(_kbc_field_retype --field dl_number --to string --restamp-dl 2>&1 >/dev/null)" || rc=$?
+eq "restamp-dl: a control character in a stored list prints as its JSON escape" "1|0|true" \
+   "$rc|$(_ctl_count "$ERR_C0")|$(has '7 ('"'"'["a\u009b2K","é"]'"'"')' "$ERR_C0")"
 unset ERR_C0
 # The filter is DISPLAY-ONLY: the verdict reads the stored value as the shell receives it,
 # and $(…) drops a trailing LF, so a stored "12\n" is DL 12 and is canonicalized. Read through
