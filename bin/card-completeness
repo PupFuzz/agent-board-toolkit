@@ -45,9 +45,10 @@
 #
 #   (c) ONLY WHEN `--line-obligation` NAMES AN ORACLE: the card is also INCOMPLETE iff a product
 #       line it OWES has no commit reachable from that line's release head carrying a `Lands:`
-#       trailer that names the card — and UNMEASURED if what it owes, or an owed line's history,
-#       cannot be read. Per card, UNMEASURED > INCOMPLETE > COMPLETE. With no oracle named,
-#       clause (c) does not run and every verdict is (a)/(b)'s alone. § CLAUSE (c) below.
+#       trailer that names the card — and UNMEASURED if what it owes, an owed line's history, or
+#       whose commit that is, cannot be read. A commit from a fork's pull request does not count.
+#       Per card, UNMEASURED > INCOMPLETE > COMPLETE. With no oracle named, clause (c) does not run
+#       and every verdict is (a)/(b)'s alone. § CLAUSE (c) below.
 #
 # Clause (b) is the RELEASE-CUT WINDOW (card#9869 r1). A release is cut from the integration
 # branch and merged to the release branch some time later; a PR that merges to the
@@ -177,6 +178,25 @@
 #   grammar below, so a `Lands:` in prose is not one. Reachability, not PR identity: a landing
 #   from before two lines forked, or carried by a merge of one line into another, counts.
 #
+#   A LANDING FROM A FORK DOES NOT COUNT: its author writes the commit message. For each landing of a
+#   card asked about, newest first and no further than the first of ours, GitHub is asked for the
+#   commit's pull requests (one request per commit, none asked twice). Whose the commit is:
+#     - it is a pull request's merge commit (a squash, a merge, a rebase's last commit): that one's;
+#     - else, a MERGED pull request from a fork lists it (the other commits of a merge or a rebase):
+#       the fork's;
+#     - else, a merge titled exactly `Merge commit from fork` brought it in, or it is that merge: the
+#       fork's. GitHub gives this title when it merges the private fork of a security advisory, and lists
+#       no pull request of that fork. This is read from local history, on the declared lines;
+#     - else it is ours. That includes a commit with NO pull request, such as a landing cherry-picked
+#       and pushed straight to a second line.
+#   A pull request whose head repository is gone counts as a fork's. Each landing passed over is named
+#   on stderr, by commit and pull request number, or by commit and advisory merge. To land a fork's work, repeat the trailer in a commit
+#   of your own on that line; your own work in an advisory's fork needs that too. A failed lookup is UNMEASURED for the card, never "not landed".
+#   ⚠ A copy of a fork's commit that you push or merge yourself is your commit: take out a `Lands:`
+#   trailer that is not yours. And a commit of ours that is no merge commit is the fork's when a merged
+#   pull request from a fork holds it too, or when a fork's merge that we took in carries the advisory
+#   title and has it on its second side. That can hold a card back, never release one.
+#
 #   FAIL CLOSED. A shallow clone (a truncated history hides a landing) or a cwd that is not a
 #   git work tree is UNMEASURED for every card; an owed line whose rev does not resolve is
 #   UNMEASURED for the cards that owe it, and no other.
@@ -184,8 +204,7 @@
 #   WHAT IT CANNOT SEE. A `Lands:` trailer is a DECLARATION: a commit carrying one is taken to
 #   carry the card's work, so a later revert of it on that line, or a trailer naming the wrong
 #   card, is not seen. A landing whose trailer names the card only by a DL is invisible (CANNOT
-#   SEE 8's shape). Whose commit it is, is not asked: a `Lands:` trailer that came in with a merged
-#   PR from a fork counts like any other, so read the trailers before you merge one.
+#   SEE 8's shape).
 #
 # REPORT MODE — `--owed-lines --range BEFORE..AFTER` (for a recorder of owed backports; local git
 # only — no API call and no credential; --cards and --release-head are refused). The cards are
@@ -200,6 +219,9 @@
 #   A range with no `Lands:` trailer prints no row (rc 0, a note on stderr). A shallow clone, a cwd
 #   outside a work tree, or a range end that does not resolve prints NO row, says why on stderr,
 #   and exits 6. Exit 0 every row LANDED, 5 any MISSING, 6 any UNMEASURED.
+#   ⚠ A FORK'S TRAILER COUNTS HERE. Without the API this mode cannot tell whose commit it is: a trailer
+#   that came in with a fork's pull request can add a card's rows, and can turn MISSING into LANDED. The
+#   gate decides without it, so a row here is no reason to move a card.
 #
 # ============================================================================================
 # CARD-TOKEN GRAMMAR — NOT LOCAL
@@ -242,7 +264,8 @@
 #                              https://api.github.com). Must be https://.
 #   --line-obligation PATH     turn clause (c) on, with PATH the repo's oracle (§ CLAUSE (c)).
 #   --line INTEGRATION:RELEASE one more product line, repeatable; needs --line-obligation.
-#   --owed-lines / --range     the report mode (§ REPORT MODE); --range is refused without it.
+#   --owed-lines / --range     the report mode (§ REPORT MODE); --range is refused without it. It
+#                              cannot tell a fork's commit from yours.
 #   --tool-version             print the toolkit release this FILE was stamped at, and exit
 #                              0. It answers from the embedded `ABTK_TOOL_VERSION` line
 #                              before any config, repo, network or sibling is read, so a
@@ -264,7 +287,7 @@
 #     <id>  UNMEASURED  <why a population could not be read>
 #   Clause (c) adds `line <integration> not landed (…)` to an INCOMPLETE detail, `; `-joined
 #   after any PR, and gives its own UNMEASURED reason. Title-only (uncorroborated) citations
-#   go to STDERR as a WARN, PRs from a fork as a NOTE, and neither ever appears above.
+#   go to STDERR as a WARN, PRs and landings from a fork as a NOTE, and neither ever appears above.
 #
 # EXIT CODES
 #   0  every requested card is COMPLETE.
@@ -273,8 +296,8 @@
 #      malformed or repeated --line, or --line/--range without the flag they need.
 #   5  at least one card is INCOMPLETE (and the measurement itself succeeded).
 #   6  at least one card is UNMEASURED — every card, when a PR population could not be read;
-#      under clause (c), also any card whose obligation could not be. More severe than 5: 5 is
-#      an answer, 6 is the absence of one. (--owed-lines: § REPORT MODE.)
+#      under clause (c), also any card whose obligation or landings could not be. More severe
+#      than 5: 5 is an answer, 6 is the absence of one. (--owed-lines: § REPORT MODE.)
 set -euo pipefail
 
 ABTK_TOOL_VERSION='0.63.0'
@@ -443,17 +466,20 @@ line_index() {
   for i in "${!L_INT[@]}"; do [ "${L_INT[$i]}" != "$1" ] || { printf '%s' "$i"; return 0; }; done
 }
 
-# landed_ids <index> — leave at $TMPD/landed.<index> every card id a `Lands:` trailer names on a
-# commit reachable from line <index>'s rev, and return 0; or set LINE_WHY and return 1. Git's
-# own trailer parser decides what is a trailer, so a `Lands:` line in prose is not one. Each line
-# is walked once per run; the answer, or the reason there is none, is cached.
-landed_ids() {
-  local f="$TMPD/landed.$1" sha
+# line_trailers <index> — leave at $TMPD/trailers.<index> one `<sha> <values>` row for each commit with a
+# `Lands:` trailer reachable from line <index>'s rev, newest first, all its values in the one row, and
+# return 0; or set LINE_WHY and return 1. Git's own trailer parser decides what is a trailer, so a `Lands:` line
+# in prose is not one. Each line is walked once per run; the answer, or the reason there is none, is
+# cached. Records are cut at NUL, the one byte a commit message cannot hold: at any other, a fork's
+# trailer could start a record of its own and put another commit's sha on it.
+line_trailers() {
+  local f="$TMPD/trailers.$1" sha
   if [ -f "$f.why" ]; then LINE_WHY="$(cat "$f.why")"; return 1; fi
   [ -f "$f" ] && return 0
   if ! sha="$(git rev-parse --verify --quiet "${L_REV[$1]}^{commit}")"; then
     LINE_WHY="line ${L_INT[$1]}: ${L_REV[$1]} does not resolve to a commit here (an unfetched branch? fetch-depth: 0 fetches every branch as refs/remotes/origin/*)"
-  elif ! git log --format='%(trailers:key=Lands,valueonly)' "$sha" -- | ids_on_stdin > "$f.part"; then
+  elif ! git log -z --format='%H%n%(trailers:key=Lands,valueonly)' "$sha" -- | LC_ALL=C tr '\n\0' ' \n' \
+         | LC_ALL=C awk 'NF > 1' > "$f.part"; then
     LINE_WHY="line ${L_INT[$1]}: the history of ${L_REV[$1]} could not be read"
   else
     mv "$f.part" "$f"; return 0
@@ -461,20 +487,51 @@ landed_ids() {
   printf '%s' "$LINE_WHY" > "$f.why"; return 1
 }
 
+# line_landings <index> <id> — set LANDINGS to the commits of line <index> whose `Lands:` trailer names
+# card <id>, newest first, one per line (empty: none), and return 0; or set LINE_WHY and return 1. Whose
+# commits they are is not asked here.
+line_landings() {
+  local sha values
+  LANDINGS=""
+  line_trailers "$1" || return 1
+  # The digits alone pick the rows worth a grammar check, so a long history costs one awk per card.
+  while read -r sha values; do
+    case $'\n'"$(ids_in "$values")"$'\n' in *$'\n'"$2"$'\n'*) LANDINGS="$LANDINGS$sha"$'\n' ;; esac
+  done < <(LC_ALL=C awk -v id="$2" 'index(substr($0, length($1) + 1), id)' "$TMPD/trailers.$1")
+}
+
+# own_landing <index> <id> — does a commit of OURS land card <id> on line <index>? Sets OWN_LANDING to 1
+# or 0 and returns 0, or sets LINE_WHY and returns 1. A landing from a fork is added to
+# C_FOREIGN and passed over. GitHub is asked about the card's landings only, newest first, and no
+# further than the first of ours.
+own_landing() {
+  local sha
+  OWN_LANDING=0
+  line_landings "$1" "$2" || return 1
+  while IFS= read -r sha; do
+    [ -n "$sha" ] || continue
+    if ! fork_of "$sha"; then LINE_WHY="line ${L_INT[$1]}: $UNMEASURED"; return 1; fi
+    if [ "$FORK" = - ]; then OWN_LANDING=1; return 0; fi
+    case "$C_FOREIGN" in *"$sha ("*) ;; *) C_FOREIGN="$C_FOREIGN${C_FOREIGN:+; }$sha ($FORK)" ;; esac
+  done <<<"$LANDINGS"
+}
+
 # clause_c <id> — card <id>'s clause (c) answer: C_STATE is ok, missing or unmeasured, and
-# C_DETAIL names each missing line, or why the obligation could not be read.
+# C_DETAIL names each missing line, or why the obligation could not be read. C_FOREIGN names the
+# landings that do not count, `<sha> (<where it came from>)`, `; `-joined.
 clause_c() {
-  local id="$1" name i miss="" unm=""
-  C_STATE=ok; C_DETAIL=""
+  local id="$1" name i miss="" unm="" none
+  C_STATE=ok; C_DETAIL=""; C_FOREIGN=""
   if [ -n "$OBL_WHY_ALL" ]; then C_STATE=unmeasured; C_DETAIL="$OBL_WHY_ALL"; return 0; fi
   if ! owed_lines "$id"; then C_STATE=unmeasured; C_DETAIL="$OBL_WHY"; return 0; fi
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     i="$(line_index "$name")"
-    if ! landed_ids "$i"; then
+    if ! own_landing "$i" "$id"; then
       unm="$unm${unm:+; }$LINE_WHY"
-    elif ! grep -qxF "$id" "$TMPD/landed.$i"; then
-      miss="$miss${miss:+; }line $name not landed (no commit reachable from ${L_REV[$i]} carries a Lands: trailer naming card-$id)"
+    elif [ "$OWN_LANDING" = 0 ]; then
+      none="no commit"; [ -z "$LANDINGS" ] || none="apart from a fork's, no commit"
+      miss="$miss${miss:+; }line $name not landed ($none reachable from ${L_REV[$i]} carries a Lands: trailer naming card-$id)"
     fi
   done <<<"$OWED"
   if [ -n "$unm" ]; then C_STATE=unmeasured; C_DETAIL="$unm"
@@ -508,8 +565,8 @@ if [ "$OWED_REPORT" = 1 ]; then
     while IFS= read -r name; do
       [ -n "$name" ] || continue
       i="$(line_index "$name")"
-      if ! landed_ids "$i"; then printf '%s\t%s\tUNMEASURED\t%s\n' "$id" "$name" "$LINE_WHY"; any_unm=1
-      elif grep -qxF "$id" "$TMPD/landed.$i"; then printf '%s\t%s\tLANDED\t%s\n' "$id" "$name" "$sha"
+      if ! line_landings "$i" "$id"; then printf '%s\t%s\tUNMEASURED\t%s\n' "$id" "$name" "$LINE_WHY"; any_unm=1
+      elif [ -n "$LANDINGS" ]; then printf '%s\t%s\tLANDED\t%s\n' "$id" "$name" "$sha"
       else printf '%s\t%s\tMISSING\t%s\n' "$id" "$name" "$sha"; any_missing=1; fi
     done <<<"$OWED"
   done < "$TMPD/declared.tsv"
@@ -646,11 +703,14 @@ fetch_pages() {
   done
 }
 
+# The one test of whose pull request it is, for a PR object: a fork's is one whose head repository is not
+# the one it was opened in, or is missing (GitHub gives none for a deleted one). release-pr-body has the
+# same rule, but compares with the repository asked.
+JQ_IS_FORK='def is_fork: .head.repo.id == null or .head.repo.id != .base.repo.id;'
+
 # pr_rows <state-label> — PR objects (one per line, stdin) → rows on $PRS, fields separated by
 # US (0x1F):   number  head-ref  title  state-label  fork
-# `fork` is 1 for a PR whose head repository is not the one it was opened in, or is missing (GitHub
-# gives none for a deleted one), and empty for one of ours. release-pr-body has the same rule, but
-# compares with the repository asked.
+# `fork` is 1 for a PR from a fork and empty for one of ours.
 # On failure sets UNMEASURED and returns 1, so it must not run in a pipeline, whose subshell
 # would lose the reason.
 # US, NOT TAB: TAB is an IFS-WHITESPACE character, so `read` collapses a run of them and an
@@ -659,10 +719,66 @@ fetch_pages() {
 # separator itself, and line breaks, are squeezed out of every field at the ONE place a row is
 # produced, for the same reason.
 pr_rows() {
-  jq -r --arg st "$1" '[ (.number|tostring), (.head.ref // ""), (.title // ""), $st,
-                         (if .head.repo.id != null and .head.repo.id == .base.repo.id then "" else "1" end) ]
+  jq -r --arg st "$1" "$JQ_IS_FORK"' [ (.number|tostring), (.head.ref // ""), (.title // ""), $st,
+                         (if is_fork then "1" else "" end) ]
                        | map(gsub("[\u001f\r\n]"; " ")) | join("\u001f")' >> "$PRS" \
     || { UNMEASURED="the fields of the PRs in state '$1' could not be extracted"; return 1; }
+}
+
+# commit_prs <sha> <what> — leave at $TMPD/commit-prs.<sha> the PRs GitHub lists for a commit, one per
+# line, and return 0; or set UNMEASURED, calling the commit <what>, and return 1. Each commit is asked
+# about once per run.
+commit_prs() {
+  local f="$TMPD/commit-prs.$1"
+  [ -f "$f" ] && return 0
+  : > "$f.part"
+  fetch_pages "the PR lookup of $2 $1 on $REPO" "$API/repos/$REPO/commits/$1/pulls" '.' "$f.part" \
+    'pull-requests: read' "the commit is unknown to GitHub" || return 1
+  mv "$f.part" "$f"
+}
+
+# load_advisories — leave at $TMPD/advisory one `<sha> <merge>` row for every commit that the merge of a
+# security advisory's private fork brought in, the merge included, and return 0; or set UNMEASURED and
+# return 1. GitHub lists no pull request of such a fork, so the title it gives the merge is the only sign.
+# The declared lines are searched, at the rev measured and at the integration tip, and no other ref: a
+# branch nobody merged must not be able to withhold a commit.
+load_advisories() {
+  local f="$TMPD/advisory" r sha title revs=()
+  [ -f "$f" ] && return 0
+  for r in "${L_REV[@]}" "${L_INT[@]/#/refs/remotes/origin/}"; do
+    # A line that does not resolve is UNMEASURED for the cards that owe it, by line_trailers.
+    if sha="$(git rev-parse --verify --quiet "$r^{commit}")"; then revs+=("$sha"); fi
+  done
+  UNMEASURED="the commits that came in with a security advisory's fork could not be listed"
+  : > "$f.part"
+  git log --merges --format='%H %s' "${revs[@]}" -- > "$f.merges" || return 1
+  while read -r sha title; do
+    [ "$title" = "Merge commit from fork" ] || continue
+    git rev-list "$sha^1..$sha" | awk -v merge="$sha" '{ print $1, merge }' >> "$f.part" || return 1
+  done < "$f.merges"
+  mv "$f.part" "$f" && UNMEASURED=""
+}
+
+# fork_of <sha> — whose commit is it? Sets FORK to `-` for one of ours, else to where it came from, and
+# returns 0; or sets UNMEASURED and returns 1. As in release-pr-body: a commit that is a pull request's
+# merge commit is that one's (ours first, when one merge closed several); any other is a fork's when a
+# MERGED pull request from a fork lists it, which is how the commits of a merge-commit or rebase merge
+# arrive. An open one decides nothing: anyone can open one holding our commits. Two rules are only here:
+#   - a pull request whose own HEAD is the commit did not make it, so it is not its merge commit: GitHub
+#     may record such a one when a branch is fast-forwarded while its pull request is open;
+#   - a commit that is no pull request's is a fork's when a security advisory brought it in.
+fork_of() {
+  commit_prs "$1" "landing commit" || return 1
+  FORK="$(jq -rs --arg sha "$1" "$JQ_IS_FORK"'
+      [ .[] | select(.merged_at != null)
+        | { number, own: (.merge_commit_sha == $sha and .head.sha != $sha), fork: is_fork } ]
+      | ((map(select(.own)) | sort_by(.fork)) + map(select(.fork)))[0]
+      | if . == null then "" elif .fork then "#\(.number)" else "-" end' < "$TMPD/commit-prs.$1")" \
+    || { UNMEASURED="the PRs of landing commit $1 could not be read"; return 1; }
+  [ -z "$FORK" ] || return 0
+  load_advisories || return 1
+  FORK="$(awk -v sha="$1" '$1 == sha { print "security advisory, merge " $2; exit }' "$TMPD/advisory")"
+  FORK="${FORK:--}"
 }
 
 # Clause (a): the OPEN PRs.
@@ -684,7 +800,7 @@ load_open_prs() {
 # on any open PR that happens to be based on its work.
 # Every step here checks its own status: both loads run as a condition, where `set -e` is off.
 load_unreleased_prs() {
-  local LC_ALL=C cmp="$TMPD/window.jsonl" ahead got sha raw="$TMPD/commit-prs.jsonl" merged="$TMPD/commit-merged.jsonl"
+  local LC_ALL=C cmp="$TMPD/window.jsonl" ahead got sha merged="$TMPD/commit-merged.jsonl"
   local lab="the compare of release head $RELEASE_HEAD against integration branch $INTEGRATION on $REPO"
   : > "$cmp"
   fetch_pages "$lab" "$API/repos/$REPO/compare/$RELEASE_HEAD...$INTEGRATION" '.commits' "$cmp" \
@@ -708,10 +824,8 @@ load_unreleased_prs() {
     || { UNMEASURED="$lab was read, but its commit list could not be extracted"; return 1; }
   while IFS= read -r sha; do
     [ -n "$sha" ] || continue
-    : > "$raw"
-    fetch_pages "the PR lookup of unreleased commit $sha on $REPO" "$API/repos/$REPO/commits/$sha/pulls" '.' "$raw" \
-      'pull-requests: read' "the commit is unknown to GitHub" || return 1
-    jq -c --arg sha "$sha" 'select(.merged_at != null and .merge_commit_sha == $sha)' < "$raw" > "$merged" \
+    commit_prs "$sha" "unreleased commit" || return 1
+    jq -c --arg sha "$sha" 'select(.merged_at != null and .merge_commit_sha == $sha)' < "$TMPD/commit-prs.$sha" > "$merged" \
       || { UNMEASURED="the PRs of unreleased commit $sha could not be filtered"; return 1; }
     pr_rows "merged to $INTEGRATION, not in the release head" < "$merged" || return 1
   done < "$TMPD/window.shas"
@@ -757,8 +871,11 @@ for id in $IDS; do
   if [ -n "$foreign" ]; then
     echo "card-completeness: NOTE — PR(s) $foreign come from another repository (a fork), or from one GitHub no longer names, and name card#$id: they do NOT count for it, so they do not hold it back. If one of them carries work that card#$id waits for, hold the card by hand." >&2
   fi
-  C_STATE=ok
+  C_STATE=ok; C_FOREIGN=""
   [ -z "$OBL" ] || clause_c "$id"
+  if [ -n "$C_FOREIGN" ]; then
+    echo "card-completeness: NOTE — card#$id: the Lands: trailer in commit(s) $C_FOREIGN came in from a fork and does NOT count. If the work is there, repeat the trailer in a commit of your own on that line." >&2
+  fi
   # UNMEASURED > INCOMPLETE > COMPLETE: an unread obligation is never outweighed by an answer.
   if [ "$C_STATE" = unmeasured ]; then
     printf '%s\tUNMEASURED\t%s\n' "$id" "$C_DETAIL"

@@ -720,6 +720,137 @@ cc_in "$CL" --owed-lines --range "$C0...origin/main" --integration dev --line-ob
 eq "a three-dot --range → rc 2"                       "2"     "$rc"
 cc_in "$CL" --owed-lines --range "$C0..origin/main" --cards 101 --integration dev --line-obligation bin/line-obligation
 eq "--owed-lines with --cards → rc 2"                 "2"     "$rc"
-unset -f _g _c cc_in row
+echo "== 19. CLAUSE (c): a landing that came in with a FORK's pull request does not count =="
+# One commit of `main` carries each card's trailer, and the answer about its pull requests decides.
+# RED when: the lookup or either half of its rule goes, a missing head repository or a commit without a
+# pull request changes side, a failed lookup gives a verdict, or the line on stderr goes.
+prs '[]'
+_g -C "$CL" checkout -q -b forks origin/main
+_cl() { _g -C "$CL" commit -q --allow-empty -m "$1"; _g -C "$CL" rev-parse HEAD; }
+_lands() { _cl $'SENTINEL-TITLE\n\n'"Lands: card-$1"; }
+L201="$(_lands 201)"; L202="$(_lands 202)"; L203="$(_lands 203)"
+_g -C "$CL" checkout -q -b side; L204="$(_lands 204)"
+_g -C "$CL" checkout -q forks
+_g -C "$CL" merge -q --no-ff -m $'Merge pull request #84\n\nLands: card-205' side; L205="$(_g -C "$CL" rev-parse HEAD)"
+# A record separator and a commit of ours inside a fork's trailer must not make that commit the lander.
+L206="$(_cl $'t\n\nLands: \x1e'"$L201"$'\nLands: card-206\nLands: \x1f'"$L201"$'\tcard-206')"
+cat > "$CL/bin/owes" <<'ORACLE'
+#!/usr/bin/env bash
+echo dev
+[ "$1" != card-207 ] || echo registry/dev
+ORACLE
+chmod +x "$CL/bin/owes"
+# lands <card> — ask about one card at the head of `forks`.
+lands() {
+  : > "$CALL_LOG"
+  cc_in "$CL" --release-head "$(_g -C "$CL" rev-parse forks)" --integration dev --line registry/dev:registry/main \
+    --line-obligation bin/owes --cards "$1"
+}
+# came <number> <merge sha> [head repository] — a merged pull request; the default is a fork's.
+came() { jq -c --argjson r "${3-{\"id\":2\}}" '.head.repo = $r' <<<"$(merged_pr "$1" "$2" patch SENTINEL)"; }
+ours='{"id":1}'
+# withheld <label> <card> <sha> <where it came from>
+withheld() {
+  lands "$2"
+  eq "$1: INCOMPLETE, exit 5"                          "INCOMPLETE|5" "$(verdict "$2")|$rc"
+  eq "  … ONE line names the commit and where it came from, not the author's text" "1|true|false" \
+     "$(grep -c . <<<"$err")|$(has "card#$2: the Lands: trailer in commit(s) $3 ($4) came in from a fork" "$err")|$(has SENTINEL "$err$out")"
+}
+counts() { lands "$2"; eq "$1: COMPLETE, and no line" "COMPLETE|0|" "$(verdict "$2")|$rc|$err"; }
+cpr "$L201" "[$(came 81 "$L201")]";                      withheld "a fork's SQUASH" 201 "$L201" "#81"
+eq "  … the detail says that only a fork's commit has it" "true" "$(has "apart from a fork's, no commit reachable" "$(detail 201)")"
+cpr "$L201" "[$(came 81 "$L201" null)]";                 withheld "its head repository is gone" 201 "$L201" "#81"
+cpr "$L201" "[$(came 82 "$L201" "$ours")]";              counts "our own squash" 201
+cpr "$L201" "[$(came 81 "$L201"),$(came 82 "$L201" "$ours")]"; counts "one merge commit closed a fork's and ours" 201
+cpr "$L201" "[$(came 81 elsewhere),$(came 82 "$L201" "$ours")]"; counts "our squash, also listed in a fork's" 201
+cpr "$L202" "[$(came 83 "$L203")]";                      withheld "a fork's REBASE, not its last commit" 202 "$L202" "#83"
+cpr "$L202" "[$(came 90 rel "$ours"),$(came 83 "$L203")]"; withheld "  … listed in our release as well" 202 "$L202" "#83"
+cpr "$L203" "[$(came 83 "$L203")]";                      withheld "a fork's REBASE, its last commit" 203 "$L203" "#83"
+cpr "$L202" "[$(came 85 "$L203" "$ours")]";              counts "our own rebase, not its last commit" 202
+cpr "$L204" "[$(came 84 "$L205")]";                      withheld "a commit inside a fork's MERGE COMMIT" 204 "$L204" "#84"
+cpr "$L205" "[$(came 84 "$L205")]";                      withheld "the merge commit itself" 205 "$L205" "#84"
+cpr "$L204" "[$(came 86 "$L205" "$ours")]";              counts "a commit inside our own merge commit" 204
+cpr "$L204" '[{"number":87,"state":"open","merged_at":null,"merge_commit_sha":"x","head":{"ref":"p","repo":{"id":2}},"title":""}]'
+counts "a commit of ours that a fork's OPEN pull request holds" 204
+cpr "$L204" '[]';                                        counts "a commit with NO pull request (a direct push)" 204
+cpr "$L206" "[$(came 88 "$L206")]";                      withheld "a fork's trailer that names a commit of ours" 206 "$L206" "#88"
+lands 20
+eq "card 20 is not landed by card-201 and its like, and GitHub is not asked" "INCOMPLETE|false" "$(verdict 20)|$(has /commits/ "$(cat "$CALL_LOG")")"
+# Our cherry-pick onto the second line, pushed without a pull request, beside the fork's original.
+L207="$(_lands 207)"; cpr "$L207" "[$(came 89 "$L207")]"
+_g -C "$CL" checkout -q --detach origin/registry/main; P207="$(_lands 207)"
+_g -C "$CL" update-ref refs/remotes/origin/registry/main "$P207"
+lands 207
+eq "a fork's landing on one line, our cherry-pick on the other: only the fork's line is missing" "INCOMPLETE|true|false" \
+   "$(verdict 207)|$(has 'line dev not landed' "$(detail 207)")|$(has 'line registry/dev not landed' "$(detail 207)")"
+_g -C "$CL" checkout -q forks; M207="$(_lands 207)"; counts "our own commit repeats the fork's trailer" 207
+eq "  … and the fork's commit behind it is not asked about" "false" "$(has "$L207" "$(cat "$CALL_LOG")")"
+eq "  … and neither is a landing of another card"   "false" "$(has "$L201" "$(cat "$CALL_LOG")")"
+eq "  … the landing commits were"                   "true|true" "$(has "/commits/$M207/pulls" "$(cat "$CALL_LOG")")|$(has "/commits/$P207/pulls" "$(cat "$CALL_LOG")")"
+# RED when: an answer is not kept (the commit before the lines forked lands 108 on both).
+cc_in "$CL" --release-head "$RELHEAD" "${LINES[@]}" --line-obligation bin/line-obligation --cards 108
+eq "a commit on two lines is asked about once"      "COMPLETE|1" "$(verdict 108)|$(grep -c "/commits/$C108/pulls" "$CALL_LOG")"
+# unread <label> <reason> — the last run could not measure card 204.
+unread() { eq "$1 ⇒ UNMEASURED, exit 6, naming it" "UNMEASURED|6|true" "$(verdict 204)|$rc|$(has "$2" "$(detail 204)")"; }
+cpr "$L204" status:403; lands 204;                       unread "a refused lookup" "landing commit $L204"
+cpr "$L204" status:000; lands 204;                       unread "a lookup without an answer" "transport failure"
+cpr "$L204" '[]'; JQ_FAIL_ON='own: (.merge_commit_sha' lands 204; unread "an answer that cannot be read" "PRs of landing commit $L204"
+# The private fork of a SECURITY ADVISORY: GitHub lists no pull request of it, only, after a release, the
+# release. RED when: the title is not looked for, the merge or what it brought in is left out, the rule
+# reaches past the declared lines or over our own merge commits, or a git failure reads as "none".
+_g -C "$CL" checkout -q -b advisory; L208="$(_lands 208)"; L209="$(_lands 209)"
+_g -C "$CL" checkout -q forks; L210="$(_lands 210)"
+_g -C "$CL" merge -q --no-ff -m $'Merge commit from fork\n\nLands: card-211' advisory; L211="$(_g -C "$CL" rev-parse HEAD)"
+L212="$(_lands 212)"
+adv="security advisory, merge $L211"
+for _prs in '[]' "[$(came 91 release "$ours")]"; do
+  cpr "$L208" "$_prs"; cpr "$L211" "$_prs"; cpr "$L210" "$_prs"; cpr "$L212" "$_prs"
+  withheld "an advisory fork's commit, GitHub lists ${_prs:0:12}" 208 "$L208" "$adv"
+  withheld "  … the advisory's merge itself" 211 "$L211" "$adv"
+  counts "  … our direct push before that merge" 210
+  counts "  … our direct push after it" 212
+done
+cpr "$L209" "[$(came 92 "$L209" "$ours")]";              counts "our own squash, taken into the advisory's fork" 209
+_g -C "$CL" merge -q --no-ff -m 'Merge commit from fork of a friend' "$(_g -C "$CL" commit-tree -p forks -m $'t\n\nLands: card-213' 'forks^{tree}')"
+counts "a merge with another title" 213
+# The advisory was merged on a line's integration branch; the line asked about got its commit by hand.
+_g -C "$CL" checkout -q -b by-hand "$L209"; _g -C "$CL" update-ref refs/remotes/origin/registry/dev "$L211"
+by_hand() { cc_in "$CL" --release-head "$L209" --integration dev --line registry/dev:registry/main --line-obligation bin/owes --cards 208; }
+by_hand; eq "the advisory merge is on another declared line only: INCOMPLETE" "INCOMPLETE|true" "$(verdict 208)|$(has "$L208 ($adv)" "$err")"
+_g -C "$CL" update-ref refs/remotes/origin/registry/dev "$C0"; by_hand
+eq "  … on no declared line: COMPLETE"                "COMPLETE|0|" "$(verdict 208)|$rc|$err"
+# A git that fails, printing nothing, on the one call GIT_FAIL_ON is a part of.
+REAL_GIT="$(command -v git)"; export REAL_GIT
+cat > "$TMP/bin/git" <<'STUB'
+#!/usr/bin/env bash
+[ -n "${GIT_FAIL_ON:-}" ] && [[ "$*" == *"$GIT_FAIL_ON"* ]] && exit 128
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$TMP/bin/git"
+for _call in '--merges' 'rev-list'; do
+  GIT_FAIL_ON="$_call" lands 208
+  eq "git fails at $_call: UNMEASURED, exit 6, naming it" "UNMEASURED|6|true" \
+     "$(verdict 208)|$rc|$(has "security advisory's fork could not be listed" "$(detail 208)")"
+done
+rm "$TMP/bin/git"
+# A FAST-FORWARDED release: GitHub may give the fork's squash as the release's merge commit too.
+# RED when: a pull request whose own head is the commit counts as the one that made it.
+ff() { jq -c --arg h "$1" '.head.sha = $h' <<<"$(came 93 "$1" "$ours")"; }
+cpr "$L201" "[$(ff "$L201"),$(came 81 "$L201")]";        withheld "a fork's squash, and a release fast-forwarded to it" 201 "$L201" "#81"
+cpr "$L201" "[$(ff "$L201")]";                           counts "our own direct push, and a release fast-forwarded to it" 201
+cpr "$L211" "[$(ff "$L211")]";                           withheld "an advisory's merge, and a release fast-forwarded to it" 211 "$L211" "$adv"
+# RED when: a commit is checked once for each of its trailer lines. Counted, not timed.
+_g -C "$CL" checkout -q forks
+many=""; for _i in $(seq 1 40); do many="$many"$'Lands: card-215\n'; done
+L215="$(_cl $'t\n\n'"$many"'Lands: card-216')"; cpr "$L215" '[]'
+counts "40 equal trailer lines and a second card: the last one counts" 216
+rc=0; (cd "$CL" && "${_scrub[@]}" bash -x "$CC" --release-head "$L215" --integration dev --line-obligation bin/owes --cards 215) 2>"$TMP/xtrace.err" >/dev/null || rc=$?
+eq "  … and the commit is checked once, not 41 times" "0|1" "$rc|$(grep -cE '^\++ ids_in ' "$TMP/xtrace.err")"
+# The report has no API: it counts the fork's trailer, and its help says so.
+: > "$CALL_LOG"; _g -C "$CL" update-ref refs/remotes/origin/dev "$L201"
+cc_in "$CL" --owed-lines --range "$L201^..$L201" --integration dev --line-obligation bin/owes
+eq "--owed-lines still counts it, without a request" "201	dev	LANDED	$L201|0|" "$out|$rc|$(cat "$CALL_LOG")"
+eq "  … and --help says so"                         "true" "$(has "A FORK'S TRAILER COUNTS HERE" "$helpout")"
+unset -f _g _c _cl _lands lands came withheld counts unread by_hand ff cc_in row
 
 _summary "card-completeness-selftest"
