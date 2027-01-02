@@ -11,7 +11,9 @@
 # already is. So a later commit whose subject borrows a merged pull request's number gets none, as
 # on GitHub, where a pull request has one merge commit. A quoted original (`Revert "x (#21)"`) does
 # not end in `(#N)`. Every commit also carries an unrelated OPEN pull request and a MERGED one whose
-# merge commit is another commit, because GitHub lists those beside its own.
+# merge commit is another commit, because GitHub lists those beside its own. The open one is from a
+# fork, the merged one from this repo (GitHub lists a release's pull request like that). A head
+# repository is answered only when the query asks for it.
 #
 # KNOBS: $GH_STUB_LOG       one line per request: how many commits it asked about, and the repo.
 #        $GH_STUB_AUTH      a file that receives the header read from stdin.
@@ -19,6 +21,11 @@
 #        $GH_STUB_TRANSPORT exit with this curl status, answering nothing.
 #        $GH_STUB_STATUS / $GH_STUB_BODY   answer this instead (either alone is enough).
 #        $GH_STUB_UNKNOWN   a full sha GitHub does not have: answered null.
+#        $GH_STUB_FORK_PRS      space-separated numbers of the pull requests that came from a fork.
+#        $GH_STUB_HEADLESS_PRS  the same, for those whose head repository is gone: answered null.
+#        $GH_STUB_BROUGHT_IN    space-separated `<full sha>:<number>`: that commit came in with merged
+#                               pull request #number, whose merge commit is another commit.
+#        $GH_STUB_ALSO_MERGED   the same shape: that commit is #number's merge commit too.
 
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
     GH_OWN_PR_STUB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_gh-own-pr-stub.sh"
@@ -56,13 +63,23 @@ owned="$(git log --topo-order --reverse --format='%H%x09%s' $shas -- | awk -F'\t
       if (match($2, /\(#[0-9]+\)[ \t]*$/)) { n = substr($2, RSTART + 2); sub(/\).*/, "", n) }
       else if ($2 ~ /^Merge pull request #[0-9]+/) { n = $2; sub(/^Merge pull request #/, "", n); sub(/[^0-9].*/, "", n) }
       if (n != "" && !(n in seen)) { seen[n] = 1; print $1 " " n } }')"
-jq -nj --arg shas "$shas" --arg owned "$owned" --arg unknown "${GH_STUB_UNKNOWN:-}" '
+jq -nj --arg shas "$shas" --arg owned "$owned" --arg unknown "${GH_STUB_UNKNOWN:-}" \
+    --arg forks "${GH_STUB_FORK_PRS:-}" --arg headless "${GH_STUB_HEADLESS_PRS:-}" \
+    --arg brought "${GH_STUB_BROUGHT_IN:-}" --arg also "${GH_STUB_ALSO_MERGED:-}" \
+    --argjson heads "$(jq '.query | contains("headRepository { id }")' <<<"$data")" '
+    def words: split(" ") | map(select(. != ""));
+    def listed($h): words | map(split(":") | select(.[0] == $h) | .[1] | tonumber);
+    def head: if $heads | not then .
+        elif (.number | tostring) as $n | $headless | words | index($n) then . + { headRepository: null }
+        elif (.number | tostring) as $n | $forks + " 9001" | words | index($n) then . + { headRepository: { id: "R_fork" } }
+        else . + { headRepository: { id: "R_own" } } end;
     ($owned | split("\n") | map(select(. != "") | split(" ") | {(.[0]): (.[1] | tonumber)}) | add // {}) as $own
     | ($shas | split("\n")) as $s
     | [ { number: 9001, merged: false, mergeCommit: { oid: ("0" * 40) } },
         { number: 9002, merged: true,  mergeCommit: { oid: ("1" * 40) } } ] as $other
-    | { data: { repository: ([ range(0; $s | length) as $i | $s[$i] as $h
+    | { data: { repository: ({ id: "R_own" } + ([ range(0; $s | length) as $i | $s[$i] as $h
           | { ("c\($i)"): (if $h == $unknown then null else
-              ($other + (if $own[$h] then [ { number: $own[$h], merged: true, mergeCommit: { oid: $h } } ] else [] end)) as $n
-              | { associatedPullRequests: { totalCount: ($n | length), nodes: $n } } end) } ] | add) } }'
+              ($other + ($brought | listed($h) | map({ number: ., merged: true, mergeCommit: { oid: ("2" * 40) } }))
+                      + ($also | listed($h) | map({ number: ., merged: true, mergeCommit: { oid: $h } })) + (if $own[$h] then [ { number: $own[$h], merged: true, mergeCommit: { oid: $h } } ] else [] end)) as $n
+              | { associatedPullRequests: { totalCount: ($n | length), nodes: ($n | map(head)) } } end) } ] | add)) } }'
 printf '\n200'
