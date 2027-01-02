@@ -1146,4 +1146,34 @@ eq "control: …and that copy disagrees" "accepted" "$(_rtr_body "$TMP/rpb-rtr" 
 unset -f _rtr_config _rtr_promote _rtr_check _rtr_body _cfg _key_usability
 unset _v _k RAC RPB
 
+# ═════════ 12 — the form of a version number: release-artifacts-check ↔ release-pr-body ═══════════
+#
+# release-artifacts-check names the version of a release and release-tag-check hands it to
+# release-pr-body. If the two forms differ, a release passes its pull request and then stops there.
+# Only bare versions are compared: reading the number out of surrounding text is the first tool's alone.
+echo "== version numbers: release-artifacts-check reads what release-pr-body accepts =="
+_adopt_fn "$ROOT/bin/release-artifacts-check" _version_number
+_adopt_fn "$ROOT/bin/release-pr-body" version_ok
+_ver_check() { if [[ "$(LC_ALL=C; _version_number "$1")" == "$1" ]]; then echo accepted; else echo refused; fi; }
+_ver_body()  { if version_ok "$1"; then echo accepted; else echo refused; fi; }
+while read -r _want _v; do
+    eq "both rule [$_v] $_want" "$_want|$_want" "$(_ver_check "$_v")|$(_ver_body "$_v")"
+done <<'ROWS'
+accepted 7
+accepted 1.2
+accepted 1.2.3
+accepted 1.2.3.4.5
+accepted 1.2.3-rc.1
+accepted 1.2.3+build.5
+accepted 2027-01-02
+refused 1.2.3.4.5.6
+refused 1.2.3rc1
+refused 1.2.3-
+refused 1.2.3-.1
+refused 1..2
+refused 1.2.
+ROWS
+unset -f _version_number version_ok _ver_check _ver_body
+unset _want _v
+
 _summary "mirror-pair-parity-selftest"
