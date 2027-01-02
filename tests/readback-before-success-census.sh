@@ -241,7 +241,7 @@ _control() {
     # denominator does not move, because `bin/` holds no `-X PUT` site for this leg to anchor on.
     # Both measured. That is the ⚠ in this file's header stated where a maintainer reading only
     # the leg would otherwise conclude the `-X PUT` arm is guarded and could be deleted safely.
-    f="bin/kbcard"
+    f="bin/_kbc-reorder.sh"
     ln="$(_ctl_line "$f" '^[[:space:]]*resp="\$\(_kbc_write reorder .* kb_api PUT "/tasks/reorder\.json"')" || {
         echo "control: LEG 4's anchor (the reorder PUT in $f) no longer matches exactly one line — the control cannot assert a site it cannot address" >&2
         return 1

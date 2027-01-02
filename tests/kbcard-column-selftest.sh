@@ -200,7 +200,7 @@ echo "== reorder — rank cards WITHIN a column, reported from what the board RE
 #
 # ⛔ WHAT THE FIXTURES ARE EVIDENCE ABOUT. They are this repo's own statement of the route's
 # response shape, read at the kanban tag it shipped in. They measure the TOOL against that shape;
-# they measure NOTHING about the server. `bin/kbcard`'s reorder header owns which parts of that
+# they measure NOTHING about the server. The reorder section of `bin/_kbc-reorder.sh` owns which parts of that
 # shape are a claim about another repo and cannot be checked from here — read it there.
 _fresh_home
 # shellcheck disable=SC2086
@@ -819,7 +819,7 @@ echo "-- GATE 4 DECISION TABLE (card#10922 review round 3) — every DELETABLE b
 # ONLY that branch. Row 9 (`else`) has neither — a terminal fallback is not a branch a mutation
 # can remove and leave a DIFFERENT fallback behind, so it is listed for completeness, not tested.
 #
-# ⛔ THIS TABLE IS A HAND ENUMERATION of the `rel_verdict` jq pipeline in `bin/kbcard`'s
+# ⛔ THIS TABLE IS A HAND ENUMERATION of the `rel_verdict` jq pipeline in `bin/_kbc-reorder.sh`'s
 # `_kbc_reorder_gate_moved`, not something either file derives from the other. A branch added to that jq
 # expression makes NOTHING here fail — there is no population check tying this table's row count
 # to the pipeline's — so re-derive this table BY HAND, against the jq itself, whenever gate 4
