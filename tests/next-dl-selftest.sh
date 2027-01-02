@@ -854,6 +854,8 @@ only_cause() {
 kb_stub_route() {
     case "$1 $2" in
         "POST "*/dl-sequence/claim.json)
+            [[ -z "${NDL_CLAIM_SPY:-}" ]] || tr '\0' '\n' < "/proc/$$/cmdline" > "$NDL_CLAIM_SPY"
+            [[ -z "${NDL_CLAIM_SPY:-}" ]] || env >> "$NDL_CLAIM_SPY"
             [[ -z "${NDL_CLAIM_DROPS_TOKEN:-}" ]] || rm -f "$KB_STUB_TOKEN_FILE"
             if [[ -n "${NDL_CLAIM_CURLFAIL:-}" ]]; then printf '!curl %s' "$NDL_CLAIM_CURLFAIL"
             else printf '%s\n%s' "$NDL_CLAIM_HTTP" "$NDL_CLAIM_BODY"; fi ;;
@@ -1078,18 +1080,20 @@ eq "…and the body's visible text still arrives" "true|true" \
    "$(has 'blocked' "$_ndl_quoted")|$(has 'SSO gateway' "$_ndl_quoted")"
 unset -f _ndl_ctl_count _ndl_quoted_line
 unset _ndl_quoted
-# The token file can be gone when the refusal is printed, for instance while it is being replaced.
-# Nothing can then be masked, so the body is withheld.
+# The mask is the value that was sent, whatever the token file holds by the time the answer is shown.
 _ndl_tok_saved="$(cat "$KB_STUB_TOKEN_FILE")"
 NDL_CLAIM_DROPS_TOKEN=1 NDL_CLAIM_HTTP=500 NDL_CLAIM_BODY='{"request":{"Authorization":"Bearer stub-token"}}' \
     run_ndl --board dev
 eq "control: the claim went out with the token, whose file is gone now" "stub-token|gone" \
    "$(kb_stub_bearers "${CLAIM[@]}")|$([[ -e "$KB_STUB_TOKEN_FILE" ]] || echo gone)"
+eq "token file gone before the answer is shown → the token is masked, the body still quoted" "false|true" \
+   "$(has 'stub-token' "$err")|$(has '"Authorization":"Bearer ***"' "$err")"
+# With no token there is nothing to mask with, so no server text is shown.
+: > "$KB_STUB_TOKEN_FILE"
+NDL_CLAIM_HTTP=500 NDL_CLAIM_BODY='{"message":"server-words"}' run_ndl --board dev
+eq "empty token file → rc 1, the status, and NO server text" "1||true|false|true" \
+   "$rc|$out|$(has 'HTTP 500' "$err")|$(has 'server-words' "$err")|$(has 'withheld' "$err")"
 printf '%s\n' "$_ndl_tok_saved" > "$KB_STUB_TOKEN_FILE"
-eq "token file gone before the re-read → the body is WITHHELD rather than quoted unmasked" "true" \
-   "$(has 'withheld' "$err")"
-eq "token file gone before the re-read → and none of the body's own bytes are printed" "false" \
-   "$(has 'Authorization' "$err")"
 # A token path that is a folder: refused before any request, in every mode. The control shows that
 # a path which is not readable at all still mints from the local log here, so the empty stdout below
 # is the refusal and not a fixture without a log.
@@ -1111,6 +1115,29 @@ printf 'export KB_BOARD_ID=42\nexport KBCARD_TOKEN_FILE=/dev/stdin\n' > "$HOME/.
 run_ndl --board pipetok < <(printf 'piped-token\n')
 eq "token file /dev/stdin on a pipe → the claim carries its token" "0|piped-token" \
    "$rc|$(kb_stub_bearers "${CLAIM[@]}")"
+# A pipe gives its token once, so the answer has to be masked with the value that was sent.
+_ndl_echo='{"request":{"Authorization":"Bearer piped-token"},"msg":"blocked"}'
+_ndl_pipe_leg() {   # <label> [<next-dl argument>...]
+    local label="$1"; shift
+    run_ndl --board pipetok "$@" < <(printf 'piped-token\n')
+    eq "$label: rc 1, no number, the token is not shown, the rest of the body is" "1||false|true|true" \
+       "$rc|$out|$(has 'piped-token' "$err")|$(has 'Bearer ***' "$err")|$(has 'blocked' "$err")"
+}
+NDL_CLAIM_HTTP=500 NDL_CLAIM_BODY="$_ndl_echo" _ndl_pipe_leg "piped token, a claim answered 500 that echoes it"
+NDL_CLAIM_HTTP=200 NDL_CLAIM_BODY="$_ndl_echo" _ndl_pipe_leg "piped token, a claim answered 200 without a number"
+NDL_PEEK_HTTP=500 NDL_PEEK_BODY="$_ndl_echo" _ndl_pipe_leg "piped token, --peek answered 500" --peek
+# `tok` is exported here because a bash local inherits the export of an outer variable of its name.
+for _ndl_flag in -x -v -xv; do
+    kb_stub_reset; rc=0
+    tok=ambient NDL_CLAIM_SPY="$TMP/ndl-spy" NDL_CLAIM_HTTP=500 NDL_CLAIM_BODY="$_ndl_echo" \
+        bash "$_ndl_flag" "$NDL" --board pipetok >"$TMP/out" 2>"$TMP/err" < <(printf 'piped-token\n') || rc=$?
+    eq "piped token under bash $_ndl_flag: sent, and in neither stream" "1|piped-token|false|true" \
+       "$rc|$(kb_stub_bearers "${CLAIM[@]}")|$(has 'piped-token' "$(cat "$TMP/out" "$TMP/err")")|$(has 'Bearer ***' "$(cat "$TMP/err")")"
+    eq "…and not in the arguments or the environment of curl" "true|false" \
+       "$(has 'dl-sequence/claim.json' "$(cat "$TMP/ndl-spy")")|$(has 'piped-token' "$(grep -v '^NDL_CLAIM_BODY=' "$TMP/ndl-spy")")"
+done
+unset -f _ndl_pipe_leg
+unset _ndl_echo _ndl_flag
 rm -f "$HOME/.kanban-pipetok-board.env"
 printf '%s\n' "$_ndl_tok_saved" > "$KB_STUB_TOKEN_FILE"
 # ⭐ A CRLF OR TRAILING-SPACE TOKEN FILE (card#9777). The mask is a LITERAL match, and it used to

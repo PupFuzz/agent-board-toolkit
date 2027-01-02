@@ -319,20 +319,19 @@ dl_sequence_call() (
     # The bearer needs masking because a server's error page can echo the request's headers.
     # kb_mask_token states what it does not reach, such as a session id that the third party made
     # and shows outside an address; only the cut and the stderr-only channel limit that.
-    # The token is read again, by the same kb_token_file_read that fed the request, so that no
-    # variable holds it where a later edit could print it. A FAILED read withholds the excerpt,
-    # because the body may hold a token that cannot be masked. An empty token is not a failed read:
-    # none was sent, so there is none to mask.
+    # The mask is $tok, the value this call sent: a second read of the token file could differ, and a
+    # pipe gives its token only once. An EMPTY $tok withholds the excerpt: nothing could be masked.
     resp_excerpt() {
-        local tok _kbx
-        kb_token_file_read tok "$token_file" || {
-            printf '[withheld — this tool could not re-read its own token file to mask it out of this body]'
-            return 0
-        }
+        local _kbx sent=""
         kb_xtrace_off _kbx
         local body="${!1}"
+        [[ -z "$tok" ]] || sent=1
         kb_mask_token body "$tok" "$body"
         kb_xtrace_restore _kbx
+        [[ -n "$sent" ]] || {
+            printf '[withheld — the token file gave no token, so one could not be masked out of this body]'
+            return 0
+        }
         # The same chain as resp_detail in bin/promote-released-cards, which also says why the C1
         # bytes stay. tests/mirror-pair-parity-selftest.sh holds the two equal.
         body="$(printf '%s' "$body" | tr '\n\r\t' '   ' | tr -d '\000-\010\013\014\016-\037\177' | tr -s ' ')"
@@ -380,11 +379,14 @@ dl_sequence_call() (
     # because process substitution fails with native mingw64 curl.
     # xtrace is suspended until the split below: `resp=` and `body=` would trace a body that can echo
     # the token.
+    # `+x`: a local inherits the export of an outer variable of its name, and then reaches every child.
     local _ndx
+    local +x tok=""
     kb_xtrace_off _ndx
+    kb_token_file_read tok "$token_file" || tok=""
     resp="$(curl -sS -g -w $'\n%{http_code}' -X "$method" \
         -H @- -H "Accept: application/json" \
-        "$api/boards/$board/$path" 2>/dev/null <<<"$(kb_xtrace_off; kb_token_file_read tok "$token_file" || tok=""; kb_auth_header "$tok")")" || {
+        "$api/boards/$board/$path" 2>/dev/null <<<"$(kb_xtrace_off; kb_auth_header "$tok")")" || {
         kb_xtrace_restore _ndx
         # Not reported as "not deployed": nothing was learned about whether the route exists.
         unusable "could not be REACHED (curl transport failure — no HTTP status came back, so whether the route exists here is unknown)"

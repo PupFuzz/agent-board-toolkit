@@ -638,10 +638,10 @@ unset _rcu_prc _rcu_kbc _rcu_mut _row _got _want _expect KBC
 # chain its lib-sourcing callers — every stage write through `kb_stage_write` renders its refusal
 # with the lib's `kb_render_refusal`, a mirror of `resp_detail` pinned in § 8 below — so next-dl's
 # `resp_excerpt` is now the one lib-sourcing copy that could call the lib instead of carrying the
-# chain. It was NOT migrated in that card: its envelope, its cut and its withheld-on-an-unreadable-
+# chain. It was NOT migrated in that card: its envelope, its cut and its withheld-on-an-empty-
 # token-file outcome all differ by design, so the move is a change to what next-dl prints and is
 # its own change. Until it lands, this block is what holds that copy to the other two. (Its MASK
-# stage does call the lib — kb_mask_token, over kb_token_file_read's token — since card#9777's
+# stage does call the lib — kb_mask_token, over the token the call sent — since card#9777's
 # review round; what is mirrored here is the scrub chain alone.)
 #
 # WHAT IS COMPARED, and what is not: the DECISION about the body — which bytes survive the render
@@ -664,7 +664,7 @@ _adopt_fn "$PRC" resp_detail
 # passes a name.
 
 MP_TOKEN='parity-stub-token'
-token_file="$TMP/mp-token"; printf '%s' "$MP_TOKEN" > "$token_file"
+tok="$MP_TOKEN"
 API_ERR_FILE="$TMP/mp-detail"
 API_ERR_EXCERPT_MAX="$(sed -n 's/^API_ERR_EXCERPT_MAX=\([0-9][0-9]*\)$/\1/p' "$PRC")"
 TOKEN="$MP_TOKEN"
@@ -835,7 +835,7 @@ eq "control: unscrubbed, promote's copy LEAKS it too"           "true" \
    "$([[ "$(_mp_ctl "$(rd_naive)")" -gt 0 ]] && echo true || echo false)"
 eq "control: …while the shipped copy emits none"                "0" "$(_mp_ctl "$(_mp_detail "$_mp_esc")")"
 unset -f resp_excerpt resp_detail rx_naive rd_naive _mp_detail _mp_ctl _mp_c1
-unset RX_SRC RX_NAIVE RD_SRC RD_NAIVE _mp_needle MP_LABELS MP_BODIES MP_TOKEN _mp_esc _mp_c1_body token_file
+unset RX_SRC RX_NAIVE RD_SRC RD_NAIVE _mp_needle MP_LABELS MP_BODIES MP_TOKEN _mp_esc _mp_c1_body tok
 
 # ═══════════ 8 — the REFUSAL render: promote's resp_detail ↔ the lib's kb_render_refusal ═══════════
 #
