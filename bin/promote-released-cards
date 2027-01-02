@@ -76,6 +76,15 @@
 #   original it quotes, and a change reverted within the range ships nothing. It asks GitHub, so a
 #   range-derived run needs $GITHUB_TOKEN (or $GH_TOKEN) with `pull-requests: read`, and refuses (rc 2)
 #   when GitHub does not answer or the sibling is missing. An explicit --dls/--cards run needs neither.
+#
+#   ⛔ A FORK'S PULL REQUEST GIVES NO CARD. Its author writes the title, so a DL number in it, or a
+#   card's `pr_url` naming it, would let an outsider choose a card. A commit whose merged pull request
+#   came from another repository, or from a head repository GitHub no longer names, ships nothing:
+#   neither its DL tokens nor its number. Each such pull request is named on one `⊘` line and counted
+#   as `fork-prs-withheld`. If it finished a card, move that card by hand or pass it with `--cards`. A
+#   commit with no pull request (a direct push) is not affected.
+#   It is not a withheld CARD: if the rest of the release promotes none, the last of the STATES below
+#   decides the exit code as if the fork's commits were not there.
 #   - Card ids come from `--cards` only. They are never derived from commit subjects, because a
 #     `card#NNNN` there is often only a mention ("supersedes card#1234"), and an id match needs
 #     nothing else on the card to agree before it moves.
@@ -179,10 +188,11 @@
 #        · `commits-uncredited`: the subject ends `(#N)` but GitHub records the commit as no pull
 #          request's merge commit (a cherry-pick, a rebased copy, a direct push), and #N's own merge
 #          is not in the range. It is matched to no card by that number and is named on stderr;
+#        · `fork-prs-withheld`: pull requests from a fork, which give no card (above);
 #        · a stage-guarded skip, a no-card, other-repo, pr-unqualified or pr-diverged ref, and a
 #          refused move beside a promoted card (rung 1).
-#      The first three segments appear only when their count is above 0. The two `commits-` segments
-#      also appear on the `nothing to do` line.
+#      The first four segments appear only when their count is above 0. The two `commits-` segments
+#      and `fork-prs-withheld` also appear on the `nothing to do` line.
 #   1  A KNOWN failure, by either of two routes:
 #        · a measured un-applied move (`move NOT APPLIED`) — UNCONDITIONAL, whatever else moved;
 #        · a refused or never-completed move (`move failed (left in place)` / `move NOT CONFIRMED`,
@@ -804,16 +814,17 @@ else
   # THE SHIPPED SET IS ASKED FOR, NEVER PARSED HERE: `release-pr-body --classify-commits` is the one
   # implementation of which pull request a commit is and whether it ships; commit_rows' header in that
   # file is its contract. A PR number is read ONLY from a row's <shipped pr> and a DL token ONLY from its
-  # <shipped text>, both empty when a commit ships nothing. A subject's `(#N)` ending is read only to
+  # <shipped text>, both empty when a commit ships nothing. --withhold-forks is asked as a flag, not read
+  # off the answer, so an older sibling that cannot tell a fork's commit refuses it. A subject's `(#N)` ending is read only to
   # NAME a commit that is no pull request, never to match.
   # ⛔ A MISSING OR FAILING SIBLING IS FATAL (rc 2). Falling back to reading subjects would promote
   # reverted cards.
   NO_REPO_HINT=""
   if [ -z "$PR_REPO" ]; then NO_REPO_HINT=". If it had no repo to ask GitHub about: pass --source <owner/repo>, or set GITHUB_REPOSITORY=<owner>/<repo>"; fi
   ROWS_RC=0
-  ROWS="$(env ${PR_REPO:+"GITHUB_REPOSITORY=$PR_REPO"} "$RPB" --classify-commits --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
-  [ "$ROWS_RC" -eq 0 ] || die "$RPB --classify-commits exited $ROWS_RC over $RANGE (its reason is above) — refusing to promote from a range nothing classified. A release-pr-body older than this mover has no --classify-commits (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER${NO_REPO_HINT}"
-  SHIPPED_TEXT=""; PR_NUMS=""; UNMEASURED_N=0; UNCREDITED=""; UNCREDITED_N=0
+  ROWS="$(env ${PR_REPO:+"GITHUB_REPOSITORY=$PR_REPO"} "$RPB" --classify-commits --withhold-forks --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
+  [ "$ROWS_RC" -eq 0 ] || die "$RPB --classify-commits exited $ROWS_RC over $RANGE (its reason is above) — refusing to promote from a range nothing classified. A release-pr-body older than this mover has no --classify-commits or no --withhold-forks (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER${NO_REPO_HINT}"
+  SHIPPED_TEXT=""; PR_NUMS=""; UNMEASURED_N=0; UNCREDITED=""; UNCREDITED_N=0; FORK_PRS=" "; FORK_N=0
   while IFS=$'\x1f' read -r rc_class rc_sha rc_pr rc_rel rc_text; do
     [ -n "$rc_sha" ] || continue
     if [ -n "$rc_text" ]; then SHIPPED_TEXT="$SHIPPED_TEXT$rc_text"$'\n'; fi
@@ -822,6 +833,10 @@ else
       UNCREDITED="$UNCREDITED$rc_sha $(numlist <<<"${BASH_REMATCH[1]}")"$'\n'
     fi
     case "$rc_class" in
+      fork)
+        case "$FORK_PRS" in *" $rc_rel "*) continue ;; esac
+        FORK_PRS="$FORK_PRS$rc_rel "; FORK_N=$((FORK_N + 1))
+        echo "  ⊘ pull request #$rc_rel: from another repository (a fork), or from one GitHub no longer names — no card is promoted from it. If it finished a card, move that card by hand or pass it with --cards" >&2 ;;
       reverted|revert-reverted)
         echo "  ⊘ $(git rev-parse --short "$rc_sha"): reverted in this range by $(git rev-parse --short "$rc_rel") — it ships nothing, so no PR or DL it names is promoted from it" >&2 ;;
       unmeasured)
@@ -843,12 +858,14 @@ else
     echo "  ⚠ $(git rev-parse --short "$rc_sha"): subject ends (#$rc_pr) but GitHub records it as no pull request's merge commit (cherry-pick, rebased copy or direct push) — no card promoted from it by that number; if #$rc_pr shipped here, promote it with --cards" >&2
   done <<< "$UNCREDITED"
 fi
-# Both counts are printed wherever the run ends, because the run still exits 0: a gate that must catch
-# an unmeasured or uncredited commit reads the count, not the rc.
+# These counts are printed wherever the run ends, because the run still exits 0: a gate that must catch
+# an unmeasured or uncredited commit, or a fork's pull request, reads the count, not the rc.
 unm_txt=""
 if [ "${UNMEASURED_N:-0}" -gt 0 ]; then unm_txt="$UNMEASURED_N commits-unmeasured, "; fi
 unc_txt=""
 if [ "${UNCREDITED_N:-0}" -gt 0 ]; then unc_txt="$UNCREDITED_N commits-uncredited, "; fi
+fork_txt=""
+if [ "${FORK_N:-0}" -gt 0 ]; then fork_txt="$FORK_N fork-prs-withheld, "; fi
 # The "nothing to do" exit is below, after the token's role check, so a run with no shipped refs still
 # makes that read.
 jarr() { printf '%s' "$1" | jq -R . | jq -s 'map(select(. != ""))'; }
@@ -1205,7 +1222,7 @@ token_role_check() {
 token_role_check
 # AFTER the role check on purpose: `--dls none --dry-run` is how an operator verifies a re-issued token,
 # so an empty run must still make that read. It is before the board read, so it reads nothing else.
-[ -n "$DL_NUMS$PR_NUMS$CARD_IDS" ] || { echo "promote-released-cards: no shipped refs in range — nothing to do${unm_txt:+ (${unm_txt%, }: release-pr-body could not classify them; see NOT MEASURED above)}${unc_txt:+ (${unc_txt%, }: each ends in a pull request number that is not its own, and is named above)}."; exit 0; }
+[ -n "$DL_NUMS$PR_NUMS$CARD_IDS" ] || { echo "promote-released-cards: no shipped refs in range — nothing to do${unm_txt:+ (${unm_txt%, }: release-pr-body could not classify them; see NOT MEASURED above)}${unc_txt:+ (${unc_txt%, }: each ends in a pull request number that is not its own, and is named above)}${fork_txt:+ (${fork_txt%, }: each is named above)}."; exit 0; }
 
 CARDS="$(fetch_whole_board)"
 
@@ -1670,7 +1687,7 @@ if [ "$unverified" -gt 0 ]; then unv_txt="$unverified UNVERIFIED, "; fi
 if [ "$program_held" -gt 0 ]; then prog_txt="$program_held program-withheld, "; fi
 part_txt=""
 if [ "$partial_held" -gt 0 ]; then part_txt="$partial_held partial-held, "; fi
-echo "promote-released-cards: $moved moved, $skipped already-released, ${SHIPPED_STAGES:+$guarded stage-guarded, }$([ "$REQUIRE_COMPLETE" = 1 ] && printf '%s completeness-refused, ' "$incomplete")$prog_txt$part_txt$unm_txt$unc_txt$qual_txt$unqual_txt$div_txt$nmiss no-card, $na_txt$unv_txt$failed failed$([ "$DRY" = 1 ] && printf ' (dry-run)')."
+echo "promote-released-cards: $moved moved, $skipped already-released, ${SHIPPED_STAGES:+$guarded stage-guarded, }$([ "$REQUIRE_COMPLETE" = 1 ] && printf '%s completeness-refused, ' "$incomplete")$prog_txt$part_txt$unm_txt$unc_txt$fork_txt$qual_txt$unqual_txt$div_txt$nmiss no-card, $na_txt$unv_txt$failed failed$([ "$DRY" = 1 ] && printf ' (dry-run)')."
 # The run-level state lines below go to stderr, never into the summary line.
 # The program withhold has no OFF state, so its line prints only when a card was withheld. The
 # stage-guard line prints on every run, because an unguarded promote would otherwise read as a clean one.
