@@ -166,10 +166,10 @@ is_rc 'board read failed (fetch rc=1)' && bad "a hardcoded rc must not satisfy t
 #   bin/kbcard             archive twin  rc 1,2,3,4  — `|| true`, NO arm and no claim
 #   bin/kbcard             owner-migrate rc 1,2,3,4  (`list`'s wording; driven for rc 1 and 4 by
 #                                        tests/kbcard-failed-read-selftest.sh)
-#   bin/kbcard             twin check    rc 1,2,3,4  (driven for rc 1 and 4 by the same file, and
+#   bin/_kbc-text-rules.sh twin check    rc 1,2,3,4  (driven for rc 1 and 4 by the same file, and
 #                                        by tests/kbcard-twin-selftest.sh, which drives a page-1
 #                                        HTTP 500 to it on both boards it reads)
-#   bin/kbcard             field census  rc 1,2,3,4  (measured by
+#   bin/_kbc-field.sh      field census  rc 1,2,3,4  (measured by
 #                                        tests/kbcard-field-selftest.sh, which drives all
 #                                        four rcs through the census and asserts rc 1 on
 #                                        each, against a complete-read positive control)
@@ -202,8 +202,8 @@ REGISTRY=$'bin/kbcard\tmany\tkbcard: $1 did not return a complete card list${3:+
 bin/kbcard\ttail\t_kbc_board_cards "board $KB_BOARD_ID" "")" || exit 1
 bin/kbcard\ttail\t_kbc_board_cards "board $KB_BOARD_ID" "")" || return 1
 bin/kbcard\ttail\t_kbc_board_cards "board $KB_BOARD_ID" " — refusing to present a partial match set as a whole one" "$query"
-bin/kbcard\ttail\t_kbc_board_cards "board $KB_BOARD_ID" " — refusing to act on a truncated denominator"
-bin/kbcard\ttail\t_kbc_board_cards "create-card: board $label" ", so the twin check cannot say the title is new. Nothing was sent."
+bin/_kbc-field.sh\ttail\t_kbc_board_cards "board $KB_BOARD_ID" " — refusing to act on a truncated denominator"
+bin/_kbc-text-rules.sh\ttail\t_kbc_board_cards "create-card: board $label" ", so the twin check cannot say the title is new. Nothing was sent."
 bin/board-snapshot\tmany\tboard_unread "$label" "board read failed — fetch rc=$rc"
 bin/board-snapshot\tmany\t• ${label}: card list INCOMPLETE (fetch rc=$rc) — the in-flight count below is a FLOOR, not a total
 bin/board-snapshot\tmany\t⚠ ${label}: card list INCOMPLETE (fetch rc=$rc) — untriaged cards may be MISSING from the list below
@@ -217,10 +217,10 @@ bin/board-card-start\tmany\tboard $board did not return a complete card list (fe
 # The consumer FILES the registry accounts for. A file carrying an invocation but no arm
 # (kbcard's archive twin check swallows every rc with `|| true` and claims nothing) is
 # still a disposition and must be listed, or the denominator leg below cannot close.
-REGISTERED_FILES=$'bin/board-card-start\nbin/board-snapshot\nbin/board-stats\nbin/dl-a0-backfill-triaged\nbin/kbcard\nbin/next-dl'
+REGISTERED_FILES=$'bin/_kbc-field.sh\nbin/_kbc-text-rules.sh\nbin/board-card-start\nbin/board-snapshot\nbin/board-stats\nbin/dl-a0-backfill-triaged\nbin/kbcard\nbin/next-dl'
 # Invocations per consumer file — so a NEW call added inside an already-registered bin
 # (the way kbcard grew its second one) cannot slip in behind a satisfied file set.
-REGISTERED_CALLS=$'bin/board-card-start\t1\nbin/board-snapshot\t1\nbin/board-stats\t1\nbin/dl-a0-backfill-triaged\t1\nbin/kbcard\t7\nbin/next-dl\t1'
+REGISTERED_CALLS=$'bin/_kbc-field.sh\t1\nbin/_kbc-text-rules.sh\t1\nbin/board-card-start\t1\nbin/board-snapshot\t1\nbin/board-stats\t1\nbin/dl-a0-backfill-triaged\t1\nbin/kbcard\t5\nbin/next-dl\t1'
 # EMITTING lines the derivation finds in an arm window that are NOT paginator arms, each
 # ruled on here rather than filtered out by a cleverer predicate — the exemption is the
 # ruling, and a new one cannot appear without reding this file first. Tab-separated

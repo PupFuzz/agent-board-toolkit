@@ -916,7 +916,8 @@ GUARDED_NOT_DRIVEN=(--board            # the global pre-verb flag; driven empty 
                     --content-file --description-file --name-file --block-reason-file
                     --field --from --to --relation --key --label
                     --not-duplicate-of)  # driven empty in kbcard-twin-selftest.sh
-expect_value_flags "$BIN" "${DRIVEN_HERE[@]}" "${GUARDED_NOT_DRIVEN[@]}"
+_mktmp_scratch; _kbc_whole "$BIN" > "$TMP/kbcard"
+expect_value_flags "$TMP/kbcard" "${DRIVEN_HERE[@]}" "${GUARDED_NOT_DRIVEN[@]}"
 for f in "${DRIVEN_HERE[@]}"; do
     [[ "$f" != --task ]] || continue   # driven on its own, below
     rc=0; err="$(cmd_patch --task 99 "$f" "" 2>&1 >/dev/null)" || rc=$?

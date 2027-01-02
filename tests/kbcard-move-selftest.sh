@@ -381,8 +381,8 @@ for _rr in transport 503; do
 done
 
 # --- a lib older than this kbcard: refused before the move, never after it -----------------------
-_pstale="$TMP/stale-partial"; mkdir -p "$_pstale"
-cp "$(readlink -f "$BIN")" "$_pstale/"; sed '/^KB_PARTIAL_TAG=/d' "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" > "$_pstale/_kb-board-lib.sh"
+_pstale="$TMP/stale-partial"; _cp_bin "$BIN" "$_pstale"
+sed '/^KB_PARTIAL_TAG=/d' "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" > "$_pstale/_kb-board-lib.sh"
 eq "witness: the stale lib really lacks the constant"  "0" "$(command grep -c '^KB_PARTIAL_TAG=' "$_pstale/_kb-board-lib.sh")"
 printf '{"id":606,"workflow_stage_id":49,"tags":["fr"]}' > "$KB_PCARD"
 kb_stub_reset; rc=0; "$_pstale/kbcard" move --task 606 --column shipped_to_dev --partial "$REASON" >/dev/null 2>"$TMP/e" || rc=$?

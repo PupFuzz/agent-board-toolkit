@@ -246,6 +246,9 @@ DISPOSITIONED=(
 # population and named, because a silent remainder means the loop stopped rather than finished.
 UNDRIVEN=(
   "bin/_kb-board-lib.sh|A sourced library, not a tool: it has no argv surface (executing it is rc 126) and every byte it writes is written on behalf of a caller that is itself in this population."
+  "bin/_kbc-field.sh|A part of bin/kbcard, not a tool: it has no argv surface and writes only as kbcard, which is itself in this population."
+  "bin/_kbc-reorder.sh|A part of bin/kbcard, not a tool: it has no argv surface and writes only as kbcard, which is itself in this population."
+  "bin/_kbc-text-rules.sh|A part of bin/kbcard, not a tool: it has no argv surface and writes only as kbcard, which is itself in this population."
   "bin/_shellcheck-pinned|It writes NOTHING to its own stdout on any path it controls — measured, not read: its five \`printf\`/\`echo\` sites are a \`die\` to stderr, a capture into a variable, a fetch notice to stderr, a pipe into \`sha256sum\`, and the banner to stderr. Every stdout byte a caller sees belongs to the analyser it \`exec\`s, so a measurement here would be of shellcheck, not of this file. And there is no network-free driver for even that: reaching the \`exec\` needs the PINNED analyser already present, otherwise it DOWNLOADS (\$SHELLCHECK_PIN_FILE=/nonexistent → rc 9, 0 B stdout; /dev/null → rc 9, 0 B) — which this gate scores UNREACHED and reds, correctly. A driver that only reaches its condition on a box with a warm cache is defect 1 in the header."
   "hooks/agent-dispatch-card-start|A Claude Code hook: input is JSON on stdin, not argv, and a well-formed input calls \`kbcard move\` against a LIVE BOARD. Deliberately not executed here."
   "hooks/post-checkout|A git hook: input is git's three positional args, and the only non-trivial path shells out to board-card-start against a live board. It writes nothing to stdout on any path."

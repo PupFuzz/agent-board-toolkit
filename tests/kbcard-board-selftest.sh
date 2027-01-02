@@ -775,8 +775,7 @@ mbc "${MB_ARGS[@]}"
 eq "M21b a target env declaring NO token file (no tier supplies one) → rc 0, the move POSTed with the source's token" \
    "0|1|false|stub-token|0" \
    "$rc|$(kb_stub_count POST '/move-board.json')|$(has 'no token file is declared' "$err")|$(kb_stub_bearers POST '/move-board.json')|$(grep -c 'tgt-token' "$KB_STUB_AUTH_LOG")"
-mkdir -p "$TMP/mut-mb-undecl"
-cp "$(readlink -f "$BIN")" "$TMP/mut-mb-undecl/kbcard"
+_cp_bin "$BIN" "$TMP/mut-mb-undecl"
 sed 's/2>\/dev\/null)" || KB_TOKEN_FILE=""$/2>\/dev\/null)" || return 7/' \
     "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" > "$TMP/mut-mb-undecl/_kb-board-lib.sh"
 cmp -s "$TMP/mut-mb-undecl/_kb-board-lib.sh" "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" \
