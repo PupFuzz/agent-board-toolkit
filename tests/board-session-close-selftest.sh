@@ -582,7 +582,7 @@ H="$TMP/hooks"; mkdir -p "$H"
 for tkdir in "$H/toolkit" "$H/toolkit-other"; do
     mkdir -p "$tkdir/hooks" "$tkdir/bin"
     for hk in post-checkout pre-push; do
-        printf '#!/bin/sh\ncommand -v board-card-start >/dev/null && board-card-start\n' > "$tkdir/hooks/$hk"
+        printf '#!/bin/sh\n# agent-board-toolkit %s hook.\ncommand -v board-card-start >/dev/null && board-card-start\n' "$hk" > "$tkdir/hooks/$hk"
         chmod +x "$tkdir/hooks/$hk"
     done
     printf '#!/bin/sh\nexit 0\n' > "$tkdir/bin/board-card-start"; chmod +x "$tkdir/bin/board-card-start"
@@ -1084,6 +1084,13 @@ eq "own committed hook: tells the operator to resolve it and re-run" "true" \
    "$(saw "resolve that, then re-run it")"
 # …and NEVER suggests an ln -s here: on this case it would destroy the operator's own hook.
 eq "own committed hook: no ln -s suggestion (it would destroy that hook)" "false" "$(saw "ln -s")"
+
+# The same hook as a LINK to the repo's own script.
+mkdir -p "$r/scripts"; mv "$r/.git/hooks/post-checkout" "$r/scripts/post-checkout"
+ln -s "$r/scripts/post-checkout" "$r/.git/hooks/post-checkout"
+report "$r"
+eq "own linked hook: reported, with the installer's refusal and no command that would replace it" "1|true|false|false" \
+   "$RN|$(saw "refusing to replace a linked hook that is not the toolkit's")|$(saw "fix: install-board-hooks")|$(saw "ln -s")"
 
 # An UNWRITABLE dispatch dir — the second instance of the same class.
 r="$H/unwritable"; mkrepo "$r"; wire "$r/.git/hooks" "$TK"; rm -f "$r/.git/hooks/post-checkout"
