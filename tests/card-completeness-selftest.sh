@@ -78,11 +78,17 @@ chmod +x "$TMP/bin/jq"
 export PATH="$TMP/bin:$PATH"
 export TMP_STDIN_LOG="$TMP/stdin.log"
 
+# from_here <json> — PR objects with the repositories GitHub gives each: this one as the base, and as
+# the head too unless the case names a head repository of its own. Anything else is left as it is.
+from_here() {
+  jq -c 'if type == "array" then map(.base.repo.id = 1 | if .head | has("repo") then . else .head.repo.id = 1 end) else . end' \
+    <<<"$1" 2>/dev/null || printf '%s' "$1"
+}
 # page <n> <json-array-or-status:NNN> — install one page of the open-PR read.
 page() {
   case "$2" in
     status:*) printf '%s' "${2#status:}" > "$FIX/page$1.code"; printf '{"message":"nope"}' > "$FIX/page$1.body" ;;
-    *)        printf '200' > "$FIX/page$1.code"; printf '%s' "$2" > "$FIX/page$1.body" ;;
+    *)        printf '200' > "$FIX/page$1.code"; from_here "$2" > "$FIX/page$1.body" ;;
   esac
 }
 # prs <json-array> — page 1 is the given set, page 2 is empty (so the explicit `page=N` walk
@@ -103,7 +109,7 @@ window() {
 cpr() {
   case "$2" in
     status:*) printf '%s' "${2#status:}" > "$FIX/ghc.$1.page1.code"; printf '{"message":"nope"}' > "$FIX/ghc.$1.page1.body" ;;
-    *)        printf '200' > "$FIX/ghc.$1.page1.code"; printf '%s' "$2" > "$FIX/ghc.$1.page1.body" ;;
+    *)        printf '200' > "$FIX/ghc.$1.page1.code"; from_here "$2" > "$FIX/ghc.$1.page1.body" ;;
   esac
 }
 # merged_pr <number> <merge-sha> <branch> [title] — one MERGED PR object, as the lookup returns it.
@@ -402,6 +408,37 @@ cpr c0ffee0 '[{"number":990,"state":"open","merged_at":null,"merge_commit_sha":"
 run --cards 9451
 eq "a PR that only CONTAINS the commit does not block" "COMPLETE" "$(verdict 9451)"
 eq "  … exit 0"                                "0"     "$rc"
+
+echo "== 13b. A PR FROM ANOTHER REPOSITORY counts for no card, open or merged, and is named =="
+# RED when: the head repository is not read, a missing one reads as ours, a merged fork's PR still
+# counts, or the line that names the PR goes.
+fork_pr='{"number":66,"head":{"ref":"card-9451-x","repo":{"id":2}},"title":"SENTINEL-TITLE"}'
+gone_pr='{"number":67,"head":{"ref":"card-9451-x","repo":null},"title":"SENTINEL-TITLE"}'
+own_pr='{"number":68,"head":{"ref":"card-9451-x","repo":{"id":1}},"title":"t"}'
+not_counted() {  # <label> <pr number>
+  eq "$1: COMPLETE, exit 0"                    "COMPLETE|0" "$(verdict 9451)|$rc"
+  eq "  … and ONE line names it, without its author's text" "1|true|false" \
+     "$(grep -c . <<<"$err")|$(has "PR(s) #$2 come from another repository" "$err")|$(has SENTINEL "$err$out")"
+}
+prs "[$fork_pr]"; run --cards 9451; not_counted "an open PR from a fork" 66
+prs "[$gone_pr]"; run --cards 9451; not_counted "an open PR whose head repository is gone" 67
+prs '[{"number":69,"head":{"ref":"patch-1","repo":{"id":2}},"title":"card#9451 SENTINEL"}]'
+run --cards 9451; not_counted "a fork's PR that names the card in its title only" 69
+prs "[$own_pr]"; run --cards 9451
+eq "our own open PR blocks as before, and no line speaks of a fork" "INCOMPLETE|5|" "$(verdict 9451)|$rc|$err"
+prs "[$fork_pr,$own_pr]"; run --cards 9451
+eq "a fork's PR beside ours: ours alone blocks" "#68 card-9451-x (open)" "$(detail 9451)"
+merged_from() { jq -c --argjson r "$1" '.head.repo = $r' <<<"$(merged_pr 70 c0ffee0 card-9451-x SENTINEL)"; }
+prs '[]'; window 1 c0ffee0; cpr c0ffee0 "[$(merged_from '{"id":2}')]"
+run --cards 9451; not_counted "a fork's MERGED PR, not in the release head" 70
+cpr c0ffee0 "[$(merged_from null)]"
+run --cards 9451; not_counted "the same with its head repository gone" 70
+cpr c0ffee0 "[$(merged_from '{"id":1}')]"; run --cards 9451
+eq "our own merged PR blocks as before"        "INCOMPLETE|5" "$(verdict 9451)|$rc"
+prs "[$fork_pr]"; page 1 status:502; run --cards 9451
+eq "a failed read is UNMEASURED, never COMPLETE" "UNMEASURED|6" "$(verdict 9451)|$rc"
+prs "[$fork_pr]"; : > "$CALL_LOG"; run --cards 9451
+eq "telling a fork costs no request: the open PRs and the compare" "2" "$(grep -c . "$CALL_LOG")"
 
 echo "== 14. THE WINDOW READ is complete, paged, bounded, or UNMEASURED =="
 # RED when: the compare's commit list is trusted without its own `ahead_by` (a truncated window
