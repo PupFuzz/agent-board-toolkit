@@ -510,7 +510,7 @@ _fold_census() {
 #   * bin/kbcard x1 — the words `spelled lower-case` in the pr_number/pr_url refusal for a
 #     `.../PULL/<N>` URL (`pull-case`). It tells the operator the segment must be lower-case, which
 #     is what KB_JQ_PR_URL_REF reads; nothing is folded;
-#   * bin/kbcard x1 — `${w,,}` in `_kbc_derived_tags`' stderr note, which names the rule-file
+#   * bin/_kbc-text-rules.sh x1 — `${w,,}` in `_kbc_derived_tags`' stderr note, which names the rule-file
 #     leading word that matched (`operator`) in lower case for the reader. It folds a word
 #     from the rule file for display, not a source, so it is declared rather than reworded;
 #   * bin/_kbc-stale-blocker.py x1 — `answered lower down` in the module docstring.
