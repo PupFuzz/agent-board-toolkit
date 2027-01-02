@@ -682,6 +682,11 @@ if command -v git >/dev/null 2>&1; then
     grep -q "no usable kanban api_base" <<< "$_out" \
         && ok "declared token: stops at the NEXT gate, naming it" \
         || bad "declared token: did not reach the api_base gate: $_out"
+    rm -f "$_home/board.token"; mkdir "$_home/board.token"
+    _bcs_run
+    eq "token path is a folder: exits 0 and names it" "0|true" \
+        "$_rc|$(has "kanban token file not readable: $_home/board.token" "$_out")"
+    rmdir "$_home/board.token"; : > "$_home/board.token"
 
     # ── a userinfo-bearing api_base never reaches the DURABLE log (card#7500) ────────────
     # `https://user:password@host/api/v3` is a SUPPORTED api_base — kb_require_https_host

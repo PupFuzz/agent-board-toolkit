@@ -137,8 +137,9 @@
 #
 # Exit non-zero on a config/usage error, when a required fetch from origin fails, when an explicit
 # --base/--head names no commit in this repo, when GitHub does not answer which pull request a
-# commit is, when the resolved version is not a version number, when the review verifier does not
-# complete, or when the body would leave a code span open before a heading. An empty range
+# commit is, when the config is not one JSON object, holds a value of the wrong type or a token
+# pattern `grep -E` cannot use, when the resolved version is not a version number, when the review
+# verifier does not complete, or when the body would leave a code span open before a heading. An empty range
 # yields an empty (but valid) bundled section, not a failure — and neither is a
 # range that matches neither token spelling: that omits the optional manifest
 # footers, and still exits 0. It is no longer SILENT, though: over a NON-EMPTY
@@ -745,8 +746,39 @@ if [ "$CLASSIFY_ONLY" = 1 ]; then
 fi
 
 [ -f "$CONFIG" ] || die "no $CONFIG in this repo (per-project config — see the kanban-board copy for the shape)"
-cfg() { jq -re "$1" "$CONFIG" 2>/dev/null; }
-cfg_opt() { jq -r "$1 // empty" "$CONFIG" 2>/dev/null; }
+# Every key read below is checked here, once, so a mistake in the file ends the run with a message and
+# not with jq's exit status, a missing section or a list read as text. `-s` because jq reads an empty
+# file, and a file of several objects, without an error. In a text key `false` counts as not set.
+CONFIG_FAULTS="$(jq -rs '
+  def text($k): (.[$k] // "" | type) | select(. != "string") | "\($k) must be a string, not \(.)";
+  if length != 1 or (.[0] | type) != "object" then "it must hold exactly one JSON object"
+  else .[0] | [
+    text("main_branch", "dev_branch", "version_file", "version_regex", "version_extract_cmd",
+         "tag_format", "ref_token_regex", "card_token_regex"),
+    (.artifacts | select(. != null and (type != "array" or any(.[]; type != "string")))
+      | "artifacts must be a list of strings"),
+    (.promote | select(. != null and type != "object") | "promote must be an object"),
+    (.promote | objects | .board_id // 0 | select(type != "number" and type != "string")
+      | "promote.board_id must be a number")
+  ] | join("; ") end' "$CONFIG")" \
+  || die "cannot use $CONFIG: it is not valid JSON, or cannot be read (jq's reason is above)"
+[ -z "$CONFIG_FAULTS" ] || die "cannot use $CONFIG: $CONFIG_FAULTS"
+cfg_opt() { jq -r "$1 // empty" "$CONFIG"; }
+
+# require_usable_pattern <key> <value>: die when a declared token pattern can find nothing because it is
+# broken. The greps that use it run under `|| true`, since no match is a valid answer, and would read a
+# broken pattern as no match too. promote-released-cards and release-artifacts-check have the same rule;
+# tests/mirror-pair-parity-selftest.sh compares the three.
+require_usable_pattern() {
+  [ -n "$2" ] || return 0
+  local err rc=0
+  case "$2" in
+    *[!$' \t\n\r\v\f']*) ;;
+    *) die "$1 in $CONFIG is only whitespace, so it can find no reference" ;;
+  esac
+  err="$(grep -oiE "$2" </dev/null 2>&1)" || rc=$?
+  [ "$rc" -le 1 ] || die "$1 in $CONFIG is '$2', which grep -E cannot use (${err%%$'\n'*})"
+}
 
 MAIN_BRANCH="$(cfg_opt '.main_branch')"; MAIN_BRANCH="${MAIN_BRANCH:-main}"
 DEV_BRANCH="$(cfg_opt '.dev_branch')";  DEV_BRANCH="${DEV_BRANCH:-dev}"
@@ -755,6 +787,8 @@ VERSION_REGEX="$(cfg_opt '.version_regex')"
 VERSION_EXTRACT_CMD="$(cfg_opt '.version_extract_cmd')"  # optional; see the version block below
 REF_TOKEN_REGEX="$(cfg_opt '.ref_token_regex')"    # e.g. "DL-[0-9]+"; optional — numeric part is a DL number
 CARD_TOKEN_REGEX="$(cfg_opt '.card_token_regex')"  # e.g. "card#[0-9]+"; optional — numeric part is a CARD ID
+require_usable_pattern ref_token_regex "$REF_TOKEN_REGEX"
+require_usable_pattern card_token_regex "$CARD_TOKEN_REGEX"
 # How a version maps to its git tag name, with {{version}} as the placeholder
 # (symmetric with the `artifacts` template expansion below). Drives the baseline's
 # release-tag match and own-tag exclude AND the body's display header, so a non-v
@@ -1659,7 +1693,9 @@ card_coverage_report() {
     return 0
   fi
   local dl_manifest card_manifest
-  dl_manifest="$(emit_manifest | paste -sd, -)"
+  # One per line: an anchored `ref_token_regex` finds only one token in a line of several, and the
+  # promoter refuses an item its pattern does not find.
+  dl_manifest="$(emit_manifest)"
   card_manifest="$(emit_card_ids | paste -sd, -)"
   if [ -z "$dl_manifest" ] && [ -z "$card_manifest" ]; then
     # Named with the range's commit COUNT, and pointing at the correlation-gap lines when there

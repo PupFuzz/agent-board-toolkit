@@ -416,7 +416,7 @@ mutant_src="$(_fn_src "$PRC" resp_detail)"
 mutant_src="${mutant_src/resp_detail() \{/resp_detail_mutant() \{}"
 # swap the two statements: bound the body first, then try to mask it.
 mutant_src="$(printf '%s\n' "$mutant_src" | sed \
-  -e 's|^ *body="${body//"\$TOKEN"/\*\*\*}"$|  __MASK__|' \
+  -e 's|^ *body="${body//"\$r"/\*\*\*}"$|  __MASK__|' \
   -e 's|^      "\$status" "${body:0:\$API_ERR_EXCERPT_MAX}" "\$API_ERR_EXCERPT_MAX"$|      "$status" "$(printf %s "${body:0:$API_ERR_EXCERPT_MAX}" \| sed "s/\$TOKEN/***/g")" "$API_ERR_EXCERPT_MAX"|')"
 mutant_src="${mutant_src/__MASK__/:}"
 eval "$mutant_src"

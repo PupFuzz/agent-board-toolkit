@@ -308,6 +308,11 @@ eq "arm: env file missing → …and says the board was NOT read"    "true" "$(h
 out="$(unread "$envBadTok")"
 eq "arm: token unreadable → the untriaged channel names it"      "true" "$(has 'token file unreadable' "$out")"
 eq "arm: token unreadable → …and says the board was NOT read"    "true" "$(has 'NOT read' "$out")"
+tokdir="$(mktemp -d)"; envDirTok="$(mktemp)"
+printf 'export KB_BOARD_ID=88\nexport KBCARD_TOKEN_FILE=%s\n' "$tokdir" > "$envDirTok"
+out="$(unread "$envDirTok")"
+eq "arm: the token path is a folder → named as unreadable"       "true" "$(has "token file unreadable: $tokdir" "$out")"
+rmdir "$tokdir"; rm -f "$envDirTok"
 
 # card#7245: a board that DECLARES no token file used to fall through to ~/.kanban-dev-token —
 # a credential nobody chose for it and every other board shared. It is now its own arm. The

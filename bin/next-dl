@@ -123,6 +123,7 @@
 #       One owner, no restatement (card#7245). The one qualifier that IS local, because it
 #       is a fact about this caller and not about the contract: kb_resolve_env's rc 2 is
 #       pre-empted by resolve_board_cfg's own readable-board-env test.
+#       A token path that is a FOLDER is not in this list: it refuses, in every mode.
 #   (b) a SUCCESSFUL read out of which no dl_number came — the ordinary case being a
 #       complete read of a board that carries no stamp at all. There is no floor to drop in
 #       that case; the point is that the exit code does not separate it from (a).
@@ -238,6 +239,8 @@ max_int() { grep -oE '[0-9]+' | sed 's/^0*//;s/^$/0/' | sort -n | tail -1; }
 # Prints "<api>\t<board>\t<token_file>", or a reason on stderr and a non-zero status when curl, jq
 # or any part of the config is missing. A subshell, so that the env files it sources never leak into
 # this script.
+# Status 1 means that there is no board to ask, and the caller may go on to the offline scan. Status 3
+# means that the board is configured but its token path is a folder: the caller MUST abort.
 resolve_board_cfg() (
     command -v curl >/dev/null && command -v jq >/dev/null \
         || { echo "next-dl: curl/jq missing — skipping board check" >&2; exit 1; }
@@ -245,13 +248,18 @@ resolve_board_cfg() (
     # Only stdout is muted: some of kb_resolve_env's refusals explain themselves on stderr, and the
     # bare rc below does not. Without them the operator cannot see why both the claim and the
     # board's DL floor were lost.
-    local rc
+    local rc _rbx folder=""
     kb_resolve_env "$board_env" >/dev/null; rc=$?
-    [[ $rc -eq 0 ]] || { echo "next-dl: board config incomplete (rc=$rc) — skipping board check" >&2; exit 1; }
+    # Untraced: the path may be a token that was pasted into the wrong setting.
+    kb_xtrace_off _rbx; [[ ! -d "$KB_TOKEN_FILE" ]] || folder=1; kb_xtrace_restore _rbx
+    # A folder that this user may not read comes back as rc 5, like a token file that is missing.
+    [[ $rc -eq 0 || ( $rc -eq 5 && -n "$folder" ) ]] || { echo "next-dl: board config incomplete (rc=$rc) — skipping board check" >&2; exit 1; }
     # kb_resolve_env succeeds over a board env that declares no board id, so that case needs a
     # message of its own.
     [[ -n "$KB_BOARD_ID" ]] \
         || { echo "next-dl: $board_env declares no KB_BOARD_ID — there is no board to check (docs/INSTALL.md §3b); skipping board check" >&2; exit 1; }
+    [[ -z "$folder" ]] \
+        || { echo "next-dl: token file not readable: $(kb_xtrace_off; kb_path_shown "$KB_TOKEN_FILE") — REFUSING to mint. KBCARD_TOKEN_FILE must name the token file, not a folder (docs/INSTALL.md §3b)." >&2; exit 3; }
     printf '%s\t%s\t%s' "$KB_API" "$KB_BOARD_ID" "$KB_TOKEN_FILE"
 )
 
@@ -289,6 +297,7 @@ NDL_NO_SPEND='next-dl:no-number-was-allocated'
 #      causes from the `unusable` calls and reds when one of them is never exercised.
 #   3  the caller MUST abort: a wrong but plausible DL ends up in a decision log as a duplicate that
 #      nobody checks again. The causes:
+#        * either route: the token path is a folder, so no request was made;
 #        * either route: any other status, i.e. the endpoint is present but the call failed;
 #        * consuming only: a transport failure, or a 2xx without a usable number.
 #
@@ -300,6 +309,7 @@ NDL_NO_SPEND='next-dl:no-number-was-allocated'
 # `non-consuming` guard nor marked `NOTHING WAS SPENT` on its own line or the two above it. That test
 # reads the text, so it misses an arm spelled another way; the call site does not.
 dl_sequence_call() (
+    set +a   # under `bash -a` every variable set here, the token included, would reach curl's environment
     method="$1"; path="$2"; field="$3"; label="$4"; consumption="$5"; risk="$6"
     # Here and not in the caller: only this scope knows which cause it was.
     unusable() { echo "next-dl: NO AUTHORITATIVE NUMBER — the $label $1." >&2; }
@@ -313,20 +323,19 @@ dl_sequence_call() (
     # The bearer needs masking because a server's error page can echo the request's headers.
     # kb_mask_token states what it does not reach, such as a session id that the third party made
     # and shows outside an address; only the cut and the stderr-only channel limit that.
-    # The token is read again, by the same kb_token_file_read that fed the request, so that no
-    # variable holds it where a later edit could print it. A FAILED read withholds the excerpt,
-    # because the body may hold a token that cannot be masked. An empty token is not a failed read:
-    # none was sent, so there is none to mask.
+    # The mask is $tok, the value this call sent: a second read of the token file could differ, and a
+    # pipe gives its token only once. An EMPTY $tok withholds the excerpt: nothing could be masked.
     resp_excerpt() {
-        local tok _kbx
-        kb_token_file_read tok "$token_file" || {
-            printf '[withheld — this tool could not re-read its own token file to mask it out of this body]'
-            return 0
-        }
+        local _kbx sent=""
         kb_xtrace_off _kbx
         local body="${!1}"
+        [[ -z "$tok" ]] || sent=1
         kb_mask_token body "$tok" "$body"
         kb_xtrace_restore _kbx
+        [[ -n "$sent" ]] || {
+            printf '[withheld — the token file gave no token, so one could not be masked out of this body]'
+            return 0
+        }
         # The same chain as resp_detail in bin/promote-released-cards, which also says why the C1
         # bytes stay. tests/mirror-pair-parity-selftest.sh holds the two equal.
         body="$(printf '%s' "$body" | tr '\n\r\t' '   ' | tr -d '\000-\010\013\014\016-\037\177' | tr -s ' ')"
@@ -360,6 +369,8 @@ dl_sequence_call() (
     # Otherwise the scan resolves the config again and prints the reason itself.
     cfgerr="$(mktemp)"
     cfg="$(resolve_board_cfg 2>"$cfgerr")" || {
+        cfgrc=$?
+        [[ "$cfgrc" -eq 3 ]] && { cat "$cfgerr" >&2; rm -f "$cfgerr"; exit 3; }
         unusable "was never called: this board's config could not be resolved"
         [[ "$require_counter" -eq 1 ]] && cat "$cfgerr" >&2
         rm -f "$cfgerr"
@@ -370,13 +381,16 @@ dl_sequence_call() (
     IFS=$'\t' read -r api board token_file <<<"$cfg"
     # The auth header goes in on stdin, so that the token never enters argv, and as a herestring,
     # because process substitution fails with native mingw64 curl.
-    # xtrace is suspended until the split below: `resp=` and `body=` would trace a body that can echo
-    # the token.
+    # xtrace is suspended until $val is a number: every line before that would trace text from
+    # the body, which can echo the token whatever its status.
+    # `+x`: a local inherits the export of an outer variable of its name, and then reaches every child.
     local _ndx
+    local +x tok=""
     kb_xtrace_off _ndx
+    kb_token_file_read tok "$token_file" || tok=""
     resp="$(curl -sS -g -w $'\n%{http_code}' -X "$method" \
         -H @- -H "Accept: application/json" \
-        "$api/boards/$board/$path" 2>/dev/null <<<"$(kb_xtrace_off; kb_token_file_read tok "$token_file" || tok=""; kb_auth_header "$tok")")" || {
+        "$api/boards/$board/$path" 2>/dev/null <<<"$(kb_xtrace_off; kb_auth_header "$tok")")" || {
         kb_xtrace_restore _ndx
         # Not reported as "not deployed": nothing was learned about whether the route exists.
         unusable "could not be REACHED (curl transport failure — no HTTP status came back, so whether the route exists here is unknown)"
@@ -391,6 +405,9 @@ dl_sequence_call() (
         exit 3
     }
     http="${resp##*$'\n'}"; body="${resp%$'\n'*}"
+    local val=0   # 0 is no DL number, so it stands for an answer without a usable one
+    [[ "$http" != 2* ]] || val="$(kb_parse_resp "$body" -r "$field // empty")"
+    kb_is_uint "$val" || val=0
     kb_xtrace_restore _ndx
     # `[0-9]` is a collation range, which a UTF-8 locale can widen to non-ASCII digits. curl's status
     # is always ASCII, but tests/locale-range-guard-selftest.sh requires every such range to run in
@@ -398,8 +415,7 @@ dl_sequence_call() (
     local LC_ALL=C
     case "$http" in
         2[0-9][0-9])
-            val="$(kb_parse_resp "$body" -r "$field // empty")"
-            kb_is_uint "$val" && [[ "$val" -ge 1 ]] || {
+            [[ "$val" -ge 1 ]] || {
                 # The route answered, but with nothing this tool can read as a number.
                 unusable "answered HTTP $http but carried no usable number at $field (an older response shape, or a body that could not be read)"
                 if [[ "$consumption" == "non-consuming" ]]; then
@@ -519,9 +535,17 @@ done
 # output is max_int's digits.
 NDL_NO_FLOOR='next-dl:this-board-holds-no-dl-floor'
 board_dl_max() (
-    cfg="$(resolve_board_cfg)" || { printf '%s' "$NDL_NO_FLOOR"; exit 1; }
+    set +a   # as in dl_sequence_call
+    cfg="$(resolve_board_cfg)" || {
+        [[ $? -ne 3 ]] || exit 2   # the token path became a folder after the claim or the peek
+        printf '%s' "$NDL_NO_FLOOR"; exit 1
+    }
     IFS=$'\t' read -r api board token_file <<<"$cfg"
-    kb_token_file_read tok "$token_file" || tok=""   # the empty-bearer read the note below records
+    # `+x` and the suspended xtrace: as in dl_sequence_call. A card can hold the token too.
+    local _ndx
+    local +x tok=""
+    kb_xtrace_off _ndx
+    kb_token_file_read tok "$token_file" || tok=""
     # EVERY non-zero rc of fetch_board_cards refuses, because an undercount could re-mint a used DL.
     # rc 1 has its own arm for the wording only: its causes are a closed set, so the message may list
     # them, while the other arm covers several rcs and names just the rc.
@@ -544,6 +568,7 @@ board_dl_max() (
         echo "next-dl: board $board answered, but this reader could not project dl_number out of the card list it returned (jq rc=$?) — refusing to mint from a scan that read NO stamp off this board (would drop this board's DL floor and could re-mint a used DL). A card whose payload is not a JSON object does this." >&2
         exit 2
     }
+    kb_xtrace_restore _ndx
     # No card carries a well-formed stamp, so there is no floor to lose.
     [[ -n "$stamps" ]] || { printf '%s' "$NDL_NO_FLOOR"; exit 1; }
     printf '%s\n' "$stamps" | max_int
@@ -552,16 +577,13 @@ board_dl_max() (
 #   0  the floor is on stdout.
 #   1  with $NDL_NO_FLOOR on stdout: no floor, mint from the local logs. Either the config could not be
 #      resolved and no request was made, or the read succeeded and no card has a well-formed stamp.
-#   2  the board did not answer a whole read, or the answer could not be projected. Refuse: an
-#      undercount could re-mint a used DL.
+#   2  the token path is a folder, the board did not answer a whole read, or the answer could not be
+#      projected. Refuse: an undercount could re-mint a used DL.
 # KNOWN GAPS, in which a board that answered still gives no floor and the mint goes ahead:
 #   * The API answers a board the token cannot see exactly like an empty board (fetch_board_cards in
 #     bin/_kb-board-lib.sh, the paragraph "Residual, accepted:").
 #   * A card list that holds a bare value, such as a string, beside other rows makes fetch_board_cards
 #     return rc 0 with nothing on stdout.
-#   * A token path that is a DIRECTORY passes kb_resolve_env's readable test, and the board is then
-#     read with an empty bearer. A 401 refuses; a readable 2xx mints, without a floor if it shows no
-#     stamped card. Refusing such a path up front would change what this tool accepts.
 # Refuse unless declared, as for the claim above: a list of the bad exit codes would let a new one
 # through. The `if` form keeps `set -e` from ending the script before $? is read.
 if bmax="$(board_dl_max)"; then dlrc=0; else dlrc=$?; fi

@@ -2693,11 +2693,28 @@ reset_env
 printf 'tok123\r\n' > "$TMP/crlf.token"
 kb_read_token "$TMP/crlf.token"
 eq "kb_read_token over a CRLF file → KB_TOKEN is the bare token" "tok123" "$(printf '%q' "$KB_TOKEN")"
-# UNCHANGED, pinned: a file that passes -r and still cannot be read (a directory) leaves KB_TOKEN
-# empty at rc 0, exactly as the `$(cat …)` this replaced did — a refusal there is an acceptance
-# change this card does not make.
-reset_env; mkdir -p "$TMP/dir.token"; KB_TOKEN="stale"; rc=0; kb_read_token "$TMP/dir.token" || rc=$?
-eq "kb_read_token over a DIRECTORY → rc 0, KB_TOKEN empty (as before)" "0|" "$rc|$KB_TOKEN"
+# A folder passes the shell's -r test, so each reader has to tell it from a file on its own.
+reset_env; mkdir -p "$TMP/dir.token"; rc=0; kb_read_token "$TMP/dir.token" || rc=$?
+eq "kb_read_token over a folder → rc 1, no token and no path published" "1||" "$rc|${KB_TOKEN:-}|${KB_TOKEN_FILE:-}"
+echo 'export KBCARD_API="https://kanban.test/api/v3"' > "$KANBAN_HOST_ENV"
+{ echo 'KB_BOARD_ID=42'; echo "export KBCARD_TOKEN_FILE=\"$TMP/dir.token\""; } > "$TMP/.kanban-dirtok-board.env"
+rc=0; msg="$(kb_load_config dirtok 2>&1)" || rc=$?
+eq "kb_load_config over a folder → rc 2, naming the path" "2|$(_kb_prog): token file not readable: $TMP/dir.token" "$rc|$msg"
+rc=0; kb_load_config dirtok --no-token 2>/dev/null || rc=$?
+eq "  --no-token → rc 0: a token that is never sent blocks nothing" "0" "$rc"
+rc=0; kb_resolve_env "$TMP/.kanban-dirtok-board.env" 2>/dev/null || rc=$?
+eq "kb_resolve_env over a folder → rc 0, the path published" "0|$TMP/dir.token" "$rc|${KB_TOKEN_FILE:-}"
+ln -s "$TMP/dir.token" "$TMP/dirlink.token"
+rc=0; kb_read_token "$TMP/dirlink.token" || rc=$?
+eq "kb_read_token over a link to a folder → rc 1" "1" "$rc"
+# Anything else that can be read stays a token file.
+reset_env; rc=0; kb_read_token <(printf 'piped-token\n') || rc=$?
+eq "kb_read_token over a pipe → rc 0, the token" "0|piped-token" "$rc|${KB_TOKEN:-}"
+reset_env
+echo 'export KBCARD_API="https://kanban.test/api/v3"' > "$KANBAN_HOST_ENV"
+{ echo 'KB_BOARD_ID=42'; echo 'export KBCARD_TOKEN_FILE=/dev/stdin'; } > "$TMP/.kanban-pipetok-board.env"
+rc=0; kb_load_config pipetok < <(printf 'piped-token\n') 2>/dev/null || rc=$?
+eq "kb_load_config over /dev/stdin on a pipe → rc 0, the token" "0|piped-token" "$rc|${KB_TOKEN:-}"
 # kb_load_config's own read goes the same way (it used to `cat` the file itself).
 reset_env
 { echo 'export KBCARD_API="https://kanban.test/api/v3"'; echo "export KBCARD_TOKEN_FILE=\"$TMP/crlf.token\""; } > "$KANBAN_HOST_ENV"
@@ -2736,7 +2753,44 @@ for _ce in 'CRLF' 'trailing-space'; do
     eq "$_ce: the token is NOT in the durable log" "false" "$(has 'crlf-echo-token-9777-abcdef' "$(cat "$CE_LOG")")"
 done
 unset -f curl
-unset CE_LOG CE_ERR CE_SEEN _ce
+
+echo "== a token file with several lines: every part that curl sends is masked =="
+# curl reads the header text line by line. Measured with curl 8.5: it cuts a line at a CR, sends the
+# first line as the bearer, sends a later line when it holds a `:` with text on both sides or ends in
+# a `;`, and drops the rest.
+curl() {
+    local l first=1; : > "$CE_SEEN"
+    while IFS= read -r l; do
+        l="${l%%$'\r'*}"
+        if [[ -n "$first" || "$l" == ?*:*[![:space:]]* ]]; then printf '%s\n' "$l"
+        elif [[ "$l" == ?*\; ]]; then printf '%s:\n' "${l%;}"
+        fi
+        first=""
+    done >> "$CE_SEEN"
+    _stub_curl_respond "$(jq -Rs '{message: "Server Error", sent: split("\n")}' "$CE_SEEN")" 500
+}
+_ml_leg() {   # <file text> <what the server saw, joined by |> <secret that may not be shown>...
+    local text="$1" seen="$2" shown part leaks="" label; shift 2
+    label="$(printf '%q' "$text")"
+    printf '%s' "$text" > "$TMP/ce.token"; kb_read_token "$TMP/ce.token"; : > "$CE_LOG"; rc=0
+    KB_LOG_FILE="$CE_LOG" kb_stage_write PATCH /tasks/5.json '{"workflow_stage_id":51}' >/dev/null 2>"$CE_ERR" || rc=$?
+    eq "$label: control: what the server saw" "$seen" "$(paste -sd'|' "$CE_SEEN")"
+    shown="$(cat "$CE_ERR" "$CE_LOG")"
+    for part in "$@"; do [[ "$(has "$part" "$shown")" == false ]] || leaks+="[$part]"; done
+    eq "$label: rc 1, the answer is on stderr and in the log, without what was sent" "1|true|true|" \
+       "$rc|$(has 'Server Error' "$(cat "$CE_ERR")")|$(has 'Server Error' "$(cat "$CE_LOG")")|$leaks"
+}
+_ml='Authorization: Bearer ml-tok-16'
+_ml_leg $'ml-tok-16\n# note\n'             "$_ml"                      ml-tok-16
+_ml_leg $'ml-tok-16\r\n# note\r\n'         "$_ml"                      ml-tok-16
+_ml_leg $'ml-tok-16\r# note'               "$_ml"                      ml-tok-16
+_ml_leg $'ml-tok-16 \n\n# note\n'          "$_ml "                     ml-tok-16
+_ml_leg $'ml-tok-16\n# old: spare-tok-2\n' "$_ml|# old: spare-tok-2"   ml-tok-16 spare-tok-2
+_ml_leg $'ml-tok-16\nspare-tok-2;\n'       "$_ml|spare-tok-2:"         ml-tok-16 spare-tok-2
+_ml=""; kb_mask_token _ml $'ml-tok-16\n# note\nl: k' 'see # note, ml-tok-16'
+eq "a line that is not sent is left, and a short part of a later line does not break up the bearer" 'see # note, ***' "$_ml"
+unset -f curl _ml_leg
+unset CE_LOG CE_ERR CE_SEEN _ce _ml
 reset_env
 
 _summary "kb-board-lib-selftest"

@@ -58,7 +58,7 @@ inputs:
     required: false
     default: ''
   dls:
-    description: 'DLs to promote (comma-separated). Blank = derive from the git range.'
+    description: 'DLs to promote (comma-separated, each in the form of ref_token_regex, such as DL-123; any other item refuses the run at rc 2). Blank = derive from the git range.'
     required: false
     default: ''
   source:

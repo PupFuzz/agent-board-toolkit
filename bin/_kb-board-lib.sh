@@ -530,6 +530,9 @@ kb_declared_token_file() {
 # fail-soft caller can craft its own message for the rest. Returns:
 #   0 ok   2 env unreadable   3 KBCARD_API unset   4 board env sets KBCARD_API
 #   5 token file unreadable   6 API host refused   7 no token file declared
+# rc 0 does not say that the token path is a file: a folder passes the -r test. It is the reader that
+# refuses a folder (kb_load_config, kb_read_token, next-dl's resolve_board_cfg), not this function,
+# because next-dl reads every non-zero rc here as "no board to ask" and takes a number from local logs.
 #
 # THE THREE LOUD ARMS ARE LOUD FOR ONE REASON: each says the operator believes something
 # false about their config, and the fix is a specific line in a specific file. A bare rc
@@ -737,6 +740,9 @@ kb_load_config() {
     esac
     local rc
     kb_resolve_env "$board_env" "$no_token"; rc=$?
+    # A folder is refused like any other token path that cannot be read. Only a folder: a pipe or
+    # /dev/stdin is a working token file.
+    [[ "$rc" -ne 0 || "$no_token" == --no-token || ! -d "$KB_TOKEN_FILE" ]] || rc=5
     case "$rc" in
         0) ;;
         2)  # unreadable board env — name the fix like the sibling arms do (roundtable #89)
@@ -766,8 +772,7 @@ kb_load_config() {
     if [[ "$no_token" == --no-token ]]; then
         KB_TOKEN=""
     else
-        # `|| KB_TOKEN=""` keeps what an unreadable-after-resolve file (a DIRECTORY passes -r) has
-        # always produced here: an empty bearer, not a refusal — refusing is an acceptance change.
+        # A file that passed -r above and still cannot be read sends an empty bearer.
         local _klc_x; kb_xtrace_off _klc_x
         kb_token_file_read KB_TOKEN "$KB_TOKEN_FILE" || KB_TOKEN=""
         kb_xtrace_restore _klc_x
@@ -913,7 +918,8 @@ kb_xtrace_restore() { [[ "${!1:-}" != *v* ]] || set -v; [[ "${!1:-}" != *x* ]] |
 # <token_file>, TRAILING WHITESPACE (space, tab, CR, LF, VT, FF) STRIPPED; rc 1, <var> untouched,
 # when the file cannot be read. THE ONE READ OF A TOKEN FILE's bytes in bash here — every site
 # that sends or masks a token goes through it (`grep -n kb_token_file_read bin/`), so the value a
-# tool holds is the value that goes on the wire.
+# tool holds is the value that goes on the wire. A file with several lines is the exception: the
+# value keeps them all and curl sends only some; kb_mask_token says which.
 #
 # ⛔ WHY TRAILING WHITESPACE AND NOT ONLY NEWLINES (card#9777). `$(cat …)` strips trailing LF and
 # nothing else, so a CRLF file (normal on Windows/Git-Bash) read as `tok…\r`. curl drops that CR
@@ -939,11 +945,10 @@ kb_token_file_read() {
 
 # kb_read_token <token_file>: read the bearer token into KB_TOKEN (+ KB_TOKEN_FILE), through
 # kb_token_file_read. Returns 1 rather than exiting when the file is unreadable — every caller is
-# fail-soft and words its own message. A file that passes -r and still cannot be read (a
-# DIRECTORY) leaves KB_TOKEN empty at rc 0, as the `$(cat …)` this replaced did — turning that
-# into a refusal changes what the callers accept, and is not this helper's to decide.
+# fail-soft and words its own message. A folder counts as unreadable; a pipe does not. A file that
+# passes -r and still cannot be read leaves KB_TOKEN empty at rc 0.
 kb_read_token() {
-    [[ -r "$1" ]] || return 1   # a caller holding a token-PATH suspends xtrace around this call
+    [[ -r "$1" && ! -d "$1" ]] || return 1   # a caller holding a token-PATH suspends xtrace around this call
     kb_token_file_read KB_TOKEN "$1" || KB_TOKEN=""
     KB_TOKEN_FILE="$1"
     return 0
@@ -988,7 +993,9 @@ kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 #   1. every occurrence of <token> — the literal bearer that went on the wire, which KB_TOKEN
 #      equals because kb_token_file_read normalised it — and of its JSON (`/` as `\/`) and
 #      HTML-escaped spellings replaced by `***`. An empty <token> masks nothing here, by an
-#      explicit branch rather than by trusting an empty pattern;
+#      explicit branch rather than by trusting an empty pattern. Of a <token> with several lines
+#      curl sends the first as the bearer, and a later line that holds a `:` or ends in a `;` as a
+#      header of its own (curl 8.5). Those parts are masked too, each trimmed;
 #   2. every `scheme://` address, each slash spelt `/`, `\/`, `\\/` or `\u002f`, re-spelt as
 #      kb_redact_url_userinfo spells it and cut after the host and port: `scheme://host:port/…`
 #      (userinfo as `***@`), or `scheme://***` where the host cannot be told from a password.
@@ -1021,14 +1028,29 @@ kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 kb_mask_token() {
     local _kbmt_t="$3" _kbmt_v _kbmt_c _kbmt_h="" _kbmt_u="" _kbmt_p="" _kbmt_r _kbmt_a _kbmt_i _kbmt_n
     local -a _kbmt_seg=() _kbmt_out=() _kbmt_at=() _kbmt_sch=() _kbmt_dec=() _kbmt_cut=() _kbmt_red=()
-    if [[ -n "$2" ]]; then
-        _kbmt_t="${_kbmt_t//"$2"/***}"
-        _kbmt_v="${2//\//"\/"}"; [[ "$_kbmt_v" == "$2" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
-        # Every replacement is quoted: since bash 5.2 an unquoted `&` in one stands for the match.
-        _kbmt_v="${2//&/"&amp;"}"; _kbmt_v="${_kbmt_v//</"&lt;"}"; _kbmt_v="${_kbmt_v//>/"&gt;"}"
-        _kbmt_v="${_kbmt_v//\"/"&quot;"}"; _kbmt_v="${_kbmt_v//\'/"&#039;"}"
-        [[ "$_kbmt_v" == "$2" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
+    local -a _kbmt_sent=("$2")
+    if [[ "$2" == *[$'\r\n']* ]]; then
+        # A CR ends a line too: curl sends nothing of a header line after one. The bearer goes before
+        # the later lines, so that a short part of one of them cannot break it up.
+        mapfile -t _kbmt_seg <<<"${2//$'\r'/$'\n'}"
+        _kbmt_sent+=("${_kbmt_seg[0]}")
+        for _kbmt_v in "${_kbmt_seg[@]:1}"; do
+            [[ "$_kbmt_v" != *[:\;]* ]] || _kbmt_sent+=("${_kbmt_v%%[:;]*}" "${_kbmt_v#*[:;]}")
+        done
+        for _kbmt_i in "${!_kbmt_sent[@]}"; do
+            _kbmt_v="${_kbmt_sent[_kbmt_i]}"; _kbmt_v="${_kbmt_v#"${_kbmt_v%%[!$' \t\v\f']*}"}"
+            _kbmt_sent[_kbmt_i]="${_kbmt_v%"${_kbmt_v##*[!$' \t\v\f']}"}"
+        done
     fi
+    for _kbmt_r in "${_kbmt_sent[@]}"; do
+        [[ -n "$_kbmt_r" ]] || continue
+        _kbmt_t="${_kbmt_t//"$_kbmt_r"/***}"
+        _kbmt_v="${_kbmt_r//\//"\/"}"; [[ "$_kbmt_v" == "$_kbmt_r" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
+        # Every replacement is quoted: since bash 5.2 an unquoted `&` in one stands for the match.
+        _kbmt_v="${_kbmt_r//&/"&amp;"}"; _kbmt_v="${_kbmt_v//</"&lt;"}"; _kbmt_v="${_kbmt_v//>/"&gt;"}"
+        _kbmt_v="${_kbmt_v//\"/"&quot;"}"; _kbmt_v="${_kbmt_v//\'/"&#039;"}"
+        [[ "$_kbmt_v" == "$_kbmt_r" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
+    done
     local LC_ALL=C
     local _kbmt_scheme='(^|[^A-Za-z0-9+.-])[0-9+.-]*([A-Za-z][A-Za-z0-9+.-]*)$'
     if ! [[ "$_kbmt_t" =~ :[/\\] ]]; then printf -v "$1" '%s' "$_kbmt_t"; return 0; fi

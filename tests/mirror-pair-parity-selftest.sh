@@ -638,10 +638,10 @@ unset _rcu_prc _rcu_kbc _rcu_mut _row _got _want _expect KBC
 # chain its lib-sourcing callers — every stage write through `kb_stage_write` renders its refusal
 # with the lib's `kb_render_refusal`, a mirror of `resp_detail` pinned in § 8 below — so next-dl's
 # `resp_excerpt` is now the one lib-sourcing copy that could call the lib instead of carrying the
-# chain. It was NOT migrated in that card: its envelope, its cut and its withheld-on-an-unreadable-
+# chain. It was NOT migrated in that card: its envelope, its cut and its withheld-on-an-empty-
 # token-file outcome all differ by design, so the move is a change to what next-dl prints and is
 # its own change. Until it lands, this block is what holds that copy to the other two. (Its MASK
-# stage does call the lib — kb_mask_token, over kb_token_file_read's token — since card#9777's
+# stage does call the lib — kb_mask_token, over the token the call sent — since card#9777's
 # review round; what is mirrored here is the scrub chain alone.)
 #
 # WHAT IS COMPARED, and what is not: the DECISION about the body — which bytes survive the render
@@ -664,7 +664,7 @@ _adopt_fn "$PRC" resp_detail
 # passes a name.
 
 MP_TOKEN='parity-stub-token'
-token_file="$TMP/mp-token"; printf '%s' "$MP_TOKEN" > "$token_file"
+tok="$MP_TOKEN"
 API_ERR_FILE="$TMP/mp-detail"
 API_ERR_EXCERPT_MAX="$(sed -n 's/^API_ERR_EXCERPT_MAX=\([0-9][0-9]*\)$/\1/p' "$PRC")"
 TOKEN="$MP_TOKEN"
@@ -835,7 +835,7 @@ eq "control: unscrubbed, promote's copy LEAKS it too"           "true" \
    "$([[ "$(_mp_ctl "$(rd_naive)")" -gt 0 ]] && echo true || echo false)"
 eq "control: …while the shipped copy emits none"                "0" "$(_mp_ctl "$(_mp_detail "$_mp_esc")")"
 unset -f resp_excerpt resp_detail rx_naive rd_naive _mp_detail _mp_ctl _mp_c1
-unset RX_SRC RX_NAIVE RD_SRC RD_NAIVE _mp_needle MP_LABELS MP_BODIES MP_TOKEN _mp_esc _mp_c1_body token_file
+unset RX_SRC RX_NAIVE RD_SRC RD_NAIVE _mp_needle MP_LABELS MP_BODIES MP_TOKEN _mp_esc _mp_c1_body tok
 
 # ═══════════ 8 — the REFUSAL render: promote's resp_detail ↔ the lib's kb_render_refusal ═══════════
 #
@@ -961,6 +961,13 @@ for _b in '{"h":"Bearer kbwb\/RR&SS<T>"}' '<td>Bearer kbwb/RR&amp;SS&lt;T&gt;</t
     eq "the two renders are byte-identical [$_b]" "$_p" "$_k"
     eq "…and the escaped token is masked [$_b]" "true|false" "$(has 'Bearer ***' "$_k")|$(has 'RR&' "$_k")"
 done
+# A token with several lines: each part that curl sends is masked, in each of its spellings.
+TOKEN=$'kbwb/RR&1\r\n# note\n# old: spare/2\nspare-3;'; KB_TOKEN="$TOKEN"
+_b='{"h":["Bearer kbwb/RR&1","kbwb\/RR&1","kbwb/RR&amp;1","# old: spare\/2","spare-3:"],"m":"see # note"}'
+_p="$(_rr_promote 422 "$_b")"; _k="$(kb_render_refusal 422 "$_b")"
+eq "the two renders are byte-identical [a token with several lines]" "$_p" "$_k"
+eq "…and each part that is sent is masked [a token with several lines]" \
+   'HTTP 422, server said: {"h":["Bearer ***","***","***","***: ***","***:"],"m":"see # note"}' "$_k"
 TOKEN="$RR_TOKEN"; KB_TOKEN="$RR_TOKEN"
 unset RR_X_BODIES RR_X_WANT _b
 
@@ -1080,14 +1087,15 @@ eq "control: …and the copies now disagree on a .git origin" "false" \
 unset -f _rfo
 unset RFO_A RFO_B RFO_MUT _rfo_corpus _v CCB
 
-# ═══════════════════════ 11 — an unusable `ref_token_regex`: promote ↔ release-artifacts-check ═════
+# ═════════ 11 — an unusable token pattern: promote ↔ release-artifacts-check ↔ release-pr-body ═════
 #
 # release-artifacts-check rules on the key for a pull request (`_key_usability`) and promote rules on
 # it again at run time, for a repo without that check. If they differ, a config passes the pull
 # request and then stops the release, or is refused there and runs. promote's rule is top-level code,
 # so it is driven as a process: without a token it ends at the token guard, after the config is read
-# and before any request.
-echo "== ref_token_regex: promote refuses what release-artifacts-check calls unusable =="
+# and before any request. release-pr-body rules on `card_token_regex` too, and is driven with `--tag`,
+# which reads the config and sends nothing.
+echo "== ref_token_regex: promote and release-pr-body refuse what release-artifacts-check calls unusable =="
 RAC="$ROOT/bin/release-artifacts-check"
 _need -x "$RAC"
 eval "$(_fn_src "$RAC" _cfg)"
@@ -1106,23 +1114,73 @@ _rtr_promote() {
 }
 # LC_ALL=C because release-artifacts-check pins it for the whole file.
 _rtr_check() { case "$(LC_ALL=C; _key_usability "$(_rtr_config "$1")" ref_token_regex)" in usable|absent) echo accepted ;; *) echo refused ;; esac; }
+RPB="$ROOT/bin/release-pr-body"
+_need -x "$RPB"
+# _rtr_body <release-pr-body bin> <key> <json value> → refused | accepted | the output, when it is neither.
+_rtr_body() {
+    local out
+    jq -n --arg k "$2" --argjson v "$3" '{tag_format: "v{{version}}", ($k): $v}' > "$TMP/rtr.json"
+    out="$("$1" --config "$TMP/rtr.json" --tag --version 1.2.3 2>&1)" || true
+    case "$out" in
+        'release-pr-body: '*"$2 "*) echo refused ;;
+        v1.2.3)                     echo accepted ;;
+        *)                          printf '%s\n' "$out" ;;
+    esac
+}
 for _v in '"DL-[0-9]+"' '"(DL|ADR)-[0-9]+"' '"DL-[0-9]+|"' '"\u2003"' 'null' \
           '"DL-[0-9+"' '"(DL-[0-9]+"' '"(a)\\2"' '"-[0-9]+"' '" "' '"\t\n"' 'true' '5' '{}' '[]' '["DL-[0-9]+"]'; do
-    eq "both rule alike on $_v" "$(_rtr_check "$_v")" "$(_rtr_promote "$PRC" "$_v")"
+    eq "promote rules alike on $_v" "$(_rtr_check "$_v")" "$(_rtr_promote "$PRC" "$_v")"
+    for _k in ref_token_regex card_token_regex; do
+        eq "release-pr-body rules alike on $_k $_v" "$(_rtr_check "$_v")" "$(_rtr_body "$RPB" "$_k" "$_v")"
+    done
 done
 eq "witness: the corpus holds an accepted and a refused value" "accepted|refused" \
    "$(_rtr_check '"DL-[0-9]+"')|$(_rtr_check '"DL-[0-9+"')"
-# DECLARED DIVERGENCE: promote reads an empty or false value as absent and uses its default pattern. A
-# value of newlines only is empty there too, because `$(…)` drops trailing newlines.
+# DECLARED DIVERGENCE: promote and release-pr-body read an empty or false value as absent; promote then
+# uses its default pattern. A value of newlines only is empty there too, because `$(…)` drops trailing newlines.
 for _v in '""' '"\n"' 'false'; do
     eq "declared divergence on $_v: refused on the pull request, default at run time" "refused|accepted" \
        "$(_rtr_check "$_v")|$(_rtr_promote "$PRC" "$_v")"
+    eq "…and release-pr-body reads it as absent" "accepted" "$(_rtr_body "$RPB" ref_token_regex "$_v")"
 done
 echo "== control: a promote copy that tolerates a grep error is caught =="
 sed 's/^\[ "\$RE_RC" -le 1 \]/[ "$RE_RC" -le 2 ]/' "$PRC" > "$TMP/prc-rtr"; chmod +x "$TMP/prc-rtr"
 eq "control: the mutation applied" "false" "$(cmp -s "$PRC" "$TMP/prc-rtr" && echo true || echo false)"
 eq "control: …and the two now disagree" "refused|accepted" "$(_rtr_check '"DL-[0-9+"')|$(_rtr_promote "$TMP/prc-rtr" '"DL-[0-9+"')"
-unset -f _rtr_config _rtr_promote _rtr_check _cfg _key_usability
-unset _v RAC
+sed 's/^  \[ "\$rc" -le 1 \] || die/  [ "$rc" -le 2 ] || die/' "$RPB" > "$TMP/rpb-rtr"; chmod +x "$TMP/rpb-rtr"
+eq "control: the release-pr-body mutation applied" "false" "$(cmp -s "$RPB" "$TMP/rpb-rtr" && echo true || echo false)"
+eq "control: …and that copy disagrees" "accepted" "$(_rtr_body "$TMP/rpb-rtr" card_token_regex '"DL-[0-9+"')"
+unset -f _rtr_config _rtr_promote _rtr_check _rtr_body _cfg _key_usability
+unset _v _k RAC RPB
+
+# ═════════ 12 — the form of a version number: release-artifacts-check ↔ release-pr-body ═══════════
+#
+# release-artifacts-check names the version of a release and release-tag-check hands it to
+# release-pr-body. If the two forms differ, a release passes its pull request and then stops there.
+# Only bare versions are compared: reading the number out of surrounding text is the first tool's alone.
+echo "== version numbers: release-artifacts-check reads what release-pr-body accepts =="
+_adopt_fn "$ROOT/bin/release-artifacts-check" _version_number
+_adopt_fn "$ROOT/bin/release-pr-body" version_ok
+_ver_check() { if [[ "$(LC_ALL=C; _version_number "$1")" == "$1" ]]; then echo accepted; else echo refused; fi; }
+_ver_body()  { if version_ok "$1"; then echo accepted; else echo refused; fi; }
+while read -r _want _v; do
+    eq "both rule [$_v] $_want" "$_want|$_want" "$(_ver_check "$_v")|$(_ver_body "$_v")"
+done <<'ROWS'
+accepted 7
+accepted 1.2
+accepted 1.2.3
+accepted 1.2.3.4.5
+accepted 1.2.3-rc.1
+accepted 1.2.3+build.5
+accepted 2027-01-02
+refused 1.2.3.4.5.6
+refused 1.2.3rc1
+refused 1.2.3-
+refused 1.2.3-.1
+refused 1..2
+refused 1.2.
+ROWS
+unset -f _version_number version_ok _ver_check _ver_body
+unset _want _v
 
 _summary "mirror-pair-parity-selftest"
