@@ -618,6 +618,33 @@ rc="$(run_wt BSC_WORKTREES=":")"
 eq "a list without a folder in it inspects nothing, and says so" "|1" \
    "$(_names_of "$BR_LOG")|$(brblock | grep -c 'no checkout was inspected')"
 
+rc="$(cd "$WTSRC" && run_wt BSC_WORKTREES="one:gone")"
+eq "a relative folder is read from the current directory and becomes absolute" \
+   "one|• gone: — no checkout at $WTSRC/gone (skipped)" \
+   "$(_names_of "$BR_LOG")|$(brblock | grep 'no checkout at')"
+
+echo "== a host env that bash cannot read: nothing of it is printed, and the report says so =="
+WTENV="$WTHOME/.kanban-host.env"
+# _unread <setting> — "<exit code>|<lines that say so>|<folders named in the branch section>".
+_unread() {
+    printf '%s\n' "$1" > "$WTENV"
+    rc="$(run_wt)"
+    echo "$rc|$(grep -cxF "  ⚠ could not read BSC_WORKTREES from $WTENV; using the five defaults" "$OUTF")|$(brblock | grep -cF "— no checkout at $WTHOME/")"
+}
+for bad in 'export KBCARD_TOKEN_FILE=FAKESECRET(1' 'export KBCARD_TOKEN_FILE=$FAKESECRET_unset'; do
+    eq "$bad: one line names the file, the five are used, the exit code is unchanged" "0|1|5" "$(_unread "$bad")"
+    eq "…and nothing of the setting is printed" "false" "$(has 'FAKESECRET' "$(cat "$OUTF" "$ERRF")")"
+done
+printf 'export KBCARD_TOKEN_FILE=12|FAKESECRETabc\nexport BSC_WORKTREES="%s"\n' "$WTSRC/two" > "$WTENV"
+rc="$(run_wt)"
+eq "a pasted token that bash runs as a command is not printed" "false" \
+   "$(has 'FAKESECRET' "$(cat "$OUTF" "$ERRF")")"
+eq "…and the list below it is used, without the line" "two|false" \
+   "$(_names_of "$BR_LOG")|$(has 'could not read BSC_WORKTREES' "$(cat "$OUTF")")"
+eq "a file that loads, sets no list and ends on a false test does not get the line" "0|0|5" \
+   "$(_unread '[ -n "" ] && export KBCARD_API=x')"
+rm -f "$WTENV"
+
 # ---------------------------------------------------------------------------
 # The git-hook DISPATCH check (card#5200). Real fixture repos (`git init` in a temp dir),
 # never a mock: the whole point of the leg is what GIT actually dispatches, and a mocked

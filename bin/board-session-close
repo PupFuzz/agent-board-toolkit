@@ -106,12 +106,17 @@ resolve_reconcile_hook() {
 # below reads, so that no two sections cover different repos.
 BSC_CHECKOUTS=()
 _bsc_load_checkouts() {
-  local list="${BSC_WORKTREES:-}" host_env="${KANBAN_HOST_ENV:-$HOME/.kanban-host.env}" dir
+  local list="${BSC_WORKTREES:-}" host_env="${KANBAN_HOST_ENV:-$HOME/.kanban-host.env}" dir rc=0
   if [[ -z "$list" && -r "$host_env" ]]; then
     # In a subshell, so that no other setting of the file reaches this report or its children, and
-    # untraced, because the file may hold a secret that `bash -x` would print.
+    # untraced and without bash's own error text, because the file may hold a secret that either
+    # would print. An unset variable in it ends the subshell; a syntax error does not, and
+    # `bash -n` last makes that one the status too.
     # shellcheck disable=SC1090
-    list="$(set +x; . "$host_env" >/dev/null; printf '%s' "${BSC_WORKTREES:-}")"
+    list="$(set +x; . "$host_env" >/dev/null 2>&1; printf '%s' "${BSC_WORKTREES:-}"; "$BASH" -n "$host_env" 2>/dev/null)" || rc=$?
+    if [[ "$rc" -ne 0 && -z "$list" ]]; then
+      echo "  ⚠ could not read BSC_WORKTREES from ${host_env}; using the five defaults"
+    fi
   fi
   if [[ -z "$list" ]]; then
     BSC_CHECKOUTS=(
@@ -126,8 +131,13 @@ _bsc_load_checkouts() {
   BSC_CHECKOUTS=()
   while IFS= read -r -d : dir; do
     [[ -n "$dir" ]] || continue
-    # The shell leaves a `~` inside quotes as it is.
-    case "$dir" in \~/*) dir="$HOME/${dir#\~/}" ;; esac
+    # The shell leaves a `~` inside quotes as it is. Every entry ends up absolute, which _bsc_canon
+    # needs.
+    case "$dir" in
+      /*)   ;;
+      \~/*) dir="$HOME/${dir#\~/}" ;;
+      *)    dir="$PWD/$dir" ;;
+    esac
     BSC_CHECKOUTS+=("$dir")
   done <<< "$list:"
 }
@@ -492,10 +502,10 @@ _bsc_main_checkout() {
 #
 # CONTRACT: the argument is ABSOLUTE and names a directory or a path that does not exist yet. All
 # three call sites satisfy that (`$root` comes from `rev-parse --show-toplevel`, the repo comes
-# from the BSC_CHECKOUTS `$HOME/…` entries, and the dispatch/installer directories come from
-# `_ibh_hooks_dir`, which joins a relative core.hooksPath onto `$root` before echoing). There is
-# deliberately no relative-path arm: that state cannot occur here, and the `pwd` it would need
-# speaks for the CALLER's cwd — a deleted one at that. A final component that is a symlink to a
+# from BSC_CHECKOUTS, whose entries _bsc_load_checkouts makes absolute, and the dispatch/installer
+# directories come from `_ibh_hooks_dir`, which joins a relative core.hooksPath onto `$root` before
+# echoing). There is deliberately no relative-path arm: a relative argument is read as if it
+# started at `/`, which is a wrong answer. A final component that is a symlink to a
 # FILE is out of contract (it resolves to the file, which no caller asks about), and so is a
 # component name ENDING in a newline: this output and the `pwd -P` read below are both captured
 # through `$( )`, which strips trailing newlines, so such a name canonicalises to the same string
@@ -861,9 +871,9 @@ main() {
   local pr_max=10
   local pr_key pr_dup pr_k
   local -a pr_dirs pr_seen
-  _bsc_load_checkouts
   echo "═══ SESSION-CLOSE RECONCILIATION ═══"
   echo "Fix any board card below that doesn't match the git/PR reality, then close."
+  _bsc_load_checkouts
   echo
   if ! command -v timeout >/dev/null 2>&1; then
     echo "  ⚠ board-session-close: no \`timeout\` on PATH (coreutils), so the checks below run" >&2
