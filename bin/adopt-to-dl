@@ -95,12 +95,9 @@ _ata_issue_url() { printf 'https://github.com/%s/issues/%s' "$1" "$2"; }
 # query must lowercase too rather than rely on the server canonicalizing the query param.
 #
 # ⚠ MIRRORS OF `canonicalizeSource`, ALL OF THEM — keep in sync (card#8421), and the list is
-# CHECKED rather than trusted: tests/promote-source-qualify-selftest.sh § 3d reds when a copy
-# named here is renamed, moved or dropped, and § 3e drives all three over one corpus so a
-# DIVERGENCE between them reds however it was spelled. ⛔ CATCHING AN UNNAMED FIFTH COPY IS
-# BEST-EFFORT, and § 3d — not this comment — OWNS that scope: which lines its predicate admits,
-# every admission it makes and what it still cannot see are stated there, once. Do not restate
-# them here; a scope restated in two places is what went stale last time. The server
+# CHECKED rather than trusted: tests/canonicalize-source-copies-selftest.sh reds when a copy named
+# here is renamed, moved or dropped, and drives all three over one corpus. The top of that file says
+# which further copies it does NOT find. The server
 # class is the SoT; the copies are this one — `_ata_canon_source` — plus TWO in
 # `bin/promote-released-cards`, which is a vendored standalone that must not source this lib and
 # cannot call this function:

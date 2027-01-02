@@ -58,8 +58,9 @@
 # HONORS core.hooksPath: when a repo sets it (gitleaks, the
 # pre-commit framework, Husky, many Windows setups), git dispatches hooks ONLY from there —
 # installing into .git/hooks would be a SILENT no-op (the symlink is created, install reports
-# success, the hook never fires; #4281). Non-destructive: refuses to clobber an existing
-# NON-symlink hook (a repo's own hook is never lost). Refuses a hooksPath that resolves inside
+# success, the hook never fires; #4281). Non-destructive: refuses to replace an existing hook that
+# is a file, or a link to anything but a toolkit hook. It does replace a broken link, and a link
+# to what _ibh_is_toolkit_hook takes for a hook of any copy of the toolkit. Refuses a hooksPath that resolves inside
 # the tracked work tree (a machine-specific absolute symlink there would show as a work-tree
 # change and break on other clones) — it guides the operator instead of polluting the tree.
 # SEPARATED GIT TOPOLOGIES (the git COMMON dir is not <root>/.git): a --separate-git-dir checkout
@@ -507,6 +508,17 @@ _ibh_symlink_probe() {
     esac
 }
 
+# _ibh_is_toolkit_hook <path>: does <path>, followed through every link, name a hook of SOME copy of
+# the toolkit? Both halves are needed: a repo that vendors the toolkit's tools in bin/ can keep its
+# own hooks in hooks/, and a hook someone started from the toolkit's still carries its title line.
+_ibh_is_toolkit_hook() {
+    local real
+    real="$(readlink -f -- "$1")" || return 1
+    case "$real" in */hooks/*) ;; *) return 1 ;; esac
+    [ -f "${real%/*/*}/bin/board-card-start" ] || return 1
+    awk 'NR == 2 { ok = /^# agent-board-toolkit [^ ]+ hook\./; exit } END { exit !ok }' "$real" 2>/dev/null
+}
+
 # _ibh_require_positional <slot> <arg> <name> [suffix]: mirrors kb_require_positional in
 # _kb-board-lib.sh — this script is vendored standalone and MUST NOT source that lib; keep the
 # two in sync, and read the rationale there. tests/kb-positional-guard-selftest.sh runs one
@@ -806,6 +818,12 @@ _ibh_main() {
             echo "install-board-hooks: refusing: $dst is a symlink to a directory ($(readlink -- "$dst"))." >&2
             echo "  Installing would put the hook INSIDE that directory, where git never looks." >&2
             echo "  Remove it first: rm -- '$dst'" >&2
+            exit 1
+        fi
+        # `-ef` keeps a re-run working where the tools are copies in a folder not named bin.
+        if [ -e "$dst" ] && ! [ "$dst" -ef "$toolkit/hooks/$hook" ] && ! _ibh_is_toolkit_hook "$dst"; then
+            echo "install-board-hooks: refusing to replace a linked hook that is not the toolkit's: $dst -> $(readlink -- "$dst")" >&2
+            echo "  (merge the agent-board-toolkit hook into it by hand, or remove the link first: rm -- '$dst')" >&2
             exit 1
         fi
     done
