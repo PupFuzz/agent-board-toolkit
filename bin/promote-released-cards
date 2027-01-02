@@ -305,7 +305,7 @@
 #   constraint.
 set -euo pipefail
 
-ABTK_TOOL_VERSION='0.62.0'
+ABTK_TOOL_VERSION='0.63.0'
 
 die() { echo "promote-released-cards: $*" >&2; exit 2; }
 
@@ -597,8 +597,8 @@ src_canon() {
 # MIRRORS OF `canonicalizeSource`, ALL OF THEM — keep in sync. The kanban server class is the source
 # of truth. The copies are `src_canon` above (shell-side values), the jq `canon_source` in the
 # correlation below (the card side), and `_ata_canon_source` in `bin/adopt-to-dl`, which canonicalizes
-# the value a card is STAMPED with. tests/promote-source-qualify-selftest.sh § 3d reds when a copy
-# named here is renamed, moved or dropped, and § 3e drives all three over one corpus.
+# the value a card is STAMPED with. tests/canonicalize-source-copies-selftest.sh reds when a copy
+# named here is renamed, moved or dropped, and drives all three over one corpus.
 #
 # `--source` wins over the config. A non-empty $SOURCE_IN means the flag was passed, because
 # require_value has already refused an empty one.
@@ -696,6 +696,9 @@ if [ -z "$TOKEN" ]; then
     fi
 fi
 AUTH_HEADER="$(printf 'Authorization: Bearer %s' "$TOKEN")"
+# No program started from here on needs the token in its environment: curl gets the header from api().
+# The last three are named because bash keeps the export of a name the caller had already exported.
+export -n KANBAN_WRITEBACK_TOKEN RAW_TOKEN TOKEN AUTH_HEADER
 [ -z "$_prc_x" ] || set -x
 API="${API%/}"
 
@@ -761,7 +764,7 @@ else
     # BASE stays empty and takes the full-history refusal below.
     BASE_RC=0
     if git rev-parse --verify -q "${HEAD_REF}~1^{commit}" >/dev/null; then
-      BASE="$(env -u KANBAN_WRITEBACK_TOKEN "$RPB" --last-release-tag --head "${HEAD_REF}^" --config "$CONFIG")" || BASE_RC=$?
+      BASE="$("$RPB" --last-release-tag --head "${HEAD_REF}^" --config "$CONFIG")" || BASE_RC=$?
     fi
     [ "$BASE_RC" -eq 0 ] || die "$RPB --last-release-tag exited $BASE_RC (its reason is above) — refusing to derive a range base it could not name; pass --base <ref>, or --dls/--cards. A release-pr-body older than this mover has no --last-release-tag (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER"
     # The derived baseline uses LOCAL tags. CI fetches them all, but a local run can lag a release and
@@ -782,7 +785,7 @@ else
   NO_REPO_HINT=""
   if [ -z "$PR_REPO" ]; then NO_REPO_HINT=". If it had no repo to ask GitHub about: pass --source <owner/repo>, or set GITHUB_REPOSITORY=<owner>/<repo>"; fi
   ROWS_RC=0
-  ROWS="$(env -u KANBAN_WRITEBACK_TOKEN ${PR_REPO:+"GITHUB_REPOSITORY=$PR_REPO"} "$RPB" --classify-commits --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
+  ROWS="$(env ${PR_REPO:+"GITHUB_REPOSITORY=$PR_REPO"} "$RPB" --classify-commits --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
   [ "$ROWS_RC" -eq 0 ] || die "$RPB --classify-commits exited $ROWS_RC over $RANGE (its reason is above) — refusing to promote from a range nothing classified. A release-pr-body older than this mover has no --classify-commits (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER${NO_REPO_HINT}"
   SHIPPED_TEXT=""; PR_NUMS=""; UNMEASURED_N=0; UNCREDITED=""; UNCREDITED_N=0
   while IFS=$'\x1f' read -r rc_class rc_sha rc_pr rc_rel rc_text; do
@@ -1254,6 +1257,12 @@ CORREL="$(printf '%s' "$CARDS" | jq -c --argjson dls "$DLS_J" --argjson prs "$PR
       | if $m == null or $m.s != "pull" or $m.n == "" then null
         else ($m.n | norm) as $n | if $n == "0" then null else {repo: $m.r, n: $n} end end
     end;
+  # one_line: card text as a report prints it. Anyone who can edit a card writes these fields, and a
+  # line break or escape sequence in one would forge lines in the job log or leave the code block of
+  # the step summary.
+  def one_line:
+    if . == null then null
+    else explode | map(if . < 32 or (. >= 127 and . < 160) then 63 else . end) | implode end;
   [ .[]
     | . as $c
     | ($c.payload.dl_number | norm) as $cdl
@@ -1300,11 +1309,12 @@ CORREL="$(printf '%s' "$CARDS" | jq -c --argjson dls "$DLS_J" --argjson prs "$PR
         dl: (if $byDl then $cdl else null end),
         pr: (if $byPr then $pref.n elif $byBare or $byDiv then $cpr else null end),
         card: (if $byId then $cid else null end),
-        src: $csrc,
+        # src, prsrc and prnamed are only printed; every comparison is above.
+        src: ($csrc | one_line),
         # The leg a rejection is reported on: the DL leg when the card matched on its DL, else the PR leg.
         leg: (if $byDl then "dl" else "pr" end),
-        prsrc: (if $byPr then $pref.repo else null end),
-        prnamed: (if $byDiv then "\($pref.repo)#\($pref.n)" else null end),
+        prsrc: (if $byPr then ($pref.repo | one_line) else null end),
+        prnamed: (if $byDiv then "\($pref.repo | one_line)#\($pref.n)" else null end),
         # match        — promote it: a leg matched THIS repo (or, on the DL leg, qualification is OFF),
         #                or the caller named its ID, which is not a repo-scoped counter.
         # foreign      — ref-matched, but the card belongs to a DIFFERENT repo.

@@ -384,7 +384,12 @@ if [[ -z "$API" ]]; then
     exit 0
 fi
 if ! kb_require_known_api_host "$API"; then
-    echo "── Dev board snapshot — SKIPPED: api host '$(kb_url_host "$API")' is not a declared one — set KANBAN_EXPECTED_HOST to it (or fix KBCARD_API) in ~/.kanban-host.env ──"
+    host_shown="$(kb_url_host "$(kb_redact_url_userinfo "$API")")"
+    if [[ "$host_shown" == "$KB_URL_USERINFO_MASK" ]]; then
+        echo "── Dev board snapshot — SKIPPED: the api host is not a declared one, and is not printed because it cannot be told apart from a password — $KB_URL_HOST_HIDDEN_FIX in ~/.kanban-host.env ──"
+    else
+        echo "── Dev board snapshot — SKIPPED: api host '$host_shown' is not a declared one — set KANBAN_EXPECTED_HOST to it (or fix KBCARD_API) in ~/.kanban-host.env ──"
+    fi
     exit 0
 fi
 
