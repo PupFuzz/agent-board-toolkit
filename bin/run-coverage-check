@@ -307,8 +307,9 @@ function splitflow(s, arr,   t,n,i,k,v,tmp){
 }
 # GitHub filter-pattern glob → ERE. `**` crosses `/`, `*` does not; `**/` as a whole folder name
 # also matches no folder; `?` makes the character before it optional, which is what it means in
-# an ERE too. Everything else is escaped to a literal, which is why badglob() below must refuse the constructs that would
-# silently BECOME literals here (a `[a-z]` class would match the four characters).
+# an ERE too. Everything else is escaped to a literal, which is why badglob() below must refuse
+# the constructs that would silently BECOME literals here (a `[a-z]` class would match the four
+# characters).
 function g2re(p,  i,n,c,out){
   out="^"; n=length(p)
   for(i=1;i<=n;i++){
