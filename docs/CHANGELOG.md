@@ -18,6 +18,11 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
+- **card#16327** (#PRNUM) — **`board-card-start` no longer moves the wrong card for two kinds of branch name.** This matters only in a repository where a checkout moves cards (`git config kanban.automove-on-checkout true`), or when you run the tool by hand.
+  - **A word that ends in "dl" is no longer read as a decision number.** `feat/card-4524-sdl2-port` and `fix/kdl-2-parser-card-4524` were read as DL-2. The card that carries DL-2 was moved and assigned instead of card 4524; if there was none, card 4524 got the false number DL-0002 when it had no number. Now `dl` counts only at the start of the name or after `/`, `-` or `_`, as `card` does: `fix/dl-2-x` is still DL-2, but `fix/x.dl-2` no longer is.
+  - **When several cards carry the same decision number, the card that the branch names is moved.** With DL-5 on cards 100 and 200, `fix/card-200-dl-5` moved card 100, and the check at `git push` said that card 200 had not been looked at. A branch that names none of them still moves the first card that the board lists.
+  - **The check at `git push`** reads the number in the same way, so it now also warns about `feat/card_4524-sdl2-port`, where `card_4524` is not a spelling that moves a card.
+  - **Upgrade:** none. A card that was moved or numbered wrongly before is not corrected: look for a decision number that came from such a branch name. **[vendor]** re-vendor `bin/board-card-start` to get it.
 - **card#16374** (#602) — **⚠ Input refused that was accepted before: `promote-released-cards` no longer joins two numbers that have a space between them.** `--cards "12 34"` was read as card 1234. Card 1234 was moved if it was on the board (with `--shipped-stages`, only from one of those columns), and cards 12 and 34 were not. `--shipped-stages` had the same fault.
   - **Now `rc 2`**, before the board is read, when a space, tab or line break stands inside a list item, such as ids copied one per line. Separate the ids with commas.
   - **As before:** whitespace around a comma or at the ends is allowed, as in `--cards "12, 34"`.

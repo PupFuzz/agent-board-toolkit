@@ -8,7 +8,8 @@
 # Correlation — try-in-order-with-fallback (framework contract #112), on the
 # OUTCOME of a token not its presence:
 #   1. A DL-NNN token (e.g. feature/dl156-foo) that RESOLVES → the board card whose
-#      payload.dl_number is DL-NNN. A co-present card-id token is ignored (loud).
+#      payload.dl_number is DL-NNN; of several, the one the branch's card-id token
+#      names, else the first. A card-id token that names none of them is ignored (loud).
 #   2. A DL-NNN that resolves to NO card → fall through to a CARD-ID token in the
 #      same branch (never dead-end — the unstamped-card class). When we resolve via
 #      the card-id path AND a DL was named, payload.dl_number is STAMPED if empty
@@ -771,14 +772,14 @@ if [ -n "$dl" ]; then
     # operator's only lead and wrong on three rcs out of four.
     cards="$(kb_xtrace_off; fetch_board_cards "$api" "$token" "$board")" \
         || bcs_skip "board $board did not return a complete card list (fetch rc=$?)"
-    cid="$(printf '%s' "$cards" | jq -r --argjson want "$dl" "$KB_JQ_REF_CANON"'
+    cid="$(printf '%s' "$cards" | jq -r --argjson want "$dl" --arg named "$cid_token" "$KB_JQ_REF_CANON"'
         [ .[]
           | (.payload.dl_number | norm) as $n
           | select($n != "")
           | select(($n | tonumber) == $want)
-          | .id ] | .[0] // empty' 2>/dev/null)"
+          | .id ] | (map(select(tostring == $named)) + .) | .[0] // empty' 2>/dev/null)"
     if [ -n "$cid" ]; then
-        # (1)/(3) DL resolved → it wins. A co-present card-id token is ignored (loud).
+        # (1)/(3) DL resolved → it wins. A card-id token that names none of its cards is ignored (loud).
         label="DL-$dl"
         if [ -n "$cid_token" ] && [ "$cid_token" != "$cid" ]; then
             echo "board-card-start: branch names DL-$dl (card #$cid) and #$cid_token — DL wins; #$cid_token ignored" >&2

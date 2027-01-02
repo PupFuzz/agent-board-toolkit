@@ -1542,6 +1542,17 @@ if command -v git >/dev/null 2>&1 && [[ -n "${TMP:-}" && "${HOME:-}" == "${TMP:-
     KB_STUB_SEARCH_DATA="$_d89" KB_STUB_SEARCH_TOTAL=1 _vrun fix/712-dl-89
     _varm "DL resolved, typed leading id differs (not in the bridge grammar)" fix/712-dl-89 resolved "card #4242 (DL-89)"
     eq "typed id + DL: the subject is the DL's card" "4242|712" "$(_vget fix/712-dl-89 subject)|$(_vget fix/712-dl-89 card)"
+    # Several cards carry the DL: the one the branch names is chosen, whatever its place in the list.
+    _d5='[{"id":6200,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"DL-5"}},{"id":4242,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"DL-0005"}}]'
+    for _nb in fix/card-4242-dl-5 fix/4242-dl-5; do
+        KB_STUB_SEARCH_DATA="$_d5" KB_STUB_SEARCH_TOTAL=2 _vrun "$_nb"
+        _varm "two cards carry DL-5, $_nb" "$_nb" resolved "card #4242 (DL-5)"
+        eq "$_nb: 4242 is the one card moved, with no conflict line" '{"workflow_stage_id":84}|false|0' \
+           "$(kb_stub_bodies PATCH /tasks/4242.json | jq -cS 'select(has("workflow_stage_id"))')|$(has "DL wins" "$_out")|$(kb_stub_count_any /tasks/6200.json)"
+    done
+    KB_STUB_SEARCH_DATA="$_d5" KB_STUB_SEARCH_TOTAL=2 _vrun fix/card-712-dl-5
+    _varm "two cards carry DL-5, the branch names a third" fix/card-712-dl-5 not_checked \
+        "DL-5 resolved card #6200; the branch's own card #712 was not judged"
     # "dl" inside a word is no DL: neither a card that carries that number is taken, nor the number stamped.
     _d2='[{"id":6200,"board_id":42,"workflow_stage_id":81,"payload":{"dl_number":"DL-2"}}]'
     for _nb in feat/card-4242-sdl2-port fix/kdl-2-parser-card-4242; do
