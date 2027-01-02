@@ -24,7 +24,7 @@ git config kanban.automove-on-checkout true     # in each repo whose cards you w
 
 In an armed repo, `hooks/post-checkout` → calls `bin/board-card-start`, which:
 1. correlates the branch to a card — **try-in-order-with-fallback** (framework contract #112), on the *outcome* of a token not its presence:
-   - a **`DL-NNN`** token (e.g. `feature/dl156-foo`) that **resolves** → the card whose `dl_number` is `DL-NNN` (a co-present card-id token is ignored, loudly); or
+   - a **`DL-NNN`** token (e.g. `feature/dl156-foo`) that **resolves** → the card whose `dl_number` is `DL-NNN` (a co-present card-id token is ignored, loudly). `dl` counts only at the start of the name or after `/`, `-` or `_`, so `sdl2` or `kdl-2` is not a DL; or
    - a `DL-NNN` that resolves to **no card** → **falls through** to a **card-id** token in the same branch (never dead-ends — the unstamped-card class). When the card is selected via the card-id path *and* the branch also named a DL, `payload.dl_number` is **stamped if empty** (never overwriting a differing stamp) so the downstream DL-correlated movers (bridge writeback, release promote) stop no-op'ing on the card; or
    - no `DL-NNN` → a **card-id** token → that card (task) id directly. Recognized as an explicit `card2950` / `card-2950` / `card/2950` / `card#2950` (the separator after `card` is **optional** since card-4621, so the natural glued `card2950` spelling correlates too) or a bare `#2950` anywhere, or the leading id of a typed branch (`feat/2950-…`, `fix/2950`, `chore/2950/…`). This covers routine FR/bug work branched by card id *before* a DL exists; or
    - a `DL-NNN` present but resolving to nothing with **no card-id fallback** → a loud no-op (a high-value miss), never silent.

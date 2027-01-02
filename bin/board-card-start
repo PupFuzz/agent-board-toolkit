@@ -216,6 +216,12 @@ _bcs_typed_card_id() {
         | grep -oE '[0-9]{3,}' | head -1 | sed 's/^0*//'
 }
 
+# _bcs_dl_token <branch>: the first DL token (`dl5`, `DL-5`) at a token boundary, as spelled, or
+# nothing. Inside a word (`sdl2`, `kdl-2`) it is not a DL.
+_bcs_dl_token() {
+    printf '%s\n' "${1:-}" | grep -oiE '(^|[/_-])dl-?[0-9]+' | head -1 | sed 's#^[/_-]##'
+}
+
 # _bcs_branch_lint_warning <branch>: fail-soft ADVISORY for the pre-push hook (card-4621).
 # Empty (no warning) when the branch already carries a token the auto-move grammar
 # recognizes — a DL, an explicit card id, or a typed leading id — OR when there is no
@@ -227,7 +233,7 @@ _bcs_branch_lint_warning() {
     local branch="${1:-}"
     [ -n "$branch" ] || return 0
     # Already correlates → nothing to warn about.
-    [ -n "$(printf '%s\n' "$branch" | grep -oiE 'dl-?[0-9]+' | head -1)" ] && return 0
+    [ -n "$(_bcs_dl_token "$branch")" ] && return 0
     [ -n "$(_bcs_explicit_card_id "$branch")" ] && return 0
     [ -n "$(_bcs_typed_card_id "$branch")" ] && return 0
     # `card`/`#` at a boundary + a separator OUTSIDE the accepted set (`-` `/` `#` glued) + digits.
@@ -573,9 +579,9 @@ _bcs_verdict_flush() {
 }
 trap _bcs_verdict_flush EXIT
 
-# DL token from the branch name (case-insensitive); kb_dl_num strips zeros and
-# rejects a non-DL, so a malformed token degrades to the card-id path below.
-dltok="$(printf '%s\n' "$branch" | grep -oiE 'dl-?[0-9]+' | head -1 || true)"
+# DL token from the branch name; kb_dl_num strips zeros and rejects a non-DL, so a malformed
+# token degrades to the card-id path below.
+dltok="$(_bcs_dl_token "$branch")"
 dl=""
 [ -n "$dltok" ] && dl="$(kb_dl_num "$dltok" 2>/dev/null || true)"
 
