@@ -646,8 +646,7 @@ mv "$TMP/token.away" "$KB_STUB_TOKEN_FILE"
 echo "-- the refusals come from the rule file --"
 # A kbcard beside an EDITED rule file: T1 at 20 and a new T6 prefix. The real file accepts both
 # titles below, the edited one refuses them — so the limit and the list are read, not restated.
-RE_BIN="$TMP/rules-edit/kbcard"; mkdir -p "$TMP/rules-edit"
-cp "$(readlink -f "$BIN")" "$RE_BIN"; cp "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" "$TMP/rules-edit/"
+RE_BIN="$TMP/rules-edit/kbcard"; _cp_bin "$BIN" "$TMP/rules-edit"
 jq '(.title.rules[] | select(.id == "T1") | .checks[0].limit) = 20
     | (.title.rules[] | select(.id == "T6") | .checks[0].values) += ["WIBBLE:"]' "$RULES" > "$(dirname "$RE_BIN")/_card-text-rules.json"
 kb_stub_reset; rc=0; err="$("$RE_BIN" "${PC[@]}" --name 'A title of thirty characters' 2>&1 >/dev/null </dev/null)" || rc=$?
@@ -827,8 +826,7 @@ eq "REQUESTED BY: operator (via sola-pm) → tagged" '0|["type:fr","operator-dir
 kbc --board dbar patch --task 607 --column backlog
 eq "  control: a patch writing no description reads no tag rule" '0|null' "$rc|$(_od_tags PATCH /tasks/607.json)"
 # The rule is the file's: a kbcard beside an edited copy tags what that copy says.
-OD_BIN="$TMP/od-edit/kbcard"; mkdir -p "$TMP/od-edit"
-cp "$(readlink -f "$BIN")" "$OD_BIN"; cp "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" "$TMP/od-edit/"
+OD_BIN="$TMP/od-edit/kbcard"; _cp_bin "$BIN" "$TMP/od-edit"
 jq '.description.derived_tags[0] |= (.tag = "planted-tag" | .leading_words = ["SOLA-PM"])' "$RULES" > "$TMP/od-edit/_card-text-rules.json"
 kb_stub_reset; rc=0; err="$("$OD_BIN" --board dbar create-card --type fr --name 'A plain title' \
     --description "${OD_TN}"'REQUESTED BY: sola-pm, 2026-10-29' 2>&1 >/dev/null </dev/null)" || rc=$?

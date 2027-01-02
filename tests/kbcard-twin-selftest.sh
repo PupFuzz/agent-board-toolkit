@@ -240,8 +240,7 @@ eq "an exported KB_TWIN_BOARDS does not reach a board env that declares none" "0
    "$rc|$(kb_stub_count GET 'board_id=43')"
 
 echo "-- a rule file the check cannot use refuses; it never passes --"
-RF_DIR="$TMP/rule-file"; mkdir -p "$RF_DIR"
-cp "$(readlink -f "$BIN")" "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" "$RF_DIR/"
+RF_DIR="$TMP/rule-file"; _cp_bin "$BIN" "$RF_DIR"
 # kbc_rules <jq filter> [title] — create a card under the shipped rule file edited by the filter. The
 # default title HAS a twin on its board, so a check that turned itself off would POST it.
 kbc_rules() {
@@ -301,8 +300,8 @@ eq "a token_ere jq cannot compile → rc 2, NO card created, naming the board" "
 echo "-- the control: the refusal is the twin check's --"
 # With the check's return removed, the SAME twin title must reach the wire; otherwise the
 # "NO card created" assertions above would hold for a call that could never have been sent.
-MUT_DIR="$TMP/mut"; mkdir -p "$MUT_DIR"
-cp "$(dirname "$(readlink -f "$BIN")")/_kb-board-lib.sh" "$(dirname "$(readlink -f "$BIN")")/_card-text-rules.json" "$MUT_DIR/"
+MUT_DIR="$TMP/mut"; _cp_bin "$BIN" "$MUT_DIR"
+cp "$(dirname "$(readlink -f "$BIN")")/_card-text-rules.json" "$MUT_DIR/"
 sed 's/^\(    _kbc_twin_check "\$name" "\$not_dup"\) || return \$?$/\1 || :/' "$(readlink -f "$BIN")" > "$MUT_DIR/kbcard"
 chmod +x "$MUT_DIR/kbcard"
 cmp -s "$MUT_DIR/kbcard" "$(readlink -f "$BIN")" && bad "the mutation matched nothing — the control would run the unmutated check"
