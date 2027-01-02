@@ -49,6 +49,18 @@ from __future__ import annotations
 import glob
 import importlib.util
 import os
+import re
+
+# C0, DEL and U+0080–U+009F: the characters of `c0_header` in `_kb-board-lib.sh`.
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def display(value) -> str:
+    """`value` as a report prints it, each control character as `?`. Whoever can edit a card or
+    a pull request writes this text: an escape sequence in it can erase the lines above, and a
+    line break can forge a line of the report. Give it one value or one finished line, never
+    text whose own line breaks must stay."""
+    return _CONTROL_RE.sub("?", str(value))
 
 
 def resolve_kanban_common() -> "str | None":

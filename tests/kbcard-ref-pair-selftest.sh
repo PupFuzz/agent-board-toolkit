@@ -58,6 +58,13 @@ eq "…names the stored URL and the PR it names"              "true" \
    "$(has "the card's pr_url names PR 178 in acme/widget" "$err")"
 eq "…and says nothing was written"                          "true" "$(has 'NOTHING WAS WRITTEN' "$err")"
 eq "…and prints no write echo"                              ""  "$out"
+# The repository in a refusal is read from the stored URL, so it is card text on a terminal.
+KB_STUB_PAYLOAD='{"pr_number":178,"pr_url":"https://github.com/acme/wid\u001b[1A\u009b2Kget/pull/178"}' kbc patch --task 505 --pr 179
+eq "control characters in the stored URL → rc 2, no PATCH, printed as ?" "2|0|0|true" \
+   "$rc|$(npatch)|$(_ctl_count "$err")|$(has 'names PR 178 in acme/wid?[1A?2Kget, so' "$err")"
+KB_STUB_PAYLOAD='{"pr_number":178,"pr_url":"https://github.com/acme/wid\u001b[1Aget/issues/7"}' kbc patch --task 505 --pr 178
+eq "…and in the refusal of a PR number that no PR URL names" "2|0|0|true" \
+   "$rc|$(npatch)|$(_ctl_count "$err")|$(has 'in acme/wid?[1Aget' "$err")"
 # --pr is compared through the tool's own normalisation, so a decorated spelling diverges or
 # agrees exactly as its bare number does.
 KB_STUB_PAYLOAD="$PR178" kbc patch --task 505 --pr '#179'

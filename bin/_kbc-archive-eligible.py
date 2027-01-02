@@ -106,7 +106,7 @@ def main() -> int:
             continue
         except Exception as e:  # noqa: BLE001
             print(f"⚠ kbc-archive-eligible: board {bc.get('board_id')} ({key}): "
-                  f"board read FAILED — {e}", file=sys.stderr)
+                  f"board read FAILED — {lib.display(e)}", file=sys.stderr)
             errors += 1
             continue
 
@@ -132,19 +132,19 @@ def main() -> int:
                 ok, reason = may_archive(card, resolve, surviving_cards=surviving)
             except Exception as e:  # noqa: BLE001 — a primitive fault is loud, not silent
                 print(f"⚠ kbc-archive-eligible: board {bc.get('board_id')} ({key}) "
-                      f"card #{card.get('id')}: may_archive raised — {e}",
+                      f"card #{card.get('id')}: may_archive raised — {lib.display(e)}",
                       file=sys.stderr)
                 errors += 1
                 continue
             if ok:
                 col = name.get(card.get("workflow_stage_id")) or "?"
-                eligible.append(
+                eligible.append(lib.display(
                     f"#{card.get('id')}  {card.get('name') or ''}  [{col}]  "
-                    f"— {reason}")
+                    f"— {reason}"))
             elif resolve.read_error:   # the gate stops at the source that holds the card
-                unread.append(resolve.read_error)
+                unread.append(lib.display(resolve.read_error))
             else:
-                held.append(f"#{card.get('id')}: {reason}")
+                held.append(lib.display(f"#{card.get('id')}: {reason}"))
 
         print(f"\n[ARCHIVE-ELIGIBLE] board {bc.get('board_id')} ({key}): "
               f"{len(terminal)} done card(s) not yet archived")

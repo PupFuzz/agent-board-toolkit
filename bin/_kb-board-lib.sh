@@ -2760,6 +2760,28 @@ kb_dl_int_lenient() {
     printf '%s' "$((10#$d))"   # 10# forces base-10 so a zero-padded value isn't read as octal
 }
 
+# KB_JQ_C0_DEFS: the sanitizer for untrusted text from the board, as a jq prelude. An embedded ESC
+# is a terminal command: `ESC[2K ESC[1A` erases the line above, and with it the name of the card or
+# comment the text belongs to. `display` in `_kbc-archive-lib.py` is c0_header for the Python reports.
+# A control character is a C0 control, DEL, or U+0080–U+009F: a terminal can read U+009B as `ESC [`.
+#   c0_safe   — every control but LF and TAB becomes `?`. For CONTENT that is printed INDENTED: the
+#               newline is what the renderer splits on, and a tab only moves the cursor forward, while
+#               replacing it would damage every pasted diff or log.
+#   c0_header — every control becomes `?`, LF and TAB included. For a HEADER line made of response
+#               fields: a newline there would start a second, FORGED header. Apply it to the ASSEMBLED
+#               line, because ids arrive as numbers and `explode` on a number is a jq error.
+#   c0_json   — any value as JSON text that decodes to the same value and holds no control. `tojson`
+#               alone leaves U+0080–U+009F as they are.
+# By CODEPOINT and not by a `gsub` character class: jq's regex engine does not read `\uXXXX`, so
+# `gsub("[\\u0000-\\u001f]"; …)` replaces ordinary characters and leaves the ESC alone.
+KB_JQ_C0_DEFS='
+      def c0_ctl: . < 32 or (. >= 127 and . < 160);
+      def c0_safe: explode | map(if c0_ctl and . != 10 and . != 9 then 63 else . end) | implode;
+      def c0_header: explode | map(if c0_ctl then 63 else . end) | implode;
+      def c0_json: ("0123456789abcdef" | explode) as $hex
+        | tojson | explode
+        | map(if c0_ctl then 92, 117, 48, 48, $hex[. / 16 | floor], $hex[. % 16] else . end) | implode;'
+
 # KB_JQ_REF_CANON — the ONE-DECORATED-INTEGER rule as a jq program fragment, for every
 # lib-sourcing reader of a STORED correlation stamp. It defines `def norm:`, which answers the
 # bare zero-stripped integer of a value that is exactly one digit run with optional non-digit

@@ -217,6 +217,29 @@ expected="── Dev board snapshot — boards are the source of truth (memory i
 eq "CONTROL rc 0: the complete-read render is byte-identical" "$expected" "$out"
 eq "CONTROL rc 0: exits 0"                                    "0" "$SNAP_RC"
 
+# --- a card title or a column name cannot move, erase or add a line ---------
+FORGED='    #999 [stage 84] forged card'
+ONE_SAVED="$KB_STUB_ONE" PRELOAD_SAVED="$KB_STUB_PRELOAD"
+KB_STUB_ONE="$(jq -cn --arg forged "$FORGED" '{data:[
+    {id:103,workflow_stage_id:84,name:("real, é 日本 👩‍💻\n" + $forged),tags:[]},
+    {id:102,workflow_stage_id:84,name:"\u001b[1A\u001b[2Kesc \u009b1A\u007f end",tags:[]},
+    {id:101,workflow_stage_id:84,name:null,tags:[]}],meta:{total:3,last_page:1}}')"
+KB_STUB_PRELOAD='{"data":{"workflows":[{"stages":[{"id":84,"name":"In\u001b[2K Progress"}]}]}}'
+out="$(snap complete)"
+eq "control characters in titles and a column name: each card keeps one line, in both lists" \
+   "── Dev board snapshot — boards are the source of truth (memory is a cache) ──
+• T: in-flight 3
+    #103 [In?[2K Progress] real, é 日本 👩‍💻?$FORGED
+    #102 [In?[2K Progress] ?[1A?[2Kesc ?1A? end
+    #101 [In?[2K Progress] null
+── Untriaged cards — triage is my responsibility; none may be silently missed ──
+⚠ T: 3 UNTRIAGED — run the /triage-cards skill (newest first):
+    #103 [stage 84] real, é 日本 👩‍💻?$FORGED
+    #102 [stage 84] ?[1A?[2Kesc ?1A? end
+    #101 [stage 84] null" "$out"
+eq "…and exits 0" "0" "$SNAP_RC"
+KB_STUB_ONE="$ONE_SAVED" KB_STUB_PRELOAD="$PRELOAD_SAVED"; unset ONE_SAVED PRELOAD_SAVED FORGED
+
 # --- the roster file's location: the lib's default when unset, the override when set (card#11714) ---
 # Each arm reads a roster whose label only that arm's file carries, so a resolver that read the
 # other path — or neither, falling back to the hardcoded pair — renders a different first line.
@@ -246,6 +269,10 @@ eq "old lib: STDOUT is the one SKIPPED line naming the missing function" \
    "── Dev board snapshot — SKIPPED: the _kb-board-lib.sh beside this script predates kb_snapshot_boards_file — re-vendor it together with board-snapshot (INSTALL.md §6b) ──" \
    "$out"
 eq "old lib: fail-soft — exits 0" "0" "$old_rc"
+{ cat "$HERE/../bin/_kb-board-lib.sh"; echo 'unset KB_JQ_C0_DEFS'; } > "$oldlib_dir/_kb-board-lib.sh"
+out="$(bash "$oldlib_dir/board-snapshot" 2>/dev/null)"; old_rc=$?
+eq "a lib without KB_JQ_C0_DEFS: the one SKIPPED line names it, and exits 0" "0|1|true" \
+   "$old_rc|$(wc -l <<<"$out" | tr -d ' ')|$(has 'SKIPPED: the _kb-board-lib.sh beside this script predates KB_JQ_C0_DEFS' "$out")"
 
 # --- positive 1: the page cap (rc 3) ---------------------------------------
 out="$(snap cap 1)"

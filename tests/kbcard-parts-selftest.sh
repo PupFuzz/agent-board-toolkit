@@ -36,6 +36,13 @@ run_copy help
 eq "without any of them: one line that names them all" "1|1|${PARTS[*]}" \
    "$rc|$(grep -c '' <<<"$err")|$(grep -oE '_kbc-[a-z-]+\.sh' <<<"$err" | LC_ALL=C sort | paste -sd' ' -)"
 
+echo "== a copy beside a shared lib without the display filter refuses =="
+copy_without
+echo 'unset KB_JQ_C0_DEFS' >> "$COPY/_kb-board-lib.sh"
+run_copy help
+eq "rc 1, nothing on stdout, one line that names it and the repair" "1||1|true|true" \
+   "$rc|$out|$(grep -c '' <<<"$err")|$(has 'predates KB_JQ_C0_DEFS' "$err")|$(has 're-vendor it together with kbcard' "$err")"
+
 echo "== the recipe of docs/INSTALL.md finds every file a copied kbcard reads =="
 # The recipe starts with a cd to the checkout in HOME, which is this one here.
 ln -s "$(cd "$HERE/.." && pwd)" "$HOME/agent-board-toolkit"

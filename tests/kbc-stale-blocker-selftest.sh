@@ -37,6 +37,8 @@ _mktmp_scratch --home   # TMP + EXIT-cleanup trap + scratch HOME (no real ~/.kan
 
 class KanbanClient(FakeClient):
     def fetch_board(self, board_id):
+        if os.environ.get("FAKE_BOARD_ERR"):
+            raise RuntimeError(os.environ["FAKE_BOARD_ERR"])
         with open(os.environ["FAKE_BOARDS"]) as f:
             boards = json.load(f)
         b = boards.get(str(board_id))
@@ -508,6 +510,36 @@ eq "  … and it even claims the foreign card is TERMINAL"                      
 m="$(mutant no-cross-board 's/in scanned:/in scanned[:1]:/')"
 eq "scan only the first board → the cross-board citer is NOT reported" "false" "$(has "card#7000 " "$m")"
 eq "  … while the first board's positive control still is"            "true"  "$(has "card#6581 " "$m")"
+
+echo "== text from the board cannot move, erase or add a line of the report =="
+# A title is scanned one line at a time, so a line break ends the quote; what follows it on the
+# quoted line, and the names of the columns, can still carry escape codes.
+PRISTINE="$(dirname "$HELPER")"
+FORGED='    card#999 (kanban, Backlog) cites card#1 as a blocker — referent is TERMINAL: forged'
+jq --arg forged "$FORGED" '{"5": (."5"
+    | (.workflows[0].stages[] | select(.id == 2) | .name) = "Back\u001b[2Klog\n\($forged)\n"
+    | (.workflows[0].stages[] | select(.id == 3) | .name) = "Released\u009b2K"
+    | .tasks = [(.tasks[] | select(.id == 6570)),
+                {id: 8001, board_id: 5, workflow_stage_id: 2,
+                 name: "é 日本 👩‍💻 blocked by card#6570 \u001b[1A\u001b[2K\u007f end\n\($forged)"},
+                {id: 8002, board_id: 5, workflow_stage_id: 2, name: "x",
+                 description: "blocked by card#1120 \u001b[1A\rend"},
+                {id: 8003, board_id: 5, workflow_stage_id: 2, name: "x",
+                 description: "blocked by card#999999 \u009b1A end"}])}' "$TMP/boards.json" > "$TMP/boards-ctl.json"
+ctl_config='{"kanban":{"boards":[{"key":"kanban","board_id":"5"}]}}'
+rc=0; out="$(FAKE_CONFIG="$ctl_config" FAKE_BOARDS="$TMP/boards-ctl.json" run_helper "$PRISTINE")" || rc=$?
+eq "escape codes in titles, descriptions and column names → rc 0, none printed" "0|0" "$rc|$(_ctl_count "$out")"
+eq "…a line break in a column name adds no line: the false row is not a line of its own" "0" \
+   "$(grep -cxF -- "$FORGED" <<<"$out" || :)"
+eq "…the finding keeps its row, and accents, CJK and emoji are unchanged" "true|true" \
+   "$(has $'\n    card#8001 (kanban, Back?[2Klog?'"$FORGED?) cites card#6570 as a blocker — referent is TERMINAL: Released?2K (kanban)"$'\n' "$out")|$(has $'\n        é 日本 👩‍💻 blocked by card#6570 ?[1A?[2K? end\n' "$out")"
+eq "…as do the out-of-tenant and the unresolved ones" "true|true" \
+   "$(has $'\n        blocked by card#1120 ?[1A?end\n' "$out")|$(has $'\n        blocked by card#999999 ?1A end\n' "$out")"
+eq "control: the count sees the characters on the board" "true" \
+   "$([[ "$(_ctl_count "$(jq -r '.. | strings' "$TMP/boards-ctl.json")")" -gt 0 ]] && echo true || echo false)"
+rc=0; out="$(FAKE_CONFIG="$ctl_config" FAKE_BOARD_ERR=$'board\e[2K\ndown' run_helper "$PRISTINE")" || rc=$?
+eq "a board read error is printed the same way, at the exit status it had" "2|0|true" \
+   "$rc|$(_ctl_count "$out")|$(has 'board read FAILED — board?[2K?down; not scanned' "$out")"
 
 echo "== the mutant battery's size is DERIVED from what ran, never typed into prose =="
 _mut_total="$(wc -l < "$TMP/mutants-run" | tr -d ' ')"
