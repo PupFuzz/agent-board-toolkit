@@ -39,6 +39,10 @@
 #     kb_card_pinned in _kb-board-lib.sh, shared with `kbcard move --card-start`. They were
 #     this file's alone until card#9556 — which is why the OTHER starter,
 #     hooks/agent-dispatch-card-start, had neither of them.
+#   - OUR OWN BRANCHES ONLY: run without a branch argument, as the hook runs it, a branch that comes
+#     from a pull request or another repository starts, stamps and assigns nothing, and so does one
+#     git's local log and settings do not show to be ours. One line says so. A branch named as an
+#     argument is not asked: that is a person's choice.
 #   - BOARD-SCOPED: the resolved card must be on the repo's configured board.
 #   - RECORDED: every mover run on a named branch leaves the board's verdict on that branch in a
 #     local record, which the pre-push `--lint` repeats without a request (the record's contract
@@ -283,6 +287,67 @@ _bcs_board_id() {
 _bcs_uint_lt() {
     local LC_ALL=C
     [ "${#1}" -lt "${#2}" ] || { [ "${#1}" -eq "${#2}" ] && [[ "$1" < "$2" ]]; }
+}
+
+# _bcs_own_remote: the remote that is this repository — the one `gh` marked as its base, else `origin`,
+# else the only one. Nothing when git's settings do not say. In a clone that `gh` made of a fork,
+# `origin` is the fork and another remote carries the mark.
+_bcs_own_remote() {
+    local r
+    r="$(git config --get-regexp '^remote\..*\.gh-resolved$' '^base$' 2>/dev/null)"
+    r="${r%%$'\n'*}"; r="${r#remote.}"; r="${r%.gh-resolved base}"
+    [ -n "$r" ] || r="$(git remote 2>/dev/null)"
+    case $'\n'"$r"$'\n' in *$'\norigin\n'*) r=origin ;; esac
+    case "$r" in *$'\n'*) ;; *) printf '%s' "$r" ;; esac
+}
+
+# _bcs_own_fetch <log entry> <branch> <own remote>: did that `git fetch` store our own branch of the
+# same name? git logs the command's arguments as they were given, so a pull request's ref, another
+# remote or an address shows there, and every spelling but the plain one is refused.
+_bcs_own_fetch() {
+    local w words said=""
+    read -ra words <<<"${1%%: *}"
+    for w in "${words[@]}"; do
+        case "$w" in -*) ;; *) w="${w#+}"; said="$said ${w//refs\/heads\//}" ;; esac
+    done
+    [ "$said" = " fetch $3 $2:$2" ]
+}
+
+# _bcs_not_ours <branch>: why a checkout of <branch> must not start a card, or nothing when git shows
+# that the branch is ours. Reads only git's log of the branch and its settings, so it needs no network.
+# ⛔ THE LOG IS READ FIRST, because `gh pr checkout` fetches the pull request into the branch, checks it
+# out (which fires the hook), and only then writes the branch's settings: at the hook there are none.
+# What neither shows to be ours is refused, so a clone that keeps no log of its branches starts a
+# card only for a branch that tracks one of ours.
+_bcs_not_ours() {
+    local b="$1" own line birth="" start ref
+    local foreign="the branch comes from a pull request or from another repository"
+    own="$(_bcs_own_remote)"
+    # Newest first, so the last line is how the branch came to be.
+    while IFS= read -r line; do
+        birth="$line"
+        case "$line" in fetch*) _bcs_own_fetch "$line" "$b" "$own" || { printf '%s' "$foreign"; return 0; } ;; esac
+    done <<<"$(git reflog show --format=%gs "refs/heads/$b" -- 2>/dev/null)"
+    ref="$(git config --get "branch.$b.remote" 2>/dev/null) $(git config --get "branch.$b.merge" 2>/dev/null)"
+    case "$ref" in
+        " "*|". "*) ;;
+        "$own refs/heads/"*) return 0 ;;
+        *) printf '%s' "$foreign"; return 0 ;;
+    esac
+    case "$birth" in
+        fetch*) return 0 ;;
+        "branch: Created from FETCH_HEAD") ;;
+        "branch: Created from "*)
+            start="${birth#branch: Created from }"
+            if ref="$(git rev-parse --symbolic-full-name "$start" 2>/dev/null)"; then
+                case "$ref" in
+                    "refs/remotes/$own/"*) return 0 ;;
+                    refs/remotes/*) printf '%s' "$foreign"; return 0 ;;
+                    *) return 0 ;;
+                esac
+            fi ;;
+    esac
+    printf '%s' "git does not say whether the branch is from this repository"
 }
 
 _bcs_id_space_rule="card ids and GitHub issue/PR numbers are separate id spaces — cut the branch from the CARD id ('fix/card-<card-id>-slug'), never from an issue/PR number: a wrong number moves no card on checkout, and since the branch beats the PR title at merge, closes none"
@@ -542,7 +607,8 @@ while [ "$#" -gt 0 ]; do
     branch="$arg"
 done
 
-[ -n "$branch" ] || branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+branch_named=1
+[ -n "$branch" ] || { branch_named=0; branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"; }
 [ -n "$branch" ] && [ "$branch" != "HEAD" ] || exit 0
 
 if [ "$lint_mode" = 1 ]; then
@@ -598,6 +664,17 @@ cid_token="$(_bcs_card_id "$branch")"
 [ -n "$(_bcs_explicit_card_id "$branch")" ] && cid_explicit=1   # matched the explicit card#N / #N grammar (a named card)
 
 [ -n "$dl" ] || [ -n "$cid_token" ] || { _bcs_verdict not_checked "" "the branch name carries no DL or card-id token"; exit 0; }
+
+# Whoever opens a pull request chooses its branch name, so a name that only came with a checkout
+# decides nothing unless the branch is ours. A name given as an argument is the caller's own choice.
+if [ "$branch_named" = 0 ]; then
+    not_ours="$(_bcs_not_ours "$branch")"
+    if [ -n "$not_ours" ]; then
+        _bcs_verdict not_checked "" "$not_ours, so no card is started" \
+            "if the work is yours, pass the branch name to board-card-start by hand"
+        bcs_skip "$bcs_verdict_reason; $bcs_verdict_remedy"
+    fi
+fi
 
 command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || bcs_skip "curl and jq are both required but not both on PATH"
 

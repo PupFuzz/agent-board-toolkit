@@ -38,6 +38,8 @@
 #   carries the card's token is either
 #     (a) OPEN, or
 #     (b) MERGED by a commit that is on the integration branch but NOT in the release head.
+#   A PR FROM A FORK COUNTS FOR NO CARD, open or merged: its author chooses the branch name. That
+#   is one whose head repository is another one, or is missing. It is named on stderr.
 #   Otherwise it is COMPLETE. If either population cannot be READ, the answer is UNMEASURED
 #   — never COMPLETE.
 #
@@ -136,7 +138,9 @@
 #      is asserted here about what it requires.
 #   6. A commit pushed to the integration branch WITHOUT a PR. Nothing merged it, so there is
 #      no PR and no branch to read; it is invisible here exactly as 3 is.
-#   7. A part whose branch names the card only by its DL (`feat/dl-300-…`). The release mover
+#   7. Work that comes in a PR from a fork. Such a card reads COMPLETE while that PR is open, or
+#      merged and not released; the stderr line is the only trace.
+#   8. A part whose branch names the card only by its DL (`feat/dl-300-…`). The release mover
 #      correlates a card by `dl_number` as well as by the PR its `pr_url` names, so a card it
 #      promotes can have parts this oracle cannot see: the grammar above reads CARD tokens, and a
 #      DL-only branch carries none. Such a part reads as absent — COMPLETE, the unsafe direction — so a repo
@@ -180,7 +184,8 @@
 #   WHAT IT CANNOT SEE. A `Lands:` trailer is a DECLARATION: a commit carrying one is taken to
 #   carry the card's work, so a later revert of it on that line, or a trailer naming the wrong
 #   card, is not seen. A landing whose trailer names the card only by a DL is invisible (CANNOT
-#   SEE 7's shape).
+#   SEE 8's shape). Whose commit it is, is not asked: a `Lands:` trailer that came in with a merged
+#   PR from a fork counts like any other, so read the trailers before you merge one.
 #
 # REPORT MODE — `--owed-lines --range BEFORE..AFTER` (for a recorder of owed backports; local git
 # only — no API call and no credential; --cards and --release-head are refused). The cards are
@@ -258,7 +263,8 @@
 #                       dev, not in the release head)]
 #     <id>  UNMEASURED  <why a population could not be read>
 #   Clause (c) adds `line <integration> not landed (…)` to an INCOMPLETE detail, `; `-joined
-#   after any PR, and gives its own UNMEASURED reason. Title-only (uncorroborated) citations go to STDERR as a WARN and never appear above.
+#   after any PR, and gives its own UNMEASURED reason. Title-only (uncorroborated) citations
+#   go to STDERR as a WARN, PRs from a fork as a NOTE, and neither ever appears above.
 #
 # EXIT CODES
 #   0  every requested card is COMPLETE.
@@ -641,7 +647,10 @@ fetch_pages() {
 }
 
 # pr_rows <state-label> — PR objects (one per line, stdin) → rows on $PRS, fields separated by
-# US (0x1F):   number  head-ref  title  state-label
+# US (0x1F):   number  head-ref  title  state-label  fork
+# `fork` is 1 for a PR whose head repository is not the one it was opened in, or is missing (GitHub
+# gives none for a deleted one), and empty for one of ours. release-pr-body has the same rule, but
+# compares with the repository asked.
 # On failure sets UNMEASURED and returns 1, so it must not run in a pipeline, whose subshell
 # would lose the reason.
 # US, NOT TAB: TAB is an IFS-WHITESPACE character, so `read` collapses a run of them and an
@@ -650,7 +659,8 @@ fetch_pages() {
 # separator itself, and line breaks, are squeezed out of every field at the ONE place a row is
 # produced, for the same reason.
 pr_rows() {
-  jq -r --arg st "$1" '[ (.number|tostring), (.head.ref // ""), (.title // ""), $st ]
+  jq -r --arg st "$1" '[ (.number|tostring), (.head.ref // ""), (.title // ""), $st,
+                         (if .head.repo.id != null and .head.repo.id == .base.repo.id then "" else "1" end) ]
                        | map(gsub("[\u001f\r\n]"; " ")) | join("\u001f")' >> "$PRS" \
     || { UNMEASURED="the fields of the PRs in state '$1' could not be extracted"; return 1; }
 }
@@ -718,9 +728,15 @@ fi
 # ── the verdicts ─────────────────────────────────────────────────────────────────────────
 incomplete=0; unmeasured=0
 for id in $IDS; do
-  blocking=""; uncorroborated=""
-  while IFS="$(printf '\037')" read -r num head title state; do
+  blocking=""; uncorroborated=""; foreign=""
+  while IFS="$(printf '\037')" read -r num head title state fork; do
     [ -n "$num" ] || continue
+    if [ -n "$fork" ]; then
+      for n in $(ids_in "$head $title"); do
+        [ "$n" = "$id" ] && foreign="$foreign${foreign:+; }#$num"
+      done
+      continue
+    fi
     hit=0
     for n in $(ids_in "$head"); do
       [ "$n" = "$id" ] && hit=1
@@ -737,6 +753,9 @@ for id in $IDS; do
   done < "$PRS"
   if [ -n "$uncorroborated" ]; then
     echo "card-completeness: WARNING — PR(s) $uncorroborated name card#$id in the TITLE but NOT on the head branch. The branch is the authoritative correlation surface, so this citation is UNCORROBORATED and does NOT block card#$id. If that PR really carries this card's work, rename its branch to carry card-$id." >&2
+  fi
+  if [ -n "$foreign" ]; then
+    echo "card-completeness: NOTE — PR(s) $foreign come from another repository (a fork), or from one GitHub no longer names, and name card#$id: they do NOT count for it, so they do not hold it back. If one of them carries work that card#$id waits for, hold the card by hand." >&2
   fi
   C_STATE=ok
   [ -z "$OBL" ] || clause_c "$id"
