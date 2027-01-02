@@ -94,6 +94,87 @@ GH_STUB_FORK_PRS=31 GH_STUB_BROUGHT_IN="$A:31 $B:31" promote
 eq "a fork's brought two of them in: its card stays, and it is named and counted once" "0|2|31|true" \
    "$rc|$moved|$(withheld)|$(has " 1 fork-prs-withheld, " "$out")"
 
+echo "== the private fork of a security advisory: GitHub lists no pull request of it =="
+# RED when: the title is not looked for, a commit of ours beside that merge is taken for the fork's, the
+# rule overrules a pull request of ours, or a failed or impossible read of the history counts as ours.
+short() { git -C "$R" rev-parse --short "$1"; }
+# from_advisory: `<commit>><merge>` for each line that withholds one, sorted.
+from_advisory() { sed -nE 's/^  ⊘ ([0-9a-f]+): came in from the private fork of a security advisory, merged as ([0-9a-f]+) .*/\1>\2/p' <<<"$err" | sort | paste -sd' ' - || true; }
+# advise <merge title>: our direct push DL-6, with the advisory's A (DL-5) and B merged beside it as M.
+advise() {
+  git -C "$R" checkout -q -b advisory; commit a "fix: SENTINEL DL-5"; A="$(sha)"; commit b "fix: SENTINEL too"; B="$(sha)"
+  git -C "$R" checkout -q main; commit c "fix: c DL-6"
+  git -C "$R" merge -q --no-ff -m "$1" -m "SENTINEL DL-5" advisory; M="$(sha)"
+}
+repo advisory; advise "Merge commit from fork"; commit d "docs: d"
+both="$(printf '%s\n' "$(short "$A")>$(short "$M")" "$(short "$B")>$(short "$M")" | sort | paste -sd' ' -)"
+for bare in "" 1; do
+  GH_STUB_BARE="$bare" promote
+  eq "GitHub lists ${bare:+not even }our release: its card stays, our direct push moves its own" "0|2" "$rc|$moved"
+  eq "…each commit is named with the merge, the merge is counted once, and no text of its author is printed" "$both|true|false" \
+     "$(from_advisory)|$(has " 1 fork-prs-withheld, " "$out")|$(has SENTINEL "$out$err")"
+done
+GH_STUB_FAST_FORWARD="$B:90 $M:90" promote
+eq "a release fast-forwarded to it: the same" "0|2|$both" "$rc|$moved|$(from_advisory)"
+GH_STUB_ALSO_MERGED="$A:44" promote
+eq "a pull request of ours made one of the commits: that one is ours" "0|1 2|$(short "$B")>$(short "$M")" "$rc|$moved|$(from_advisory)"
+rows() { (cd "$R" && GITHUB_REPOSITORY=acme/widget "$RPB" --classify-commits --base v0.1.0 --head HEAD "$@") | awk -F '\037' -v s="$A" '$2 == s { print $1 "|" $3 "|" $4 "|" $5 }'; }
+eq "release-pr-body names the merge in full, and only under the flag" "fork||advisory:$M||shipped|||fix: SENTINEL DL-5" \
+   "$(rows --withhold-forks)|$(rows)"
+# A git that fails, printing nothing, on the one call GIT_FAIL_ON is a part of.
+REAL_GIT="$(command -v git)"; export REAL_GIT
+cat > "$TMP/bin/git" <<'STUB'
+#!/usr/bin/env bash
+[ -n "${GIT_FAIL_ON:-}" ] && [[ "$*" == *"$GIT_FAIL_ON"* ]] && exit 128
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$TMP/bin/git"
+for call in '--format=%H%x1f%P%x1f%s' "rev-list $M^1..$M"; do
+  GIT_FAIL_ON="$call" promote
+  eq "git fails at ${call%% *}: rc 2, no card moved, and the reason is printed" "2||true" \
+     "$rc|$moved|$(has "what came in from a security advisory's fork cannot be read" "$err")"
+done
+rm "$TMP/bin/git"
+repo other-title; advise "Merge commit from fork of a friend"
+promote
+eq "control, a merge with another title: both cards move" "0|1 2|" "$rc|$moved|$(from_advisory)"
+repo advisory-squash
+commit a "feat: a DL-5 (#21)"; A="$(sha)"; git -C "$R" rm -q a; git -C "$R" commit -qm 'Revert "feat: a DL-5 (#21)" (#40)' -m "This reverts commit $A."; V="$(sha)"
+echo z > "$R/z"; git -C "$R" add z; git -C "$R" commit -qm "Merge commit from fork" -m "This reverts commit $V."
+promote
+eq "a squashed advisory says that it reverts our revert: our reverted work moves no card" "|$(short HEAD)>$(short HEAD)|true" \
+   "$moved|$(from_advisory)|$(has "2 commits-unmeasured" "$out")"
+repo advisory-decoy
+git -C "$R" checkout -q -b advisory; commit a "feat: gone"; git -C "$R" checkout -q main
+git -C "$R" merge -q --no-ff -m "Merge commit from fork" advisory; commit b x
+git -C "$R" commit -q --amend -m 'Revert "feat: gone" (#23)' -m "This reverts commit 1234567890123456789012345678901234567890."
+promote
+eq "an advisory's commit is no copy of what our revert names: the revert stays not measured" "|true" "$moved|$(has "1 commits-unmeasured" "$out")"
+# A branch made from the advisory's commit, and merged again: a clone of depth 3 holds that commit and not
+# the advisory's merge.
+repo deep; git -C "$R" tag -d v0.1.0 >/dev/null; advise "Merge commit from fork"
+commit d "docs: d"; git -C "$R" tag v0.1.0
+git -C "$R" checkout -q -b side "$A"; commit e "docs: e"; git -C "$R" checkout -q main; commit f "fix: f DL-6 (#23)"
+git -C "$R" merge -q --no-ff -m "Merge branch side" side
+git clone -q --depth 3 "file://$R" "$TMP/deep-clone" 2>/dev/null; R="$TMP/deep-clone"
+eq "fixture: the shallow clone has the commit and not the merge" "true|no" \
+   "$(git -C "$R" rev-parse --is-shallow-repository)|$(git -C "$R" cat-file -e "$M" 2>/dev/null && echo yes || echo no)"
+promote
+eq "in a shallow clone its card stays, and our squash moves its cards" "0|2 4" "$rc|$moved"
+eq "…the commit is NOT MEASURED, and told from a commit that is reverted" "true|true" \
+   "$(has "$(short "$A"): NOT MEASURED — GitHub names no pull request that made it, and in a shallow clone" "$err")|$(has "2 commits-unmeasured" "$out")"
+
+echo "== a release that was fast-forwarded: GitHub may call the last commit the release's own =="
+# RED when: a pull request whose own head is the commit settles whose it is, or no longer counts at all.
+repo ff; commit a "feat: a DL-5 (#21)"; A="$(sha)"
+GH_STUB_FORK_PRS=21 GH_STUB_FAST_FORWARD="$A:90" promote
+eq "the commit is a fork's squash: no card moves, and the fork's pull request is named" "0||21" "$rc|$moved|$(withheld)"
+GH_STUB_FAST_FORWARD="$A:90" promote
+eq "it is our own squash: the cards of our pull request move" "0|1 3|" "$rc|$moved|$(withheld)"
+repo ff-push; commit a "feat: a DL-5"; A="$(sha)"
+GH_STUB_FAST_FORWARD="$A:23" promote
+eq "a pull request of ours that was itself fast-forwarded: its cards move" "0|1 4|" "$rc|$moved|$(withheld)"
+
 echo "== reverts of a fork's pull request, and by one =="
 repo reverts
 commit a "feat: a DL-5 (#21)"; git -C "$R" revert --no-edit HEAD >/dev/null
