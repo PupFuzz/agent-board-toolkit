@@ -60,7 +60,7 @@ description: >-
   SILENTLY downstream, at rc 0 (docs/INSTALL.md §4, the unset_correlation_keys
   note, owns what that looks like). A key that is
   present but empty/whitespace-only, or a token regex `grep -E` cannot compile,
-  is the same silent zero and is refused too. Read at HEAD only, run BEFORE the
+  is refused too. Read at HEAD only, run BEFORE the
   empty-`artifacts` opt-out (a repo that declares no artifacts still promotes),
   and SKIPPED under --classify-only, whose post-merge caller cannot act on a
   config finding. A repo with no `promote` block owes none of the three keys.

@@ -225,6 +225,11 @@
 #   config key or this flag MUST be present. An explicitly EMPTY `--source ""` dies, like every other
 #   value-taking flag here, so an unexpanded shell variable never falls through to the config.
 #
+# --dls "DL-1,DL-2" | none: the decision numbers that shipped, as `ref_token_regex` finds them. An item
+#   the pattern does not find (`123` for `DL-123`), a number left over in an item (`DL-1/2`), or a list
+#   with no number in it refuses the run at rc 2 before any request. A pattern anchored with ^ or $ needs
+#   one item per line. `none` means that no decision number shipped.
+#
 # --cards "12,34": comma-separated numeric CARD IDS, matched against each card's own `id`. Combinable
 #   with --dls; either flag selects the explicit set, so no git range is read. Strictly numeric:
 #   `--cards "card#12"` is a config error, and so is `--cards "12 34"`. Whitespace around a comma is fine.
@@ -502,8 +507,8 @@ if [ -n "$SHIPPED_STAGES" ]; then
     || die "--shipped-stages must be a comma-separated list of numeric stage ids (got '$SHIPPED_STAGES')"
 fi
 
-# Same rule for --cards, and strict on purpose: junk in a --dls stream matches nothing, but junk in an
-# id list that greps down to a number would move a card nobody named.
+# Same rule for --cards, and strict on purpose: junk in an id list that greps down to a number would
+# move a card nobody named.
 if [ -n "$CARDS_IN" ]; then
   CARDS_IN="$(csv_trim "$CARDS_IN")"
   uint_csv_ok "$CARDS_IN" \
@@ -740,8 +745,29 @@ echo "promote-released-cards: api_base resolved from $API_SRC, host-guarded agai
 #     that card is not promoted.
 numlist() { grep -oE '[0-9]+' | sed 's/^0*\([0-9]\)/\1/' | awk 'NF && !seen[$0]++'; }
 CARD_IDS="$(printf '%s' "$CARDS_IN" | numlist || true)"
+# dls_unmatched <list>: what `ref_token_regex` leaves unread in it. Items are separated by commas or
+# whitespace. One without a match is named when it holds a letter or digit, and one with a match when a
+# digit is left beside it (`;254` of `DL-253;254`), because that number would be dropped. Each match is
+# replaced by a marker before the list is split, so a match that itself holds a comma or a space stays
+# one item.
+dls_unmatched() {
+  local rest="$1" marked="" mark=$'\x1f' m
+  while IFS= read -r m; do
+    marked="$marked${rest%%"$m"*}$mark"; rest="${rest#*"$m"}"
+  done < <(printf '%s' "$1" | grep -oiE "$REF_RE" || true)
+  { printf '%s' "$marked$rest" | tr ',[:space:]' '[\n*]' \
+      | grep -E "[[:digit:]]|^[^$mark]*[[:alpha:]][^$mark]*\$" | tr -d "$mark" | paste -sd' ' -; } || true
+}
 if [ -n "$DLS_IN" ] || [ -n "$CARDS_IN" ]; then
   DL_NUMS="$(printf '%s' "$DLS_IN" | grep -oiE "$REF_RE" | numlist || true)"
+  case "$(csv_trim "$DLS_IN")" in
+    [Nn][Oo][Nn][Ee]) ;;
+    *)
+      DLS_BAD="$(dls_unmatched "$DLS_IN")"
+      if [ -n "$DLS_IN" ] && { [ -n "$DLS_BAD" ] || [ -z "$DL_NUMS" ]; }; then
+        die "--dls holds no decision number in '${DLS_BAD:-$DLS_IN}': the pattern in use is '$REF_RE' (ref_token_regex in $CONFIG, default DL-[0-9]+). Write every item in that form, such as DL-123 for the default, with a comma between two items (a pattern anchored with ^ or $ needs one item per line), or pass 'none' when no decision number shipped. Nothing was promoted"
+      fi ;;
+  esac
   PR_NUMS=""
 else
   # An explicit --base/--head must resolve before the range is built. `git log` over a dead ref looks
