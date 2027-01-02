@@ -2693,11 +2693,28 @@ reset_env
 printf 'tok123\r\n' > "$TMP/crlf.token"
 kb_read_token "$TMP/crlf.token"
 eq "kb_read_token over a CRLF file → KB_TOKEN is the bare token" "tok123" "$(printf '%q' "$KB_TOKEN")"
-# UNCHANGED, pinned: a file that passes -r and still cannot be read (a directory) leaves KB_TOKEN
-# empty at rc 0, exactly as the `$(cat …)` this replaced did — a refusal there is an acceptance
-# change this card does not make.
-reset_env; mkdir -p "$TMP/dir.token"; KB_TOKEN="stale"; rc=0; kb_read_token "$TMP/dir.token" || rc=$?
-eq "kb_read_token over a DIRECTORY → rc 0, KB_TOKEN empty (as before)" "0|" "$rc|$KB_TOKEN"
+# A folder passes the shell's -r test, so each reader has to tell it from a file on its own.
+reset_env; mkdir -p "$TMP/dir.token"; rc=0; kb_read_token "$TMP/dir.token" || rc=$?
+eq "kb_read_token over a folder → rc 1, no token and no path published" "1||" "$rc|${KB_TOKEN:-}|${KB_TOKEN_FILE:-}"
+echo 'export KBCARD_API="https://kanban.test/api/v3"' > "$KANBAN_HOST_ENV"
+{ echo 'KB_BOARD_ID=42'; echo "export KBCARD_TOKEN_FILE=\"$TMP/dir.token\""; } > "$TMP/.kanban-dirtok-board.env"
+rc=0; msg="$(kb_load_config dirtok 2>&1)" || rc=$?
+eq "kb_load_config over a folder → rc 2, naming the path" "2|$(_kb_prog): token file not readable: $TMP/dir.token" "$rc|$msg"
+rc=0; kb_load_config dirtok --no-token 2>/dev/null || rc=$?
+eq "  --no-token → rc 0: a token that is never sent blocks nothing" "0" "$rc"
+rc=0; kb_resolve_env "$TMP/.kanban-dirtok-board.env" 2>/dev/null || rc=$?
+eq "kb_resolve_env over a folder → rc 0, the path published" "0|$TMP/dir.token" "$rc|${KB_TOKEN_FILE:-}"
+ln -s "$TMP/dir.token" "$TMP/dirlink.token"
+rc=0; kb_read_token "$TMP/dirlink.token" || rc=$?
+eq "kb_read_token over a link to a folder → rc 1" "1" "$rc"
+# Anything else that can be read stays a token file.
+reset_env; rc=0; kb_read_token <(printf 'piped-token\n') || rc=$?
+eq "kb_read_token over a pipe → rc 0, the token" "0|piped-token" "$rc|${KB_TOKEN:-}"
+reset_env
+echo 'export KBCARD_API="https://kanban.test/api/v3"' > "$KANBAN_HOST_ENV"
+{ echo 'KB_BOARD_ID=42'; echo 'export KBCARD_TOKEN_FILE=/dev/stdin'; } > "$TMP/.kanban-pipetok-board.env"
+rc=0; kb_load_config pipetok < <(printf 'piped-token\n') 2>/dev/null || rc=$?
+eq "kb_load_config over /dev/stdin on a pipe → rc 0, the token" "0|piped-token" "$rc|${KB_TOKEN:-}"
 # kb_load_config's own read goes the same way (it used to `cat` the file itself).
 reset_env
 { echo 'export KBCARD_API="https://kanban.test/api/v3"'; echo "export KBCARD_TOKEN_FILE=\"$TMP/crlf.token\""; } > "$KANBAN_HOST_ENV"

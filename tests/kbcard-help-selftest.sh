@@ -57,6 +57,11 @@ printf '%s\n' 'KBCARD_API=http://127.0.0.1:1/api' 'KANBAN_EXPECTED_HOST=127.0.0.
 bare --board known
 eq "--board with a missing token file and no verb → rc 2, stdout empty" "2|" "$rc|$out"
 eq "…names the token file" "true" "$(has 'token file not readable' "$err")"
+mkdir "$TMP/nohome/token"
+bare --board known show --task 5
+eq "a token setting that names a folder → rc 2, stdout empty, the one message" \
+   "2||kbcard: token file not readable: $TMP/nohome/token" "$rc|$out|$err"
+rmdir "$TMP/nohome/token"
 echo not-a-token > "$TMP/nohome/token"
 bare --board known
 eq "--board with a readable config and no verb → the short list, rc 0" "0||true" \

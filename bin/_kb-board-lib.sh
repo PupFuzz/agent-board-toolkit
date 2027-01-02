@@ -530,6 +530,9 @@ kb_declared_token_file() {
 # fail-soft caller can craft its own message for the rest. Returns:
 #   0 ok   2 env unreadable   3 KBCARD_API unset   4 board env sets KBCARD_API
 #   5 token file unreadable   6 API host refused   7 no token file declared
+# rc 0 does not say that the token path is a file: a folder passes the -r test. It is the reader that
+# refuses a folder (kb_load_config, kb_read_token, next-dl's resolve_board_cfg), not this function,
+# because next-dl reads every non-zero rc here as "no board to ask" and takes a number from local logs.
 #
 # THE THREE LOUD ARMS ARE LOUD FOR ONE REASON: each says the operator believes something
 # false about their config, and the fix is a specific line in a specific file. A bare rc
@@ -737,6 +740,9 @@ kb_load_config() {
     esac
     local rc
     kb_resolve_env "$board_env" "$no_token"; rc=$?
+    # A folder is refused like any other token path that cannot be read. Only a folder: a pipe or
+    # /dev/stdin is a working token file.
+    [[ "$rc" -ne 0 || "$no_token" == --no-token || ! -d "$KB_TOKEN_FILE" ]] || rc=5
     case "$rc" in
         0) ;;
         2)  # unreadable board env — name the fix like the sibling arms do (roundtable #89)
@@ -766,8 +772,7 @@ kb_load_config() {
     if [[ "$no_token" == --no-token ]]; then
         KB_TOKEN=""
     else
-        # `|| KB_TOKEN=""` keeps what an unreadable-after-resolve file (a DIRECTORY passes -r) has
-        # always produced here: an empty bearer, not a refusal — refusing is an acceptance change.
+        # A file that passed -r above and still cannot be read sends an empty bearer.
         local _klc_x; kb_xtrace_off _klc_x
         kb_token_file_read KB_TOKEN "$KB_TOKEN_FILE" || KB_TOKEN=""
         kb_xtrace_restore _klc_x
@@ -939,11 +944,10 @@ kb_token_file_read() {
 
 # kb_read_token <token_file>: read the bearer token into KB_TOKEN (+ KB_TOKEN_FILE), through
 # kb_token_file_read. Returns 1 rather than exiting when the file is unreadable — every caller is
-# fail-soft and words its own message. A file that passes -r and still cannot be read (a
-# DIRECTORY) leaves KB_TOKEN empty at rc 0, as the `$(cat …)` this replaced did — turning that
-# into a refusal changes what the callers accept, and is not this helper's to decide.
+# fail-soft and words its own message. A folder counts as unreadable; a pipe does not. A file that
+# passes -r and still cannot be read leaves KB_TOKEN empty at rc 0.
 kb_read_token() {
-    [[ -r "$1" ]] || return 1   # a caller holding a token-PATH suspends xtrace around this call
+    [[ -r "$1" && ! -d "$1" ]] || return 1   # a caller holding a token-PATH suspends xtrace around this call
     kb_token_file_read KB_TOKEN "$1" || KB_TOKEN=""
     KB_TOKEN_FILE="$1"
     return 0

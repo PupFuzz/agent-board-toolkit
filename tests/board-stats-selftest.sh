@@ -653,6 +653,14 @@ eq "…and the swimlane-only move in that same stage is not" "1" \
 eq "the pullable column is classified from lane_type too" "true" \
    "$(printf '%s' "$onb" | jq '[.stock.columns[] | select(.stage_id == 83)] | .[0].pullable')"
 
+echo "== _bs_one_board — a token path that is a folder is a failure line =="
+mkdir -p "$TMP/fx-tokdir" "$TMP/b1d"
+printf 'export KB_BOARD_ID=1\nexport KBCARD_TOKEN_FILE=%s\n' "$TMP/fx-tokdir" > "$HOME/.kanban-fxdir-board.env"
+onbd="$(_bs_one_board fxdir "Folder token" "$CUT4" "$NOW4" "$TMP/b1d")"
+eq "the report names the folder, as its only failure" \
+   "token file unreadable: $TMP/fx-tokdir — this board contributes nothing to the report" \
+   "$(printf '%s' "$onbd" | jq -r '.failures[]')"
+
 echo "== _bs_one_board — an EMPTY class is a failure line, never a silent zero =="
 # Nothing to derive from (a preload with no lane_type) and nothing to override with (an env
 # with no KB_STAGE_* key at all). The counts that follow are all zero, and without this line
