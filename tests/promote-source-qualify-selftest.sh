@@ -1457,6 +1457,35 @@ mutant diverged-off 's/ or \$byDiv or / or /'
 err="$( (cd "$GITDIR" && env GITHUB_REPOSITORY=acme/widget GITHUB_ACTIONS=1 "$MUT" --config "$CFG_STAR") 2>&1 >/dev/null)" || rc=$?
 eq "M9 (pr-diverged row dropped): #51 is named NOWHERE"      "false" "$(has '(#51)' "$err")"
 
+echo "== 8d. card text with a line break or an escape sequence prints as ONE line =="
+# One card for each report that prints text from a card: #61 other-repo on the DL leg (src), #62
+# other-repo on the PR leg (prsrc), #63 pr-diverged (prnamed), #64 promoted by --cards (src).
+jq -n '"a\n::error::FORGED\r\n```\n\u001b[2K\u009b2K\u007f" as $x
+  | def url($n): "https://github.com/acme/\($x)z/pull/\($n)";
+  {data: [
+    {id: 61, workflow_stage_id: 51, payload: {dl_number: "DL-7", repo: "acme/\($x)z"}},
+    {id: 62, workflow_stage_id: 51, payload: {pr_number: "15", pr_url: url(15)}},
+    {id: 63, workflow_stage_id: 51, payload: {pr_number: "15", pr_url: url(16)}},
+    {id: 64, workflow_stage_id: 51, payload: {repo: "acme/\($x)z"}}
+  ], meta: {last_page: 1, total: 4}}' > "$BOARD_FILE"
+_shown='acme/a?::error::forged??```??[2k?2k?z'
+# _forged <text>: the lines that card text began, and the control bytes other than LF.
+_forged() { printf '%s\n' "$1" | LC_ALL=C command grep -cE $'^(::|\\?|\x1b|.?\\[2k)|[\x01-\x09\x0b-\x1f\x7f]|\xc2[\x80-\x9f]' || true; }
+export GITHUB_STEP_SUMMARY="$TMP/step-summary.md"; : > "$GITHUB_STEP_SUMMARY"
+run7 acme/widget "$CFG_REPO"
+summ="$(cat "$GITHUB_STEP_SUMMARY")"
+unset GITHUB_STEP_SUMMARY
+for _where in err summ; do
+  eq "8d $_where: #61 is one line"  "true" "$(has "\"$_shown\" is NOT \"acme/widget\"" "${!_where}")"
+  eq "8d $_where: #62 is one line"  "true" "$(has "(#62): the card tracks pull request $_shown#15, not" "${!_where}")"
+  eq "8d $_where: #63 is one line"  "true" "$(has "(#63): pr_number 15 shipped, but the card pr_url names pull request $_shown#16 —" "${!_where}")"
+  eq "8d $_where: no line or control byte comes from a card" "0" "$(_forged "${!_where}")"
+done
+eq "8d: the step summary has only its own fences, two per block" "4" "$(printf '%s\n' "$summ" | command grep -c '^```')"
+run7 acme/widget "$CFG_REPO" --cards 64
+eq "8d --cards: #64 is one line"    "true" "$(has "$_shown is not \"acme/widget\" — a card id is not a repo-scoped counter" "$err")"
+eq "8d --cards: no line or control byte comes from a card" "0" "$(_forged "$err")"
+
 # restore the four-card board and the one-PR history for anything appended below
 cat > "$BOARD_FILE" <<'JSON'
 {"data":[
