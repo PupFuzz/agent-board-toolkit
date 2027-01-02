@@ -55,10 +55,12 @@
 # Collapsing these is the entire defect, so they are three separate report lines and the
 # exit code separates them too:
 #
-#   RAN         a run exists for this PR's head, for this workflow file.
-#   SKIPPED     no run exists, AND this PR genuinely does not match the workflow's triggers,
+#   RAN         a run exists for this PR's head, for this workflow file, started by one of the
+#               pull-request triggers this PR matches. A `push` run on the same head does not
+#               count: GitHub creates it even when the PR has a merge conflict.
+#   SKIPPED     no such run exists, AND this PR genuinely does not match the workflow's triggers,
 #               branch filters or path filters. Correct silence. The REASON is printed.
-#   MISSING     no run exists, and this PR DOES match. ⛔ This is the finding.
+#   MISSING     no such run exists, and this PR DOES match. ⛔ This is the finding.
 #
 # and two more that are NOT verdicts and must never be read as coverage:
 #
@@ -66,8 +68,9 @@
 #               needed was unreadable or truncated, so no verdict is sound. A read that
 #               returned nothing is a measurement that never happened — it is NEVER reported
 #               as SKIPPED, and never folded into "covered".
-#   OUT-OF-SCOPE  the workflow carries no `pull_request` / `pull_request_target` trigger, so
-#               this tool derives no expectation for it (see the bounds below). Printed on
+#   OUT-OF-SCOPE  the workflow carries no `pull_request` / `pull_request_target` trigger whose
+#               activity this tool can confirm, so it derives no expectation (see the bounds
+#               below). Printed on
 #               every run so the exclusion stays visible instead of becoming folklore.
 #
 # ─────────────────────────────── EXIT STATUS ───────────────────────────────
@@ -111,6 +114,11 @@
 #                     one changed file does NOT. Patterns are applied IN ORDER with `!`
 #                     negation, so a later pattern overrides an earlier one, as GitHub does.
 #
+# The signs in a pattern mean what GitHub's filter pattern cheat sheet says: `*` is any text
+# without `/`, `**` any text, a whole folder name `**/` also matches no folder (`**/*.sh`
+# matches `x.sh`), and `?` is zero or one of the character before it (`*.jsx?` matches
+# `page.js`).
+#
 # THE CHANGED-FILE LIST IS PAGINATED AND CAN TRUNCATE — GitHub's files endpoint caps at 3000
 # — AND A TRUNCATED LIST MAKES EVERY `paths:` VERDICT UNSOUND. So the retrieved count is
 # compared against the PR object's own `changed_files`, and on any mismatch every
@@ -147,19 +155,27 @@
 #     derivable from the PR object, so an expectation here would be a guess wearing a verdict's
 #     clothes. A workflow carrying BOTH triggers is in scope through its pull-request half.
 #   * `pull_request_target` IS EVALUATED FROM THE HEAD'S COPY of the workflow, while GitHub
-#     evaluates it from the BASE branch's. A head that edits such a workflow is therefore
-#     mis-derived; `--ref <base-ref>` is the spelling for that question.
+#     evaluates it from the DEFAULT branch's. A head that edits such a workflow is therefore
+#     mis-derived; `--ref <default-branch>` is the spelling for that question.
+#   * A WORKFLOW WITH BOTH `pull_request` AND `pull_request_target` is RAN when either of the
+#     two left a run. The RAN line prints the event of each run, so a missing half is visible
+#     there, but it is not a finding.
+#   * TWO PULL REQUESTS WITH THE SAME HEAD COMMIT share their runs here: a run is matched by
+#     head SHA and event, and GitHub's run list does not reliably name the pull request.
 #   * A `types:` list naming only activities the PR object cannot confirm (`labeled`,
 #     `closed`, `assigned`…) is OUT-OF-SCOPE, not SKIPPED: whether that activity occurred is
 #     not derivable, and calling it "correctly skipped" would be the collapse this tool exists
-#     to prevent.
-#   * A GLOB FEATURE THIS PARSER DOES NOT IMPLEMENT — a character class `[…]`, a `+`, a brace
-#     — makes the workflow UNMEASURED, never SKIPPED. `*`, `**`, `?` and leading-`!` negation
-#     are implemented; everything else is refused out loud.
+#     to prevent. Next to another pull-request trigger only that one trigger is left out, and
+#     the reason printed for the workflow names it.
+#   * A GLOB FEATURE THIS PARSER DOES NOT IMPLEMENT — a character class `[…]`, a `+`, a brace,
+#     or a `?` with no plain character before it — makes the workflow UNMEASURED, never
+#     SKIPPED. `*`, `**`, `?` and leading-`!` negation are implemented; everything else is
+#     refused out loud.
 #   * AN `on:` BLOCK SHAPE THE PARSER CANNOT READ is UNMEASURED for the same reason. It reads
 #     the block/flow forms GitHub's own docs use (`on: [a, b]`, `on:\n  pull_request:`,
-#     `types: [x, y]`, a `-` block sequence); a multi-line flow sequence, an anchor, or a merge
-#     key is refused rather than half-read.
+#     `types: [x, y]`, a `-` block sequence); a multi-line flow sequence, an anchor, a merge
+#     key, or any value on the trigger's own line (`pull_request: {branches: [main]}`) is
+#     refused rather than half-read.
 #   * WHETHER A RUN THAT EXISTS ACTUALLY ASSERTED ANYTHING. RAN means a run object exists for
 #     this head and this workflow path. Its conclusion is PRINTED, never judged — a run that
 #     failed, was cancelled, or skipped every job is still RAN here, and one that has not
@@ -266,6 +282,7 @@ _api() { gh api "$@" 2>/dev/null </dev/null; }
 #
 # Input: the changed-file list first, the workflow YAML second. Output: exactly one TAB record
 #   <EXPECTED|NOT-EXPECTED|OUT-OF-SCOPE|UNMEASURED> <TAB> <events> <TAB> <reason>
+# <events> are the triggers the verdict is about, joined with `+`, or `-` for none.
 _ON_AWK='
 function trim(s){ gsub(/^[ \t]+|[ \t]+$/,"",s); return s }
 function unq(s,  c){ s=trim(s); if(length(s)>=2){ c=substr(s,1,1); if((c=="\""||c==SQ) && substr(s,length(s),1)==c) s=substr(s,2,length(s)-2) } return s }
@@ -288,21 +305,24 @@ function splitflow(s, arr,   t,n,i,k,v,tmp){
   for(i=1;i<=n;i++){ v=unq(tmp[i]); if(v!="") arr[++k]=v }
   return k
 }
-# GitHub filter-pattern glob → ERE. `**` crosses `/`, `*` and `?` do not. Everything else is
-# escaped to a literal, which is why badglob() below must refuse the constructs that would
+# GitHub filter-pattern glob → ERE. `**` crosses `/`, `*` does not; `**/` as a whole folder name
+# also matches no folder; `?` makes the character before it optional, which is what it means in
+# an ERE too. Everything else is escaped to a literal, which is why badglob() below must refuse the constructs that would
 # silently BECOME literals here (a `[a-z]` class would match the four characters).
 function g2re(p,  i,n,c,out){
   out="^"; n=length(p)
   for(i=1;i<=n;i++){
     c=substr(p,i,1)
-    if(c=="*"){ if(substr(p,i+1,1)=="*"){ out=out ".*"; i++ } else out=out "[^/]*" }
-    else if(c=="?") out=out "[^/]"
+    if(substr(p,i,3)=="**/" && (i==1 || substr(p,i-1,1)=="/")){ out=out "(.*/)?"; i+=2 }
+    else if(c=="*"){ if(substr(p,i+1,1)=="*"){ out=out ".*"; i++ } else out=out "[^/]*" }
+    else if(c=="?") out=out "?"
     else if(index("\\^$.|+()[]{}", c) > 0) out=out "\\" c
     else out=out c
   }
   return out "$"
 }
-function badglob(p){ if(substr(p,1,1)=="!") p=substr(p,2); return (p ~ /[][{}()+]/ || p ~ /!/) }
+# a `?` with no plain character before it is refused: what it would repeat is not documented.
+function badglob(p){ if(substr(p,1,1)=="!") p=substr(p,2); return (p ~ /[][{}()+!]/ || p ~ /^[?]|[*?][?]|[*][*]\/[?]/) }
 # ordered evaluation with `!` negation — a LATER matching pattern overrides an earlier one.
 function lmatch(f, arr, n,   i,p,neg,res){
   res=0
@@ -344,14 +364,17 @@ END {
     if(base<0) base=k
     if(k>base) continue
     if(y[i] !~ /^[ ]*[A-Za-z_][A-Za-z0-9_-]*:/) emit("UNMEASURED","","on: block line this parser does not read: " trim(y[i]))
-    t=trim(y[i]); sub(/:.*$/,"",t)
+    t=trim(y[i]); val=trim(substr(t, index(t,":")+1)); sub(/:.*$/,"",t)
     trg[++ntr]=t; trgl[ntr]=i
-    if(t=="pull_request"||t=="pull_request_target") { prname[++npr]=t; prline[npr]=i }
+    if(t=="pull_request"||t=="pull_request_target") {
+      if(val!="") emit("UNMEASURED","",t ": value on the trigger line this parser does not read: " val)
+      prname[++npr]=t; prline[npr]=i
+    }
   }
   if(base<0) emit("UNMEASURED","","on: has an empty block")
   if(npr==0) { for(i=1;i<=ntr;i++) tl=(tl==""?trg[i]:tl "," trg[i]); emit("OUT-OF-SCOPE","","no pull_request trigger (on: " tl ")") }
 
-  anyexp=0; evs=""; whyskip=""; ann=""
+  evs=""; evskip=""; whyskip=""; whyout=""; ann=""
   for(p=1;p<=npr;p++){
     delete types; delete br; delete bri; delete pt; delete pti
     ntypes=0; nbr=0; nbri=0; npt=0; npti=0
@@ -391,7 +414,7 @@ END {
       hit=0; sync=0
       for(q=1;q<=ntypes;q++){ if(types[q]=="opened"||types[q]=="reopened"||types[q]=="synchronize") hit=1
                               if(types[q]=="synchronize") sync=1 }
-      if(!hit) emit("OUT-OF-SCOPE","",prname[p] ": types names no activity this PR object can confirm")
+      if(!hit){ whyout=whyout (whyout==""?"":"; ") prname[p] ": types names no activity this PR object can confirm"; continue }
       if(!sync) ann=ann (ann==""?"":" ") "no-synchronize"
     }
     if(xpct && nbr>0){ for(q=1;q<=nbr;q++) if(badglob(br[q])) emit("UNMEASURED","",prname[p] ".branches: glob feature this parser does not implement: " br[q])
@@ -409,11 +432,13 @@ END {
       else     { for(q=1;q<=ncf;q++) if(!lmatch(cf[q], pti, npti)) { hit=1; break }
                  if(!hit){ xpct=0; why="paths-ignore: every changed file is ignored" } }
     }
-    if(xpct){ anyexp=1; evs=(evs==""?prname[p]:evs "+" prname[p]) }
-    else whyskip=(whyskip==""?prname[p] " " why : whyskip "; " prname[p] " " why)
+    if(xpct) evs=evs (evs==""?"":"+") prname[p]
+    else { evskip=evskip (evskip==""?"":"+") prname[p]; whyskip=whyskip (whyskip==""?"":"; ") prname[p] " " why }
   }
-  if(anyexp) emit("EXPECTED", evs, (ann==""?"matches":"matches (" ann ")"))
-  emit("NOT-EXPECTED","",whyskip)
+  if(evs=="" && evskip=="") emit("OUT-OF-SCOPE","",whyout)
+  if(whyout!="") whyout="; " whyout
+  if(evs!="") emit("EXPECTED", evs, (ann==""?"matches":"matches (" ann ")") whyout)
+  emit("NOT-EXPECTED", evskip, whyskip whyout)
 }'
 
 # _decide <files-list> <workflow-yaml> <base-ref> <files-whole 0|1> — one TAB record.
@@ -482,10 +507,12 @@ _api "repos/$REPO/actions/workflows" --paginate --jq '.workflows[] | [.path, .st
 [[ "$rc" -eq 0 ]] || refuse "could not read actions/workflows on $REPO (gh exited $rc) — a disabled workflow would read as MISSING, so no verdict is sound"
 
 # ── the comparison ──────────────────────────────────────────────────────────────────────────
+# RUN_OF is keyed by event AND path. A `pull_request_target` run is listed under the PR's head
+# SHA like a `pull_request` one, although its GITHUB_SHA is another commit.
 declare -A RUN_OF=() STATE_OF=()
 while IFS=$'\t' read -r p e c; do
     [[ -n "$p" ]] || continue
-    RUN_OF["$p"]="${RUN_OF[$p]:+${RUN_OF[$p]}, }$e/$c"
+    RUN_OF["$e $p"]="${RUN_OF["$e $p"]:+${RUN_OF["$e $p"]}, }$e/$c"
 done < "$TMPD/runs.tsv"
 while IFS=$'\t' read -r p s; do
     [[ -n "$p" ]] || continue
@@ -523,7 +550,11 @@ while IFS= read -r name; do
     fi
     IFS=$'\t' read -r st evs why <<< "$rec"
     wstate="${STATE_OF[$path]:-}"
-    runs="${RUN_OF[$path]:-}"
+    runs=""
+    for ev in ${evs//+/ }; do
+        ev_runs="${RUN_OF["$ev $path"]:-}"
+        runs+="${ev_runs:+${runs:+, }$ev_runs}"
+    done
     case "$st" in
         OUT-OF-SCOPE) n_oos=$((n_oos + 1)); L_OOS+="  $path — $why"$'\n' ;;
         UNMEASURED)   n_unm=$((n_unm + 1)); L_UNM+="  UNMEASURED    $path — $why"$'\n' ;;
@@ -543,7 +574,8 @@ while IFS= read -r name; do
             else
                 n_miss=$((n_miss + 1))
                 newnote=""; [[ -z "$wstate" ]] && newnote=", new-at-head"
-                L_MISS+="  MISSING       $path — expected on $evs ($why)$newnote, and NO run exists for this head"$'\n'
+                push_runs="${RUN_OF["push $path"]:-}"
+                L_MISS+="  MISSING       $path — expected on $evs ($why)$newnote, and NO such run exists for this head${push_runs:+ (only $push_runs, which does not count)}"$'\n'
             fi ;;
         *) n_unm=$((n_unm + 1)); L_UNM+="  UNMEASURED    $path — unrecognised record '$st'"$'\n' ;;
     esac
@@ -570,11 +602,11 @@ report+="  changed files $FILES_NOTE"$'\n'
 report+="  runs for head $RUNS_GOT (total_count $RUNS_TOTAL)"$'\n'
 report+="  population    $n_wf workflow file(s) — $n_ran ran, $n_skip skipped, $n_miss MISSING, $n_unm unmeasured, $n_oos out-of-scope"$'\n'
 report+=$'\n'
-if [[ -n "$L_MISS" ]]; then report+="MISSING — this PR matches the workflow triggers and filters, and no run exists"$'\n'"$L_MISS"$'\n'; fi
+if [[ -n "$L_MISS" ]]; then report+="MISSING — this PR matches the workflow triggers and filters, and none of its pull-request runs exists"$'\n'"$L_MISS"$'\n'; fi
 if [[ -n "$L_UNM"  ]]; then report+="UNMEASURED — no verdict is sound for these; this is NOT 'covered'"$'\n'"$L_UNM"$'\n'; fi
-if [[ -n "$L_RAN"  ]]; then report+="RAN — a run exists for this head (its conclusion, or its status while it is still running, is printed and never judged)"$'\n'"$L_RAN"$'\n'; fi
+if [[ -n "$L_RAN"  ]]; then report+="RAN — a pull-request run exists for this head (its conclusion, or its status while it is still running, is printed and never judged)"$'\n'"$L_RAN"$'\n'; fi
 if [[ -n "$L_SKIP" ]]; then report+="SKIPPED — correct silence, with the reason it is correct"$'\n'"$L_SKIP"$'\n'; fi
-if [[ -n "$L_OOS"  ]]; then report+="OUT-OF-SCOPE — no pull-request trigger, so no expectation is derived (see --help)"$'\n'"$L_OOS"$'\n'; fi
+if [[ -n "$L_OOS"  ]]; then report+="OUT-OF-SCOPE — no pull-request trigger this tool can confirm, so no expectation is derived (see --help)"$'\n'"$L_OOS"$'\n'; fi
 case "$verdict" in
     0) report+="rc 0 — every in-scope workflow got a decided verdict, and each RAN or is provably not expected." ;;
     1) report+="rc 1 — $n_miss workflow(s) MISSING. A finding, not a completeness claim: $n_unm unmeasured." ;;
