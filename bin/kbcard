@@ -353,8 +353,8 @@
 #     is not readable from here, so the line says it MAY be cleared). The card is READ first
 #     and every payload key it would lose is printed on stderr WITH ITS VALUE before anything
 #     is written — exactly one indented `key=value` line each: the key through c0_header, a
-#     string raw only when it holds no C0 control and does not start with `"`, otherwise as
-#     its JSON encoding (so no C0 control can erase or forge this warning, and a value starting with
+#     string raw only when it holds no control character and does not start with `"`, otherwise as
+#     its JSON encoding (so no control character can erase or forge this warning, and a value starting with
 #     `"` is always the JSON encoding of a string), any other value as compact
 #     JSON (a payload that is not an object prints whole, as JSON) — because nothing else
 #     keeps a copy to re-stamp from; a card that cannot be read is rc 1 with nothing sent,
@@ -877,13 +877,14 @@
 #     with none. The array is the WHOLE ordered comment history (measured at N=60 on the
 #     sandbox instance: 60 posted, 60 returned, created_at ascending, no gap) — this read is not
 #     paged and takes no page argument.
-#     Content is untrusted text printed to a terminal, so every C0 control character EXCEPT the
-#     newline and the TAB is rendered as `?` — an embedded ESC is a terminal command, and
+#     Content is untrusted text printed to a terminal, so every control character (C0, DEL,
+#     U+0080–U+009F) EXCEPT the newline and the TAB is rendered as `?` — an embedded ESC is a
+#     terminal command, and
 #     `ESC[2K ESC[1A` erases the `comment <id> · user <n>` line above it, i.e. its own
 #     attribution. The tab is exempt because it cannot move the cursor backward (so it cannot
 #     reach that line) while replacing it damages every pasted diff or indented block. The header
 #     line's own fields come from the same untrusted body and are sanitized too, more strictly:
-#     EVERY C0 control there, newline and tab included, since a newline in a header field would
+#     EVERY control character there, newline and tab included, since a newline in a header field would
 #     forge a second attribution block where one in the content cannot (content is indented).
 # @verb archive  take a card off the board, recoverably
 #   kbcard archive --task CARD-NUMBER [--force] [--dry-run]
@@ -3488,17 +3489,24 @@ cmd_comment() {
 
 # The sanitizer for untrusted text from the board, as a jq prelude. An embedded ESC is a terminal command:
 # `ESC[2K ESC[1A` erases the line above, and with it the name of the card or comment the text belongs to.
-#   c0_safe   — every C0 control but LF and TAB becomes `?`. For CONTENT that is printed INDENTED: the
+# A control character is a C0 control, DEL, or U+0080–U+009F: a terminal can read U+009B as `ESC [`.
+#   c0_safe   — every control but LF and TAB becomes `?`. For CONTENT that is printed INDENTED: the
 #               newline is what the renderer splits on, and a tab only moves the cursor forward, while
 #               replacing it would damage every pasted diff or log.
-#   c0_header — every C0 control becomes `?`, LF and TAB included. For a HEADER line made of response
+#   c0_header — every control becomes `?`, LF and TAB included. For a HEADER line made of response
 #               fields: a newline there would start a second, FORGED header. Apply it to the ASSEMBLED
 #               line, because ids arrive as numbers and `explode` on a number is a jq error.
+#   c0_json   — any value as JSON text that decodes to the same value and holds no control. `tojson`
+#               alone leaves U+0080–U+009F as they are.
 # By CODEPOINT and not by a `gsub` character class: jq's regex engine does not read `\uXXXX`, so
 # `gsub("[\\u0000-\\u001f]"; …)` replaces ordinary characters and leaves the ESC alone.
 _KBC_C0_DEFS='
-      def c0_safe: explode | map(if . < 32 and . != 10 and . != 9 then 63 else . end) | implode;
-      def c0_header: explode | map(if . < 32 then 63 else . end) | implode;'
+      def c0_ctl: . < 32 or (. >= 127 and . < 160);
+      def c0_safe: explode | map(if c0_ctl and . != 10 and . != 9 then 63 else . end) | implode;
+      def c0_header: explode | map(if c0_ctl then 63 else . end) | implode;
+      def c0_json: ("0123456789abcdef" | explode) as $hex
+        | tojson | explode
+        | map(if c0_ctl then 92, 117, 48, 48, $hex[. / 16 | floor], $hex[. % 16] else . end) | implode;'
 
 # _kbc_comments_render: the comments ARRAY on STDIN as text — per comment a header line, then the content
 # indented two spaces on EVERY line, because an unindented line would read as a new comment. Content and
