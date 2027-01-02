@@ -918,7 +918,8 @@ kb_xtrace_restore() { [[ "${!1:-}" != *v* ]] || set -v; [[ "${!1:-}" != *x* ]] |
 # <token_file>, TRAILING WHITESPACE (space, tab, CR, LF, VT, FF) STRIPPED; rc 1, <var> untouched,
 # when the file cannot be read. THE ONE READ OF A TOKEN FILE's bytes in bash here — every site
 # that sends or masks a token goes through it (`grep -n kb_token_file_read bin/`), so the value a
-# tool holds is the value that goes on the wire.
+# tool holds is the value that goes on the wire. A file with several lines is the exception: the
+# value keeps them all and curl sends only some; kb_mask_token says which.
 #
 # ⛔ WHY TRAILING WHITESPACE AND NOT ONLY NEWLINES (card#9777). `$(cat …)` strips trailing LF and
 # nothing else, so a CRLF file (normal on Windows/Git-Bash) read as `tok…\r`. curl drops that CR
@@ -992,7 +993,9 @@ kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 #   1. every occurrence of <token> — the literal bearer that went on the wire, which KB_TOKEN
 #      equals because kb_token_file_read normalised it — and of its JSON (`/` as `\/`) and
 #      HTML-escaped spellings replaced by `***`. An empty <token> masks nothing here, by an
-#      explicit branch rather than by trusting an empty pattern;
+#      explicit branch rather than by trusting an empty pattern. Of a <token> with several lines
+#      curl sends the first as the bearer, and a later line that holds a `:` or ends in a `;` as a
+#      header of its own (curl 8.5). Those parts are masked too, each trimmed;
 #   2. every `scheme://` address, each slash spelt `/`, `\/`, `\\/` or `\u002f`, re-spelt as
 #      kb_redact_url_userinfo spells it and cut after the host and port: `scheme://host:port/…`
 #      (userinfo as `***@`), or `scheme://***` where the host cannot be told from a password.
@@ -1025,14 +1028,29 @@ kb_auth_header() { printf 'Authorization: Bearer %s' "$1"; }
 kb_mask_token() {
     local _kbmt_t="$3" _kbmt_v _kbmt_c _kbmt_h="" _kbmt_u="" _kbmt_p="" _kbmt_r _kbmt_a _kbmt_i _kbmt_n
     local -a _kbmt_seg=() _kbmt_out=() _kbmt_at=() _kbmt_sch=() _kbmt_dec=() _kbmt_cut=() _kbmt_red=()
-    if [[ -n "$2" ]]; then
-        _kbmt_t="${_kbmt_t//"$2"/***}"
-        _kbmt_v="${2//\//"\/"}"; [[ "$_kbmt_v" == "$2" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
-        # Every replacement is quoted: since bash 5.2 an unquoted `&` in one stands for the match.
-        _kbmt_v="${2//&/"&amp;"}"; _kbmt_v="${_kbmt_v//</"&lt;"}"; _kbmt_v="${_kbmt_v//>/"&gt;"}"
-        _kbmt_v="${_kbmt_v//\"/"&quot;"}"; _kbmt_v="${_kbmt_v//\'/"&#039;"}"
-        [[ "$_kbmt_v" == "$2" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
+    local -a _kbmt_sent=("$2")
+    if [[ "$2" == *[$'\r\n']* ]]; then
+        # A CR ends a line too: curl sends nothing of a header line after one. The bearer goes before
+        # the later lines, so that a short part of one of them cannot break it up.
+        mapfile -t _kbmt_seg <<<"${2//$'\r'/$'\n'}"
+        _kbmt_sent+=("${_kbmt_seg[0]}")
+        for _kbmt_v in "${_kbmt_seg[@]:1}"; do
+            [[ "$_kbmt_v" != *[:\;]* ]] || _kbmt_sent+=("${_kbmt_v%%[:;]*}" "${_kbmt_v#*[:;]}")
+        done
+        for _kbmt_i in "${!_kbmt_sent[@]}"; do
+            _kbmt_v="${_kbmt_sent[_kbmt_i]}"; _kbmt_v="${_kbmt_v#"${_kbmt_v%%[!$' \t\v\f']*}"}"
+            _kbmt_sent[_kbmt_i]="${_kbmt_v%"${_kbmt_v##*[!$' \t\v\f']}"}"
+        done
     fi
+    for _kbmt_r in "${_kbmt_sent[@]}"; do
+        [[ -n "$_kbmt_r" ]] || continue
+        _kbmt_t="${_kbmt_t//"$_kbmt_r"/***}"
+        _kbmt_v="${_kbmt_r//\//"\/"}"; [[ "$_kbmt_v" == "$_kbmt_r" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
+        # Every replacement is quoted: since bash 5.2 an unquoted `&` in one stands for the match.
+        _kbmt_v="${_kbmt_r//&/"&amp;"}"; _kbmt_v="${_kbmt_v//</"&lt;"}"; _kbmt_v="${_kbmt_v//>/"&gt;"}"
+        _kbmt_v="${_kbmt_v//\"/"&quot;"}"; _kbmt_v="${_kbmt_v//\'/"&#039;"}"
+        [[ "$_kbmt_v" == "$_kbmt_r" ]] || _kbmt_t="${_kbmt_t//"$_kbmt_v"/***}"
+    done
     local LC_ALL=C
     local _kbmt_scheme='(^|[^A-Za-z0-9+.-])[0-9+.-]*([A-Za-z][A-Za-z0-9+.-]*)$'
     if ! [[ "$_kbmt_t" =~ :[/\\] ]]; then printf -v "$1" '%s' "$_kbmt_t"; return 0; fi

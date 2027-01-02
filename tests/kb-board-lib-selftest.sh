@@ -2753,7 +2753,44 @@ for _ce in 'CRLF' 'trailing-space'; do
     eq "$_ce: the token is NOT in the durable log" "false" "$(has 'crlf-echo-token-9777-abcdef' "$(cat "$CE_LOG")")"
 done
 unset -f curl
-unset CE_LOG CE_ERR CE_SEEN _ce
+
+echo "== a token file with several lines: every part that curl sends is masked =="
+# curl reads the header text line by line. Measured with curl 8.5: it cuts a line at a CR, sends the
+# first line as the bearer, sends a later line when it holds a `:` with text on both sides or ends in
+# a `;`, and drops the rest.
+curl() {
+    local l first=1; : > "$CE_SEEN"
+    while IFS= read -r l; do
+        l="${l%%$'\r'*}"
+        if [[ -n "$first" || "$l" == ?*:*[![:space:]]* ]]; then printf '%s\n' "$l"
+        elif [[ "$l" == ?*\; ]]; then printf '%s:\n' "${l%;}"
+        fi
+        first=""
+    done >> "$CE_SEEN"
+    _stub_curl_respond "$(jq -Rs '{message: "Server Error", sent: split("\n")}' "$CE_SEEN")" 500
+}
+_ml_leg() {   # <file text> <what the server saw, joined by |> <secret that may not be shown>...
+    local text="$1" seen="$2" shown part leaks="" label; shift 2
+    label="$(printf '%q' "$text")"
+    printf '%s' "$text" > "$TMP/ce.token"; kb_read_token "$TMP/ce.token"; : > "$CE_LOG"; rc=0
+    KB_LOG_FILE="$CE_LOG" kb_stage_write PATCH /tasks/5.json '{"workflow_stage_id":51}' >/dev/null 2>"$CE_ERR" || rc=$?
+    eq "$label: control: what the server saw" "$seen" "$(paste -sd'|' "$CE_SEEN")"
+    shown="$(cat "$CE_ERR" "$CE_LOG")"
+    for part in "$@"; do [[ "$(has "$part" "$shown")" == false ]] || leaks+="[$part]"; done
+    eq "$label: rc 1, the answer is on stderr and in the log, without what was sent" "1|true|true|" \
+       "$rc|$(has 'Server Error' "$(cat "$CE_ERR")")|$(has 'Server Error' "$(cat "$CE_LOG")")|$leaks"
+}
+_ml='Authorization: Bearer ml-tok-16'
+_ml_leg $'ml-tok-16\n# note\n'             "$_ml"                      ml-tok-16
+_ml_leg $'ml-tok-16\r\n# note\r\n'         "$_ml"                      ml-tok-16
+_ml_leg $'ml-tok-16\r# note'               "$_ml"                      ml-tok-16
+_ml_leg $'ml-tok-16 \n\n# note\n'          "$_ml "                     ml-tok-16
+_ml_leg $'ml-tok-16\n# old: spare-tok-2\n' "$_ml|# old: spare-tok-2"   ml-tok-16 spare-tok-2
+_ml_leg $'ml-tok-16\nspare-tok-2;\n'       "$_ml|spare-tok-2:"         ml-tok-16 spare-tok-2
+_ml=""; kb_mask_token _ml $'ml-tok-16\n# note\nl: k' 'see # note, ml-tok-16'
+eq "a line that is not sent is left, and a short part of a later line does not break up the bearer" 'see # note, ***' "$_ml"
+unset -f curl _ml_leg
+unset CE_LOG CE_ERR CE_SEEN _ce _ml
 reset_env
 
 _summary "kb-board-lib-selftest"

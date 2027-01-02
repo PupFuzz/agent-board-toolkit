@@ -961,6 +961,13 @@ for _b in '{"h":"Bearer kbwb\/RR&SS<T>"}' '<td>Bearer kbwb/RR&amp;SS&lt;T&gt;</t
     eq "the two renders are byte-identical [$_b]" "$_p" "$_k"
     eq "…and the escaped token is masked [$_b]" "true|false" "$(has 'Bearer ***' "$_k")|$(has 'RR&' "$_k")"
 done
+# A token with several lines: each part that curl sends is masked, in each of its spellings.
+TOKEN=$'kbwb/RR&1\r\n# note\n# old: spare/2\nspare-3;'; KB_TOKEN="$TOKEN"
+_b='{"h":["Bearer kbwb/RR&1","kbwb\/RR&1","kbwb/RR&amp;1","# old: spare\/2","spare-3:"],"m":"see # note"}'
+_p="$(_rr_promote 422 "$_b")"; _k="$(kb_render_refusal 422 "$_b")"
+eq "the two renders are byte-identical [a token with several lines]" "$_p" "$_k"
+eq "…and each part that is sent is masked [a token with several lines]" \
+   'HTTP 422, server said: {"h":["Bearer ***","***","***","***: ***","***:"],"m":"see # note"}' "$_k"
 TOKEN="$RR_TOKEN"; KB_TOKEN="$RR_TOKEN"
 unset RR_X_BODIES RR_X_WANT _b
 
