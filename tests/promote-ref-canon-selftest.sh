@@ -300,7 +300,11 @@ dls_refused "none,DL-253"        "none"
 dls_refused ","                  ","
 dls_refused " "                  " "
 dls_refused "254" "254"          --cards 2
-for list in "DL-253" "dl-253" "DL-1,DL-253" "DL-1, DL-253" "DL-1 DL-253" $'DL-1\nDL-253\n' "DL-253," "#DL-253"; do
+dls_refused "DL-253;254"         ";254"
+dls_refused "DL-1/253"           "/253"
+dls_refused "DL-1-253"           "-253"
+dls_refused "DL-253,DL-1/254"    "/254"
+for list in "DL-253" "dl-253" "DL-1,DL-253" "DL-1, DL-253" "DL-1 DL-253" $'DL-1\nDL-253\n' "DL-253," "#DL-253" "DL-1;DL-253" "(DL-253)"; do
     run_prc --dls "$list"
     eq "control: --dls '$list' → rc 0"              "0"     "$rc"
     eq "…and the DL-253 card is moved"              "true"  "$(moved 2)"
@@ -315,6 +319,11 @@ done
 run_with_regex '"XX-[0-9]+"' --dls "DL-253"
 eq "another ref_token_regex decides the form → rc 2"   "2"    "$rc"
 eq "…and the message names that pattern"               "true" "$(has "the pattern in use is 'XX-[0-9]+'" "$err")"
+run_with_regex '"^DL-[0-9]+"' --dls "DL-1,DL-253"
+eq "an anchored pattern and two items on one line → rc 2" "2" "$rc"
+eq "…and the message says what such a pattern needs"   "true" "$(has 'anchored with ^ or $ needs one item per line' "$err")"
+run_with_regex '"^DL-[0-9]+"' --dls $'DL-1\nDL-253'
+eq "…which works"                                      "0|true" "$rc|$(moved 2)"
 run_with_regex '"DL [0-9]+(,[0-9]+)*"' --dls "DL 7,253"
 eq "a match that holds a space and a comma is one item" "0|true" "$rc|$(moved 2)"
 
