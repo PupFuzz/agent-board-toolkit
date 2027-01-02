@@ -174,7 +174,7 @@ eq "control: …and so is one in the field commands' own file" "_kbc_field_delet
 # direct_curl <file> — its lines that call curl.
 direct_curl() { grep -vE '^[[:space:]]*#' "$1" | grep -E '(^|[|;&( ])curl +-' || true; }
 eq "no sender is called with curl directly" "" "$(direct_curl "$TMP/whole")"
-eq "control: a curl planted in the field commands' own file is found" "    curl -s x" \
-   "$(direct_curl "$(planted 's/^_kbc_field_list() {$/&\n    curl -s x/')")"
+eq "control: a curl planted in the field commands' own file is found" "curl -s x" \
+   "$(direct_curl "$(planted 's/^# _KBC_FIELD_TYPES:.*/curl -s x/')")"
 
 _summary "kbcard-lost-answer-selftest"
