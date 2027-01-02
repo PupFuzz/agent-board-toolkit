@@ -388,8 +388,20 @@ eq "a query credential is not in the known-host refusal" "true|false" \
 _ctl="$(kb_require_https_host "http://evil.example/api/v3?token=SECRETQ" 2>&1 >/dev/null || true)"
 eq "a query credential is not in the https-host refusal" "true|false" \
    "$(has "(http://evil.example/api/v3)" "$_ctl")|$(has 'SECRETQ' "$_ctl")"
+# A raw '/', '?' or '#' in the login ends the authority early, so the parsed host is a piece of it.
+for _u in "https://PIECE/$_UI_PW@kanban.victim.corp/api" "https://$_UI_USER@PIECE?$_UI_PW@kanban.victim.corp/api" \
+          "https://PIECE#$_UI_PW@kanban.victim.corp/api" ; do
+    for _g in kb_require_known_api_host kb_require_https_host; do
+        _ctl="$($_g "$_u" 2>&1 >/dev/null || true)"
+        eq "$_g prints no piece of the login [$_u]" "true|false|false|false" \
+           "$(has "host '***' is not 'kanban.victim.corp'" "$_ctl")|$(has PIECE "$_ctl")|$(has "$_UI_PW" "$_ctl")|$(has "$_UI_USER" "$_ctl")"
+    done
+    _ctl="$(kb_require_known_api_host "$_u" 2>&1 >/dev/null || true)"
+    eq "…and the remedy is to correct the address, not to declare the mask" "true|false" \
+       "$(has 'correct KBCARD_API' "$_ctl")|$(has 'set KANBAN_EXPECTED_HOST=' "$_ctl")"
+done
 unset -f _guard_msg
-unset _UI_PW _UI_USER _UI_BASE _ui_saved _ctl
+unset _UI_PW _UI_USER _UI_BASE _ui_saved _ctl _g
 
 echo "-- the mask agrees with kb_url_host on WHICH host survives, on every row above --"
 # The property that makes the mask safe: redacting must never change the parsed host. Asserted

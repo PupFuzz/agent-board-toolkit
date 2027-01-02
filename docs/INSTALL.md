@@ -130,7 +130,7 @@ chmod 600 ~/.kanban-host.env
 
 This is the local counterpart to the CI-side `KANBAN_EXPECTED_HOST` in §4/§5; one setting here lets card automation reach the board from every repo on the host — whether the checkout hook calls the mover at all is still each repo's own arming ([`HOOKS.md` § Arm it per repo](HOOKS.md#arm-it-per-repo--unset-means-off-card9845)). (CI jobs set it in their own env, not from this file.)
 
-> **If a tool suddenly refuses with `api base host '…' is not '…'`, read it as a question about `~/.kanban-host.env`, not about the tool.** Either the host you meant is not the one declared — fix whichever line is wrong — or something rewrote that file. The refusal names both ways out.
+> **If a tool suddenly refuses with `api base host '…' is not '…'`, read it as a question about `~/.kanban-host.env`, not about the tool.** Either the host you meant is not the one declared — fix whichever line is wrong — or something rewrote that file. The refusal names both ways out. When it shows the host as `***`, the address holds a login with a raw `/`, `?` or `#` in it or is otherwise malformed, so the tool cannot tell the host from a password and prints neither: correct `KBCARD_API`, with `/` written as `%2F`, `?` as `%3F`, `#` as `%23` and `@` as `%40` in the login.
 
 ## 3b. Per-board config + token
 
