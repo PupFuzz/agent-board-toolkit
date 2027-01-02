@@ -194,7 +194,7 @@ _control() {
     # LEG 1 — a real CANDIDATE. `_kbc_field_change_type_call`'s conversion POST is the R1 shape
     # by name: its confirming read lives in its caller, so the classifier must report the
     # primitive as a candidate. Flip the classifier to CONFIRMED-by-default and this reds.
-    f="bin/kbcard"
+    f="bin/_kbc-field.sh"
     ln="$(_ctl_line "$f" '^[[:space:]]*_kbc_send kb_api_status_var "\$1" "\$2" POST "/custom_fields/\$3/change-type\.json"')" || {
         echo "control: LEG 1's anchor (the change-type POST in $f) no longer matches exactly one line — the control cannot address the site it exists to classify" >&2
         return 1
@@ -205,6 +205,7 @@ _control() {
     # LEG 2 — a real CONFIRMED, and the opposite verdict on the same classifier. `cmd_delete`'s
     # force-delete is followed in its own scope by the witness re-read this card added. Flip the
     # classifier to CANDIDATE-by-default and this reds.
+    f="bin/kbcard"
     ln="$(_ctl_line "$f" '^[[:space:]]*kb_api POST "/tasks/\$task/force-delete\.json"')" || {
         echo "control: LEG 2's anchor (the force-delete POST in $f) no longer matches exactly one line — the control cannot address the site it exists to classify" >&2
         return 1
