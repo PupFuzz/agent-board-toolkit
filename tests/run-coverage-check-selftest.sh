@@ -71,11 +71,11 @@ KB_PROG_NAME="run-coverage-check"
 #
 # A case writes a DIRECTORY, never a rule inside the stub. `_fix_build` is called by every
 # mutator, so a case reads as a sequence of facts about one pull request.
-HEADSHA=""; BASEREF=""; CHANGED=0; RUNS_TOTAL=""
+HEADSHA=""; BASEREF=""; CHANGED=0; RUNS_TOTAL=""; TWIN=""
 
 _fix_reset() {
     rm -rf "$FIX"; mkdir -p "$FIX/wf"
-    HEADSHA="$SHA40"; BASEREF="dev"; CHANGED=0; RUNS_TOTAL=""
+    HEADSHA="$SHA40"; BASEREF="dev"; CHANGED=0; RUNS_TOTAL=""; TWIN=""
     : > "$FIX/filelist"; : > "$FIX/runlist"; : > "$FIX/statelist"
     _fix_build
 }
@@ -85,6 +85,10 @@ _fix_reset() {
 _fix_build() {
     printf '{"number":7,"state":"open","head":{"sha":"%s"},"base":{"ref":"%s"},"changed_files":%s}\n' \
         "$HEADSHA" "$BASEREF" "$CHANGED" > "$FIX/pr.json"
+    # The open list always holds this PR itself and one with another head; TWIN adds one with this head.
+    jq -n --arg sha "$HEADSHA" --arg twin "$TWIN" \
+        '[{number:7,head:{sha:$sha}},{number:8,head:{sha:("0"*40)}}]
+         + (if $twin=="" then [] else [{number:($twin|tonumber),head:{sha:$sha}}] end)' > "$FIX/open.json"
     jq -R -s 'split("\n")|map(select(length>0))|map({filename:.})' < "$FIX/filelist" > "$FIX/files.json"
     local total
     total="$RUNS_TOTAL"
@@ -608,6 +612,36 @@ _fix_run plain.yml pull_request_target success
 run_rcc
 eq "the workflow that has the trigger RAN" "RAN" "$(_state_of target.yml)"
 eq "the workflow that has only pull_request is MISSING" "MISSING" "$(_state_of plain.yml)"
+
+echo "== another open pull request with the same head: whose run it is cannot be told =="
+_fix_reset
+_wf_both both.yml; _wf_plain ran.yml; _wf_plain none.yml
+for w in both ran none; do _fix_state "$w.yml" active; done
+_fix_changed "docs/README.md"
+_fix_run ran.yml pull_request success
+run_rcc
+eq "witness: with no such pull request the run counts" "RAN" "$(_state_of ran.yml)"
+TWIN=9; _fix_build
+run_rcc
+eq "the workflow with a run is UNMEASURED" "UNMEASURED" "$(_state_of ran.yml)"
+eq "…and the other pull request is named, the one with another head is not" "true|false" \
+   "$(has '#9' "$(_line UNMEASURED ran.yml)")|$(has '#8' "$RCC_OUT")"
+eq "the workflow without a run is still MISSING" "MISSING" "$(_state_of none.yml)"
+eq "the path-skipped workflow without a run is still SKIPPED" "SKIPPED" "$(_state_of both.yml)"
+rm "$FIX/wf/none.yml"; _fix_build
+run_rcc
+eq "with nothing missing that is rc 2, never rc 0" "2" "$RCC_RC"
+_fix_run both.yml pull_request success
+run_rcc
+eq "a run where none was expected is put down to the other pull request" "true|false" \
+   "$(has '#9' "$(_line UNMEASURED both.yml)")|$(has 'the derivation is wrong' "$RCC_OUT")"
+
+echo "== the list of open pull requests is unreadable =="
+TWIN=""; _fix_build
+FAIL="pulls?state=open" run_rcc
+eq "the workflow with a run is UNMEASURED" "UNMEASURED" "$(_state_of ran.yml)"
+eq "…at rc 2, and the reason is the list" "2|true" \
+   "$RCC_RC|$(has 'could not read the open pull requests' "$(_line UNMEASURED ran.yml)")"
 
 # ---------------------------------------------------------------------------
 # THE FILTER SIGNS, as GitHub's filter pattern cheat sheet defines them.

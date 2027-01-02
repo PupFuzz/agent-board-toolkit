@@ -57,7 +57,8 @@
 #
 #   RAN         a run exists for this PR's head, for this workflow file, started by one of the
 #               pull-request triggers this PR matches. A `push` run on the same head does not
-#               count: GitHub creates it even when the PR has a merge conflict.
+#               count: GitHub creates it even when the PR has a merge conflict. When another
+#               open PR has the same head, such a run is UNMEASURED instead (see the bounds).
 #   SKIPPED     no such run exists, AND this PR genuinely does not match the workflow's triggers,
 #               branch filters or path filters. Correct silence. The REASON is printed.
 #   MISSING     no such run exists, and this PR DOES match. ⛔ This is the finding.
@@ -160,8 +161,11 @@
 #   * A WORKFLOW WITH BOTH `pull_request` AND `pull_request_target` is RAN when either of the
 #     two left a run. The RAN line prints the event of each run, so a missing half is visible
 #     there, but it is not a finding.
-#   * TWO PULL REQUESTS WITH THE SAME HEAD COMMIT share their runs here: a run is matched by
-#     head SHA and event, and GitHub's run list does not reliably name the pull request.
+#   * WHOSE RUN IT IS, WHEN ANOTHER OPEN PULL REQUEST HAS THE SAME HEAD COMMIT. A run is matched
+#     by head SHA and event, and GitHub's run list names no pull request for a run from a fork.
+#     So a workflow with a run is then UNMEASURED, and also when the open pull requests could
+#     not be read. One without a run is judged as usual. A CLOSED pull request with the same
+#     head is not looked for: its runs count as this one's.
 #   * A `types:` list naming only activities the PR object cannot confirm (`labeled`,
 #     `closed`, `assigned`…) is OUT-OF-SCOPE, not SKIPPED: whether that activity occurred is
 #     not derivable, and calling it "correctly skipped" would be the collapse this tool exists
@@ -497,6 +501,18 @@ _api "repos/$REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100" --paginate \
 RUNS_GOT="$(wc -l < "$TMPD/runs.tsv")"; RUNS_GOT="${RUNS_GOT// /}"
 [[ "$RUNS_GOT" -eq "$RUNS_TOTAL" ]] || refuse "the run list is not whole — read $RUNS_GOT of $RUNS_TOTAL for head $HEAD_SHA; refusing to report an absence from a partial list"
 
+# WHOSE_NOTE is set when a pull-request run on this head may be another pull request's. The open
+# list is read whole, because `commits/<sha>/pulls` returns nothing for a head in a fork.
+WHOSE_NOTE=""
+rc=0
+_api "repos/$REPO/pulls?state=open&per_page=100" --paginate --jq '.[] | [.number, .head.sha] | @tsv' > "$TMPD/open.tsv" || rc=$?
+if [[ "$rc" -ne 0 ]]; then
+    WHOSE_NOTE="could not read the open pull requests (gh exited $rc), so another one with this head cannot be ruled out"
+else
+    twins="$(awk -v sha="$HEAD_SHA" -v pr="$PR" '$2==sha && $1+0!=pr+0 { printf "%s#%s", sep, $1; sep=", " }' "$TMPD/open.tsv")"
+    [[ -z "$twins" ]] || WHOSE_NOTE="open pull request $twins has the same head, and GitHub does not say whose run it is"
+fi
+
 # the workflow files at the evaluated ref
 rc=0
 WF_NAMES="$(_api "repos/$REPO/contents/.github/workflows?ref=$WF_REF" --jq '.[] | select(.type=="file") | .name')" || rc=$?
@@ -560,7 +576,9 @@ while IFS= read -r name; do
         OUT-OF-SCOPE) n_oos=$((n_oos + 1)); L_OOS+="  $path — $why"$'\n' ;;
         UNMEASURED)   n_unm=$((n_unm + 1)); L_UNM+="  UNMEASURED    $path — $why"$'\n' ;;
         NOT-EXPECTED)
-            if [[ -n "$runs" ]]; then
+            if [[ -n "$runs" && -n "$WHOSE_NOTE" ]]; then
+                n_unm=$((n_unm + 1)); L_UNM+="  UNMEASURED    $path — a run exists ($runs), but $WHOSE_NOTE"$'\n'
+            elif [[ -n "$runs" ]]; then
                 # a run exists where none was derived: the DERIVATION is what is wrong here,
                 # and reporting it as SKIPPED would hide that this tool's model is off.
                 n_unm=$((n_unm + 1)); L_UNM+="  UNMEASURED    $path — derived NOT-EXPECTED yet a run exists ($runs); the derivation is wrong, not the repo"$'\n'
@@ -570,6 +588,8 @@ while IFS= read -r name; do
         EXPECTED)
             if [[ -n "$wstate" && "$wstate" != "active" ]]; then
                 n_skip=$((n_skip + 1)); L_SKIP+="  SKIPPED       $path — workflow state is '$wstate', not active"$'\n'
+            elif [[ -n "$runs" && -n "$WHOSE_NOTE" ]]; then
+                n_unm=$((n_unm + 1)); L_UNM+="  UNMEASURED    $path — a run exists ($runs), but $WHOSE_NOTE"$'\n'
             elif [[ -n "$runs" ]]; then
                 n_ran=$((n_ran + 1)); L_RAN+="  RAN           $path — $runs"$'\n'
             else
