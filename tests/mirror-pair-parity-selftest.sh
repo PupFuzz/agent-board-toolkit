@@ -1183,4 +1183,41 @@ ROWS
 unset -f _version_number version_ok _ver_check _ver_body
 unset _want _v
 
+# ═════════ 13 — what a security advisory's merge brought in: card-completeness ↔ release-pr-body ═══════════
+#
+# Each standalone reads it from local history, for its own question: whose `Lands:` trailer counts, and whose
+# commit ships. A fix to one that misses the other lets a stranger's commit move a card through the other.
+# They are fed different revs (the declared lines, a range) and compared over one that is the same for both.
+# NOT COMPARED: the single commit of a SQUASHED advisory. release-pr-body counts it; card-completeness reads
+# merges only.
+echo "== a security advisory's merge: card-completeness and release-pr-body list the same commits =="
+RPB="$ROOT/bin/release-pr-body"; CCB="$ROOT/bin/card-completeness"
+_adv="$TMP/adv"; mkdir -p "$_adv"
+_ag() { git -C "$_adv/repo" -c user.name=t -c user.email=t@example.invalid "$@"; }
+_ac() { _ag commit -q --allow-empty -m "$1"; }
+git init -q "$_adv/repo"; _ac init; _ag checkout -q -B line; _ag branch base
+_ag checkout -q -b theirs; _ac one; _ac two; _ag checkout -q -b theirs-2 base; _ac three
+_ag checkout -q -b friend base; _ac four; _ag checkout -q -b never base; _ac five
+_ag merge -q --no-ff -m "Merge commit from fork" theirs-2
+_ag checkout -q line; _ac six; _ag merge -q --no-ff -m "Merge commit from fork" -m "text" theirs
+_ag merge -q --no-ff -m "Merge commit from fork of a friend" friend; _ac seven
+# shellcheck disable=SC2034 # the adopted function reads the two arrays
+_adv_cc() { # <file> — the rows of card-completeness's copy
+    ( cd "$_adv/repo"; _adopt_fn "$1" load_advisories; L_REV=(line); L_INT=(absent); TMPD="$(mktemp -d "$_adv/XXXXXX")"
+      load_advisories && sort "$TMPD/advisory" )
+}
+_adv_rpb() { # <file> — the rows of release-pr-body's copy
+    ( cd "$_adv/repo"; die() { exit 2; }; _clone_is_full() { :; }; _adopt_fn "$1" load_advisories; ADVISORIES=$'\n'
+      load_advisories line && printf '%s' "$ADVISORIES" | grep . | sort )
+}
+_adv_want="$(_m="$(_ag rev-parse 'line~2')"; for _v in theirs theirs~1 "$_m"; do echo "$(_ag rev-parse "$_v") $_m"; done | sort)"
+eq "both list the merge and what it brought in, and nothing else" "true|true" \
+   "$([[ "$(_adv_cc "$CCB")" == "$_adv_want" ]] && echo true || echo false)|$([[ "$(_adv_rpb "$RPB")" == "$_adv_want" ]] && echo true || echo false)"
+sed 's/"Merge commit from fork"/"Merge commit from fork of a friend"/' "$CCB" > "$_adv/cc"
+sed 's/"Merge commit from fork"/"Merge commit from fork of a friend"/' "$RPB" > "$_adv/rpb"
+eq "control: a copy that looks for another title disagrees" "false|false" \
+   "$([[ "$(_adv_cc "$_adv/cc")" == "$_adv_want" ]] && echo true || echo false)|$([[ "$(_adv_rpb "$_adv/rpb")" == "$_adv_want" ]] && echo true || echo false)"
+unset -f _ag _ac _adv_cc _adv_rpb
+unset _adv _adv_want
+
 _summary "mirror-pair-parity-selftest"
