@@ -28,8 +28,8 @@ Whoever opens a pull request chooses the name of its branch. So a checkout of a 
 | --- | --- |
 | made here (`git checkout -b card-123`, from `HEAD`, a commit, a branch of ours or `origin/…`), or a checkout of our own `origin/card-123`, also with `gh pr checkout` | as before |
 | `gh pr checkout` of a pull request from a fork, or `git fetch origin pull/<n>/head:card-123` | withheld |
-| one that was fetched from, was created from, or follows another remote or an address | withheld |
-| one that git does not show to be ours: created from `FETCH_HEAD`, or with no log of its creation (`core.logAllRefUpdates` is off, or the entry has expired) and no branch of ours that it follows | withheld |
+| one that was fetched from, was created from, or follows another remote or an address, our own repository's address included | withheld, until you push it to our repository with `git push -u`: then it is ours |
+| one that git does not show to be ours: created from `FETCH_HEAD`, or with no log of its creation (`core.logAllRefUpdates` is off, or the entry has expired), or made from a branch that no longer exists, or from `@{u}` with `--no-track`, or with a tag of the same name; and no branch of ours that it follows | withheld |
 
 - **Where it says so.** The hook prints nothing, so its one line is in the mover's log, `~/.cache/agent-board-toolkit/board-card-start.log` (or `$KB_BCS_LOG`). `pre-push` repeats the reason for a branch that carries a card id.
 - **To start the card anyway,** give the branch name by hand: `board-card-start <branch>`. A name given as an argument is your own choice and is not checked. Without a name the tool checks, because that is how the hook calls it. So a hook you write yourself must call it without a name.

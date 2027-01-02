@@ -649,7 +649,8 @@ fetch_pages() {
 # pr_rows <state-label> — PR objects (one per line, stdin) → rows on $PRS, fields separated by
 # US (0x1F):   number  head-ref  title  state-label  fork
 # `fork` is 1 for a PR whose head repository is not the one it was opened in, or is missing (GitHub
-# gives none for a deleted one), and empty for one of ours: release-pr-body decides the same way.
+# gives none for a deleted one), and empty for one of ours. release-pr-body has the same rule, but
+# compares with the repository asked.
 # On failure sets UNMEASURED and returns 1, so it must not run in a pipeline, whose subshell
 # would lose the reason.
 # US, NOT TAB: TAB is an IFS-WHITESPACE character, so `read` collapses a run of them and an
