@@ -854,11 +854,13 @@ cpr "$L201" "[$(ff "$L201"),$(came 81 "$L201")]";        withheld "a fork's squa
 cpr "$L201" "[$(ff "$L201")]";                           counts "our own direct push, and a release fast-forwarded to it" 201
 cpr "$L211" "[$(ff "$L211")]";                           withheld "an advisory's merge, and a release fast-forwarded to it" 211 "$L211" "$adv"
 # RED when: a commit is checked once for each of its trailer lines. Counted, not timed.
+# The card number is long because L206's trailer holds a commit id: a short number can be part of that id,
+# and L206 would then be checked too.
 _g -C "$CL" checkout -q forks
-many=""; for _i in $(seq 1 40); do many="$many"$'Lands: card-215\n'; done
+many=""; for _i in $(seq 1 40); do many="$many"$'Lands: card-2150000000\n'; done
 L215="$(_cl $'t\n\n'"$many"'Lands: card-216')"; cpr "$L215" '[]'
 counts "40 equal trailer lines and a second card: the last one counts" 216
-rc=0; (cd "$CL" && "${_scrub[@]}" bash -x "$CC" --release-head "$L215" --integration dev --line-obligation bin/owes --cards 215) 2>"$TMP/xtrace.err" >/dev/null || rc=$?
+rc=0; (cd "$CL" && "${_scrub[@]}" bash -x "$CC" --release-head "$L215" --integration dev --line-obligation bin/owes --cards 2150000000) 2>"$TMP/xtrace.err" >/dev/null || rc=$?
 eq "  … and the commit is checked once, not 41 times" "0|1" "$rc|$(grep -cE '^\++ ids_in ' "$TMP/xtrace.err")"
 # The report has no API: it counts the fork's trailer, and its help says so.
 : > "$CALL_LOG"; _g -C "$CL" update-ref refs/remotes/origin/dev "$L201"

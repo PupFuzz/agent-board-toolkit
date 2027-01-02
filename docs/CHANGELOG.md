@@ -8,6 +8,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Changed
 
+- **card#16418** (#PRNUM) — **A self-test of `card-completeness` no longer fails by chance.** It failed when a random commit id in its test data contained the digits of the card number it counts. Only the test changed.
 - **card#16354** (#607) — **`kbcard` is now four files instead of one: whoever copies `kbcard` into a repository must copy the new files too.** The commands for custom fields are in `bin/_kbc-field.sh`, the rules for a card's text and the check for a duplicate title in `bin/_kbc-text-rules.sh`, and `reorder` and `move-board` in `bin/_kbc-reorder.sh`. Nothing changes in what `kbcard` does or prints: the commands, messages, exit codes, requests and help text are the same.
   - **Upgrade:** none for an install by links, as `docs/INSTALL.md` §2 sets it up.
   - **⚠ [vendor]** copy `bin/kbcard`, `bin/_kb-board-lib.sh`, `bin/_card-text-rules.json` and the three new files together (`docs/INSTALL.md` §6b has the command). When one of the three is missing, every call of `kbcard` stops with exit code 1 before it sends anything, and the message names the missing file. `agent-board-toolkit-drift-check` does not report a missing one.
