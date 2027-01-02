@@ -39,7 +39,7 @@ cat > "$TMP/bin/gh" <<'EOF'
 num="$3"                       # gh pr view <num> --repo <r> --json state
 var="FAKE_GH_STATE_${num}"
 st="${!var:-OPEN}"
-[[ "$st" == "ERR" ]] && { echo "gh: read failed" >&2; exit 1; }
+[[ "$st" == "ERR" ]] && { echo "gh: ${FAKE_GH_ERR:-read failed}" >&2; exit 1; }
 printf '{"state":"%s"}' "$st"
 EOF
 chmod +x "$TMP/bin/gh"
@@ -61,6 +61,8 @@ gh_json = _r.gh_json                       # shells to the fake gh on PATH
 
 class KanbanClient(FakeClient):
     def fetch_board(self, board_id):
+        if os.environ.get("FAKE_BOARD_ERR"):
+            raise RuntimeError(os.environ["FAKE_BOARD_ERR"])
         with open(os.environ["FAKE_BOARD"]) as f:
             return json.load(f)
 PY
@@ -136,6 +138,31 @@ FAKE_BOARD="$TMP/board-sid.json" report
 eq "a card held by an id: tag → the gate's own reason, no live source and no failed read claimed" "true|false|false" \
    "$(has "first reason: #10: source unresolvable (id:XSID)" "$out")|$(has "source live" "$out")|$(has "could not be read" "$out")"
 
+echo "== text from the board or GitHub cannot move, erase or add a line of the report =="
+# A card title that ends its line and writes a whole false one after it.
+FORGED='    #999  Forged safe card  [Done]  — all backing sources terminal or twin-covered'
+jq --arg forged "$FORGED" '
+    .workflows[0].stages[1].name = "Do\u001b[2Kne"
+    | .tasks = [(.tasks[0] | .name = ("real title, é 日本 👩‍💻\n" + $forged + "\n")),
+                (.tasks[0] | .id = 14 | .name = "\u001b[1A\u001b[2Kesc \u009b1A\u007f end")]
+' "$TMP/board.json" > "$TMP/board-ctl.json"
+FAKE_BOARD="$TMP/board-ctl.json" report
+eq "a line break in a title adds no line: the false row is not a line of its own" "0" "$(grep -cxF -- "$FORGED" <<<"$out" || :)"
+eq "…it stays in the card's own row, as ?, and accents, CJK and emoji are unchanged" "true" \
+   "$(has $'\n    #10  real title, é 日本 👩‍💻?'"$FORGED?  [Do?[2Kne]  — " "$out")"
+eq "escape codes in a title and a column name are printed as ?" "0|true" \
+   "$(_ctl_count "$out")|$(has $'\n    #14  ?[1A?[2Kesc ?1A? end  [Do?[2Kne]  — ' "$out")"
+eq "control: the count sees the characters in the titles" "4" "$(_ctl_count "$(jq -r '.tasks[].name' "$TMP/board-ctl.json")")"
+jq '.tasks = [.tasks[1] | .tags = ["id:X\u001b[2K\nSID"] | del(.payload)]' "$TMP/board.json" > "$TMP/board-ctl.json"
+FAKE_BOARD="$TMP/board-ctl.json" report
+eq "…and in the reason that holds a card" "0|true" \
+   "$(_ctl_count "$out")|$(has 'first reason: #11: source unresolvable (id:X?[2K?SID)' "$out")"
+FAKE_GH_ERR=$'no\e[2K access' FAKE_GH_STATE_5=ERR FAKE_GH_STATE_6=ERR report
+eq "…and in GitHub's own error" "0|true" "$(_ctl_count "$out")|$(has 'no?[2K access' "$out")"
+rc=0; out="$(FAKE_BOARD_ERR=$'board\e[2K\ndown' python3 "$HELPER" 2>&1)" || rc=$?
+eq "…and in a board read error, at the exit status it had" "2|0|true" \
+   "$rc|$(_ctl_count "$out")|$(has 'board read FAILED — board?[2K?down' "$out")"
+
 # ── PROVE-IT-CAN-FAIL: widen the done-lane filter → case (c) must appear ─────────
 # A mutant copy (lib copied alongside so its sibling path-load still resolves) whose
 # `== "done"` candidate filter also accepts in_progress. If case (c) STILL didn't
@@ -147,6 +174,22 @@ sed 's/== "done"/in ("done", "in_progress")/' "$HELPER" > "$TMP/mut/_kbc-archive
 report "$TMP/mut/_kbc-archive-eligible.py"
 eq "mutant (widened filter) NOW lists the in-progress card" "true" "$(has "inprogress-with-terminal-source" "$out")"
 }
+echo "== the Python filter and c0_header of the shared shell library give the same text =="
+# Every code point up to U+02FF, then some from further up.
+python3 -c 'import json; print(json.dumps("".join(map(chr, range(0x300))) + "\u2028日本👩‍💻"))' > "$TMP/chars.json"
+by_jq="$(jq -c "$(bash -c 'source "$1"; printf %s "$KB_JQ_C0_DEFS"' _ "$HERE/../bin/_kb-board-lib.sh") c0_header" "$TMP/chars.json")"
+by_py="$(python3 - "$LIB" "$TMP/chars.json" <<'PY' | jq -c .
+import importlib.util, json, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("lib", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print(json.dumps(m.display(json.load(open(sys.argv[2])))))
+PY
+)"
+eq "both replace the same characters" "$by_jq" "$by_py"
+eq "control: 65 of them, beside the one question mark in the text" "66|false" \
+   "$(jq -r 'explode | map(select(. == 63)) | length' <<<"$by_py")|$([[ "$by_py" == "$(jq -c . "$TMP/chars.json")" ]] && echo true || echo false)"
+
 run_cases "a stand-in may_archive" "$TMP/standin_kc.py"
 [[ -z "$REAL_KC" ]] || run_cases "the REAL may_archive ($REAL_KC)" "$REAL_KC"
 
