@@ -95,7 +95,7 @@ _ata_issue_url() { printf 'https://github.com/%s/issues/%s' "$1" "$2"; }
 # query must lowercase too rather than rely on the server canonicalizing the query param.
 #
 # ⚠ MIRRORS OF `canonicalizeSource`, ALL OF THEM — keep in sync (card#8421), and the list is
-# CHECKED rather than trusted: tests/promote-source-qualify-selftest.sh § 3d reds when a copy
+# CHECKED rather than trusted: tests/canonicalize-source-copies-selftest.sh § 3d reds when a copy
 # named here is renamed, moved or dropped, and § 3e drives all three over one corpus so a
 # DIVERGENCE between them reds however it was spelled. ⛔ CATCHING AN UNNAMED FIFTH COPY IS
 # BEST-EFFORT, and § 3d — not this comment — OWNS that scope: which lines its predicate admits,

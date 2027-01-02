@@ -77,7 +77,7 @@
 # is not is worse than a narrow one:
 #   R1  A mirror that is not a shell FUNCTION. `bin/promote-released-cards`'s jq `canon_source`
 #       and `norm` are copies of `src_canon` and `numlist` in another RUNTIME, and no scan of
-#       `^name()` can see them. They are pinned (`promote-source-qualify-selftest.sh` § 3e,
+#       `^name()` can see them. They are pinned (`canonicalize-source-copies-selftest.sh` § 3e,
 #       `promote-ref-canon-selftest.sh`) — by files this instrument cannot credit.
 #   R2  A mirror INSIDE a function: the `awk` `trim()` in `_kb-board-lib.sh`'s
 #       `kb_coord_store_token_file` is byte-identical to the one in

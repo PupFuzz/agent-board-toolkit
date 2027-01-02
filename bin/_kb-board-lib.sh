@@ -2884,7 +2884,7 @@ KB_JQ_PR_URL_REF='def pr_url_ref:
 # the same `github.com/`, so they are byte-identical, and a value spelling one repo two ways is
 # read as two URLs (refused over a real number: pass both halves) rather than folded here, which
 # would be one more copy of the server's lowercasing of a by-ref source (the census in
-# tests/promote-source-qualify-selftest.sh § 3d counts those copies).
+# tests/canonicalize-source-copies-selftest.sh § 3d counts those copies).
 #
 # THE KINDS. ok: `none` — no stored other half (absent, null, blank); `same` — the URL names the
 # same number; `placeholder` — the STORED URL is the pre-PR placeholder `.../pull/0` or
