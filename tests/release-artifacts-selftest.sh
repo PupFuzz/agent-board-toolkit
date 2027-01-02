@@ -1037,7 +1037,7 @@ eq "…and pointing at the version_regex as the remedy" "true" "$(has 'Tighten t
 # candidate COUNT and not the configs, the files, or the surrounding text.
 run base-key head-key-one --config cfg-keyspell.json --classify-only
 eq "control: one spelling written twice is one candidate" "0"             "$RC"
-eq "control: …classified whole, not narrowed"             "release v2.0.0" \
+eq "control: …and named by the number in it"              "release 2.0.0" \
    "$(printf '%s\n' "$OUT" | tail -1)"
 run base-key head-key-one --config cfg-keytrunc.json --classify-only
 eq "control: one five-segment candidate written twice"    "0"                 "$RC"
@@ -1910,15 +1910,13 @@ for _c in yy yn ny nn xu xb xm; do run_cell "$_c"; CELL_VERDICTS="$CELL_VERDICTS
 eq "every base-tip state maps onto its own remedy, with no residual" \
    "deleted retired stale never unread unusable never" "${CELL_VERDICTS% }"
 
-echo "== a token regex that grep -E cannot compile is the SAME silent zero, and is refused =="
-# `release-pr-body` pipes these values straight into `grep -oiE` behind a `|| true`, so an
-# uncompilable regex does not fail — it matches nothing and yields an empty manifest at rc 0.
+echo "== a token regex that grep -E cannot compile is refused =="
 # Present, non-empty, and still correlating nothing: this arm is what distinguishes a presence
 # check from a guard.
 run base-0.1.0 head-good --config corr-bad-regex.json
 eq "an uncompilable card_token_regex → rc 2" "2"     "$RC"
 eq "…saying it cannot compile"               "true"  "$(has 'grep -E cannot compile' "$OUT")"
-eq "…and naming the swallowed failure"       "true"  "$(has 'EMPTY manifest at rc 0' "$OUT")"
+eq "…and naming the reader it stops"         "true"  "$(has 'bin/release-pr-body refuses such a pattern' "$OUT")"
 
 echo "== the acknowledgement channel: declared absent BY NAME, logged, never silent =="
 run base-0.1.0 head-good --config corr-ack.json

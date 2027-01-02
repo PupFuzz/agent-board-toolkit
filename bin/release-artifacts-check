@@ -49,9 +49,10 @@
 #     the fork-point design above exists precisely so the PR being judged cannot steer its own
 #     gate. Executing a config-named script out of that head is arbitrary code execution by the
 #     PR author inside the judging job — a strictly larger hole than the retarget just refused.
-# The two keys answer two different questions, and version_regex is right for THIS one: a regex
-# that matches its context still classifies correctly, because all this tool asks of it is
-# equal-vs-changed. It is only as a DISPLAY value that the same match is unusable.
+# The two keys answer two different questions, and version_regex is right for THIS one: whether the
+# version changed is decided on the whole match, so a regex that matches its context classifies
+# correctly. The version that is named and looked for in the members is the number inside that match
+# (`_version_number`).
 #
 # COMPARISON IS ON EXPANDED, VERSION-AGNOSTIC MEMBERS, not on entry strings: `{{version}}`
 # is replaced by a sentinel (never by a concrete version — otherwise every templated member
@@ -155,7 +156,8 @@
 # it did not acknowledge in `unset_correlation_keys`, a version that could not be read at
 # either end, or a version file whose
 # classifying match is unchanged while it carries SEVERAL values head introduced (the version
-# being shipped is then unknown) — none of these is EVER classified as "not a release PR",
+# being shipped is then unknown), a release whose match does not hold exactly one version number, a
+# member whose content git cannot read — none of these is EVER classified as "not a release PR",
 # because that misclassification is a silent non-run of the whole gate rather than a pass.
 set -euo pipefail
 
@@ -389,9 +391,8 @@ esac
 # copy here would buy a shift-left on a failure that is already LOUD (promote refuses rc 2 and
 # names the fix) at the price of a false red on every PR the day the copies disagree. What this
 # leg asserts is the half that is SILENT: the key is there, it is a non-empty string, and — for
-# the two regexes, which are fed to `grep -oiE` under a `|| true` that swallows a compile
-# error into an empty manifest — that it COMPILES. A well-shaped but WRONG slug is caught where
-# it can actually be measured: `promote-released-cards` compares the resolved source against
+# the two regexes, which release-pr-body refuses only once the release PR is being written — that it
+# COMPILES. A well-shaped but WRONG slug is caught where it can actually be measured: `promote-released-cards` compares the resolved source against
 # $GITHUB_REPOSITORY (card#8538, the CHECK half of this same seam).
 # ── THE REMEDY FOR AN ABSENT CORRELATION KEY, DERIVED RATHER THAN ASKED ──────────────────────
 #
@@ -482,10 +483,9 @@ _key_usability() {
   v="$(_cfg "[ (.${key})? ] | .[0]" "$blob")"
   if [ -z "${v//[[:space:]]/}" ]; then printf 'empty'; return 0; fi
   case "$key" in
-    # `release-pr-body` hands the two token keys STRAIGHT to `grep -oiE`, under a `|| true`
-    # that turns a compile failure into an empty match set — i.e. into the same silent empty
-    # manifest this leg exists to catch, from a key that is present and looks set. Compiled with
-    # that reader's own flags. `printf ''` feeds no input, so this asks the one question it means
+    # `release-pr-body` refuses a pattern `grep -oiE` cannot compile, and a copy older than that rule
+    # reads it as no match. Refused here too, so the PR that breaks the pattern is the one that stops.
+    # Compiled with that reader's own flags. `printf ''` feeds no input, so this asks the one question it means
     # to: rc >1 is a bad regex, rc 1 is "compiled, matched nothing", and rc 1 is usable.
     *_token_regex)
       printf '' | grep -oiE "$v" >/dev/null 2>&1 || rc=$?
@@ -604,7 +604,7 @@ if [ "$CLASSIFY_ONLY" -eq 0 ]; then
         usable) ;;
         type:*) die "$CONFIG_ROOTREL at $HEAD_REF has $_key of type '${_usable#type:}' — it must be a string ($_reader reads it to $_buys)";;
         empty)  die "$CONFIG_ROOTREL at $HEAD_REF has $_key set to '$_val', which is empty or whitespace only — byte-identical to omitting it. $_reader reads it to $_buys, and an empty value does none of that. Give it a value, or acknowledge the gap by name in .unset_correlation_keys";;
-        uncompilable) die "$CONFIG_ROOTREL at $HEAD_REF has $_key = '$_val', which grep -E cannot compile — bin/release-pr-body pipes it straight into \`grep -oiE\` behind a \`|| true\`, so an uncompilable regex does not fail: it matches nothing and yields an EMPTY manifest at rc 0";;
+        uncompilable) die "$CONFIG_ROOTREL at $HEAD_REF has $_key = '$_val', which grep -E cannot compile — bin/release-pr-body refuses such a pattern at rc 2, so the release PR could not be written. Correct the pattern";;
       esac
     done <<'ROWS'
 promote.source|bin/promote-released-cards|qualify a matched card against the repo this release ships (dl_number/pr_number are REPO-SCOPED counters, so an unqualified match promotes another repo's cards into a terminal stage)|Absent, that tool REFUSES AT RC 2 rather than going quiet — the key is required there with no default — so acknowledging it here silences THIS check and not that refusal: your post-merge promote job still reds.
@@ -871,8 +871,9 @@ _need_class_key() {
 # would silently defeat. Here `die` runs in the script's own shell and the exit is explicit.
 #
 # The extraction is the same one `release-pr-body` uses, and it is ONE stage: the version
-# SHAPE is declared once, by `.release-pr.json`'s version_regex, and a match of it IS the
-# value. ⛔ DO NOT RE-ADD THE SECOND `[0-9]+(\.[0-9]+){1,3}` NUMERIC PULL that stood here
+# SHAPE is declared once, by `.release-pr.json`'s version_regex, and the whole match is what tells
+# two values apart (`_version_number` reads the number out of the one that ships).
+# ⛔ DO NOT RE-ADD THE SECOND `[0-9]+(\.[0-9]+){1,3}` NUMERIC PULL that stood here
 # until card#7208 — running after the config regex, it could only narrow that regex's own
 # match, never widen it, so the 4-segment support it read as was never reachable through a
 # 3-segment version_regex; what it reached was a legal 1-segment config (refused outright)
@@ -987,6 +988,23 @@ if [ "$BASE_VERSION" = "$HEAD_VERSION" ]; then
   esac
 fi
 
+# _version_number <match> — the one version number inside it, on stdout; rc 1 when it holds none or
+# several. Every run that starts at a digit has to be a whole version number, in the form
+# release-pr-body's `version_ok` accepts, so nothing is cut off `1.2.3rc1` or a sixth segment.
+_version_number() {
+  local number
+  number="$(printf '%s\n' "$1" | grep -oE '[0-9][0-9A-Za-z.+-]*' | sort -u)"
+  [[ "$number" =~ ^[0-9]+(\.[0-9]+){0,4}([-+][0-9A-Za-z][0-9A-Za-z.+-]*)?$ ]] || return 1
+  printf '%s\n' "$number"
+}
+# Only a release is refused: version_regex is read from the fork point, so refusing every PR would also
+# refuse the one that corrects it.
+if NUMBER="$(_version_number "$V")"; then
+  V="$NUMBER"
+elif [ "$IS_RELEASE" -eq 1 ]; then
+  die "the version_regex declared by $CONFIG_ROOTREL at $KEY_SRC matched '$V' in '$VERSION_FILE', which does not hold exactly one version number (like 1.2.3) — change version_regex so that its match holds the version and no other number (in its own PR — it is read from the fork point)"
+fi
+
 if [ "$CLASSIFY_ONLY" -eq 1 ]; then
   # One machine-readable line, and rc 0 for BOTH answers: "not a release" is an answer, not a
   # failure, and a caller that had to tell them apart by exit code could not distinguish either
@@ -1063,7 +1081,8 @@ while IFS= read -r raw; do
       100644|100755)
         # (c) AGREES — read from the commit, never the working tree: the working tree is not
         # necessarily the head commit (a runner may have a dirty or differently-checked-out tree).
-        content="$(git show "$HEAD_REF:$p" 2>/dev/null || true)"
+        content="$(git show "$HEAD_REF:$p")" \
+          || die "cannot read '$p' at $HEAD_REF (git's reason is above) — the commit lists this file, so its content is missing from this clone or damaged, and whether it carries the version is unknown"
         # WHICH ARM was taken is reported on the OK line, and that is a correctness feature, not
         # cosmetics. The strong arm is selected by a magic substring in FREE PROSE, so a prose
         # edit ('… entry', '… heading') silently DOWNGRADES the member to the weak
