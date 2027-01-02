@@ -347,8 +347,12 @@ jq . <your-repo>/.release-pr.json   # must parse (no trailing commas); remove th
 >
 > **A pull request from a fork gives no card.** Its author writes the title, so a decision number in it, or a card's `pr_url` that names it, would let an outsider choose which card moves. This holds for a squash merge, a merge commit and a rebase merge, and also when GitHub no longer names the head repository because it was deleted. The run names each such pull request on one line and counts it as `fork-prs-withheld`, and its exit code is the one the rest of the release gives. If it finished a card, move that card by hand or run `promote-released-cards --cards <id>`. `--dls` and `--cards` are not affected. The release body and its manifests still list a fork's work.
 >
+> **The private fork of a security advisory gives no card either.** GitHub lists no pull request for it, so the run knows its commits by the merge: what a merge titled exactly `Merge commit from fork` brought in, and a commit of that title where the repository squashes. Each such commit has its own line, which names the merge too, and each such merge counts as one in `fork-prs-withheld`. A rebase would leave no such sign.
+>
 > **A fork can hold back a card of yours, but not move one.** In each case below the run names the commit or the pull request, and `--cards <id>` is the remedy:
-> - **A commit that is no pull request's merge commit** (a direct push, or a commit that came in with a merge commit or a rebase merge) counts as the fork's when a merged pull request from a fork lists it too.
+> - **A commit that is no pull request's merge commit** (a direct push, or a commit that came in with a merge commit or a rebase merge) counts as the fork's when a merged pull request from a fork lists it too, or when it is on the second side of a merge titled `Merge commit from fork`.
+> - **Your own work in an advisory's private fork** counts as the fork's, unless a pull request of yours made the commit.
+> - **In a shallow clone, a commit that GitHub names no pull request for** is `NOT MEASURED`, your own direct pushes included, because the advisory's merge can be outside the clone. Check out with `fetch-depth: 0`.
 > - **A fork's commit that says `This reverts commit <sha>`** makes a claim, not a fact. The commit it names, and what that commit reverted, are `NOT MEASURED` and counted as `commits-unmeasured`.
 > - **A decision number after the quoted title of a `Revert "…"` or `Reapply "…"` subject** is not read, because in a title that was cut it can be a fork author's text. The commit is counted as `commits-unmeasured`; its own pull request still counts.
 >
