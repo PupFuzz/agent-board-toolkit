@@ -107,6 +107,7 @@ GH_STUB_FORK_PRS=21 promote
 eq "reverted and reapplied by pull requests of ours: its card still does not move" "|21" "$moved|$(withheld)"
 eq "…and with only our cardless pull request left behind a non-merge tip, rc 2 as for any such release" "2|true" \
    "$rc|$(has "0 cards newly promoted" "$err")"
+eq "…which names the fork's withheld pull request as a possible cause" "true" "$(has "or the missing card belongs to a pull request from a fork (1 fork-prs-withheld, named above)" "$err")"
 commit b "fix: b DL-6 (#23)"
 GH_STUB_FORK_PRS=21 promote
 eq "…beside work of ours that moves a card, rc 0" "0|2 4|21" "$rc|$moved|$(withheld)"
@@ -115,6 +116,62 @@ commit a "feat: a DL-5 (#21)"; A="$(sha)"
 git -C "$R" rm -q a; git -C "$R" commit -qm "fix: b DL-6 (#23)" -m "This reverts commit $A."
 GH_STUB_FORK_PRS=23 promote
 eq "a fork's squash that reverts ours: its own title moves no card, and ours stays too" "0||23" "$rc|$moved|$(withheld)"
+
+echo "== a fork's commit says that it reverts ours: only a claim =="
+# left_out <sha>: the line that names a commit a fork's revert line leaves in doubt.
+left_out() { grep -E "⚠ $(git -C "$R" rev-parse --short "$1"): NOT MEASURED — commit $(git -C "$R" rev-parse --short HEAD), from a fork's pull request, claims" <<<"$err" | grep -c . || true; }
+# reverts <original> <revert subject>: a commit that removes file a and reverts <original>.
+reverts() { git -C "$R" rm -q a; git -C "$R" commit -qm "$2" -m "This reverts commit $1."; }
+# claims <original> [subject]: a commit with an unrelated change that says it reverts <original>.
+claims() { echo "$1" > "$R/z"; git -C "$R" add z; git -C "$R" commit -qm "${2:-docs: typo (#66)}" -m "This reverts commit $1."; }
+repo taken-out
+commit a "feat: a DL-5 (#21)"; A="$(sha)"; reverts "$A" 'Revert "feat: a DL-5 (#21)" (#40)'; V="$(sha)"
+commit z "docs: typo (#66)"
+GH_STUB_FORK_PRS=66 promote
+eq "control, a fork's commit without the line: our reverted work moves no card" "|66" "$moved|$(withheld)"
+git -C "$R" reset -q --hard "$V"; claims "$V"
+GH_STUB_FORK_PRS=66 promote
+eq "a fork's unrelated change says it reverts our revert: our reverted work still moves no card" "|66" "$moved|$(withheld)"
+eq "…our revert and our original are each named, and both are counted" "1|1|true" \
+   "$(left_out "$V")|$(left_out "$A")|$(has "2 commits-unmeasured" "$out")"
+GH_STUB_FORK_PRS="" promote
+eq "the same commit from this repo is a revert as before, and our work ships again" "1 3|" "$moved|$(withheld)"
+git -C "$R" reset -q --hard "$V"; git -C "$R" revert --no-edit HEAD >/dev/null
+GH_STUB_FORK_PRS=66 GH_STUB_BROUGHT_IN="$(sha):66" promote
+eq "a fork's real git revert of it, brought in by a merge commit: the same" "|66|1|1" \
+   "$moved|$(withheld)|$(left_out "$V")|$(left_out "$A")"
+repo chain
+commit a "feat: a DL-5 (#21)"; A="$(sha)"; T="$A"
+for n in 40 41 42; do claims "$T" "fix: step (#$n)"; T="$(sha)"; done
+promote
+eq "a chain of three reverts of ours: the original is taken out" "" "$moved"
+claims "$T"
+GH_STUB_FORK_PRS=66 promote
+eq "a fork's claim on top of the chain moves no card, and names the original" "|1" "$moved|$(left_out "$A")"
+repo plain-claim
+commit a "feat: a DL-5 (#21)"; A="$(sha)"; commit b "fix: b DL-6 (#23)"; claims "$A"
+GH_STUB_FORK_PRS=66 promote
+eq "a fork says it reverts our live work: that card stays, ours beside it moves" "0|2 4|1" "$rc|$moved|$(left_out "$A")"
+eq "…and the run does not say that the work was reverted" "false" "$(has "reverted in this range" "$err")"
+F="$(sha)"; git -C "$R" revert --no-edit "$F" >/dev/null
+GH_STUB_FORK_PRS=66 promote
+eq "our own revert of the fork's commit ends the claim: every card of ours moves" "0|1 2 3 4" "$rc|$moved"
+repo decoy
+commit a "feat: gone (#66)"; commit b 'x'
+git -C "$R" commit -q --amend -m 'Revert "feat: gone" (#23)' -m "This reverts commit 1234567890123456789012345678901234567890."
+promote
+eq "our revert of a rebased commit of ours is measured by that commit's copy, and its card moves" "4" "$moved"
+GH_STUB_FORK_PRS=66 promote
+eq "a fork's commit with the quoted title is no such copy: the revert stays not measured, and its card stays" "|true" \
+   "$moved|$(has "1 commits-unmeasured" "$out")"
+
+echo "== the revert of a fork's pull request, with a title cut before its closing quote =="
+repo cut
+commit a 'feat: x" DL-5 and more words (#21)'; A="$(sha)"; reverts "$A" 'Revert "feat: x" DL-5 and more wo… (#23)'
+GH_STUB_FORK_PRS=21 promote
+eq "what follows the quote mark of its author moves no card; our own pull request's card moves" "0|4" "$rc|$moved"
+eq "…and the revert is named and counted" "true|true" \
+   "$(has "$(git -C "$R" rev-parse --short HEAD): names a decision number after a quoted title" "$err")|$(has "1 commits-unmeasured" "$out")"
 
 echo "== release-pr-body: what the flag changes, and what a release costs =="
 repo fifty

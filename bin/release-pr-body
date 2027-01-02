@@ -21,7 +21,8 @@
 #   release-pr-body --classify-commits --base REF --head REF [--withhold-forks]
 #                                     # print which commits in REF..REF ship, one classified line per
 #                                     # non-merge commit (contract: commit_rows below); needs no config.
-#                                     # --withhold-forks: a commit of a fork's pull request ships nothing
+#                                     # --withhold-forks: a commit of a fork's pull request ships nothing,
+#                                     # and what it says it reverts is left in doubt
 #
 # STDOUT IS THE BODY, AND ONLY THE BODY (DL-224). It is written for the person installing the
 # release: the scope line, `## Highlights`, `## Bundled` (opened by its one `Review:` sentence —
@@ -534,12 +535,14 @@ _rv_pid() { git patch-id --stable; }
 
 # _rv_copies <sha>: the commits of $RANGE that are ancestors of <sha> and may be the copy of the
 # commit a non-ancestor `This reverts commit` line of <sha> names (revert_scan, REWRITTEN), one full
-# sha per line. Read from <sha> alone — never from the named commit. EVERY git read here is its own
+# sha per line. Read from <sha> alone — never from the named commit. Under --withhold-forks a fork's
+# commit is never one: its author could write the subject looked for, and a revert of ours that is NOT
+# MEASURED without it would be measured, and its card moved. EVERY git read here is its own
 # checked command (CHECKED GIT READS), and the matching runs over the captured strings in this shell,
 # not in a pipeline stage, so a read that fails — a blob a partial clone cannot fetch — is fatal and
 # can never read as "no copies".
 _rv_copies() {
-  local sha="$1" par key subj undo_src undo log_s log_p pids h s pid cands="" found=""
+  local sha="$1" par key subj undo_src undo log_s log_p pids h s pid cands="" found="" fork
   [ -n "${RANGE:-}" ] || die "internal: revert_scan needs RANGE, the range being classified, to look for a rewritten commit's copies"
   par="$(_parents "$sha")" || exit 2
   [ -n "$par" ] || return 0   # a root commit: nothing precedes it to be a copy of
@@ -565,6 +568,10 @@ _rv_copies() {
   fi
   while read -r h; do
     [ -n "$h" ] || continue
+    if [ "$WITHHOLD_FORKS" = 1 ]; then
+      fork="$(fork_pr "$h")" || exit 2
+      if [ -n "$fork" ]; then continue; fi
+    fi
     if [ "$h" != "$sha" ] && _is_ancestor "$h" "$sha"; then found="$found$h"$'\n'; fi
   done <<< "$cands"
   printf '%s' "$found" | awk '!seen[$0]++'
@@ -572,11 +579,15 @@ _rv_copies() {
 
 # commit_rows <range>: THE CLASSIFICATION — one line per non-merge commit in <range>, in
 # `git log --no-merges` order, fields separated by US (0x1f, so an empty field survives `read`):
-#     <class> US <full sha> US <shipped pr> US <related> US <shipped text>
+#     <class> US <full sha> US <shipped pr> US <related> US <shipped text> [US <withheld text>]
 # A consumer reads a pull request ONLY from <shipped pr> and a card or DL token ONLY from
 # <shipped text>; both are empty whenever the commit ships nothing, so no consumer has to know the
 # classes to count right. Under `--manifest` / `--card-manifest` (WANT_PRS=0) <shipped pr> is always
-# empty: neither prints a pull request, so neither asks GitHub. The classes, which say WHY:
+# empty: neither prints a pull request, so neither asks GitHub. <withheld text> is there only under
+# --withhold-forks: what follows the quoted title of a `Revert "…"` / `Reapply "…"` subject, its `(#N)`
+# set aside. It is not in <shipped text> then, because GitHub and people cut long titles: with the
+# closing `"` gone, a `"` in a fork's title is the last one, and what follows it is its author's text.
+# The classes, which say WHY:
 #   shipped          an ordinary commit. <shipped pr> is own_pr's answer and <shipped text> its
 #                    own_subject; <related> is empty.
 #   revert           a live revert (by its body line). It ships its own PR number, if it has one,
@@ -601,11 +612,12 @@ _rv_copies() {
 #                    the range is a copy of). Otherwise it is the commit that MAY take this one
 #                    back: a live revert whose targets are doubted (RV_DOUBTED), or an unmeasured
 #                    commit — so a possibly-reverted change is not promoted, and is not called
-#                    reverted.
-#   fork             only under --withhold-forks: a commit that would be `shipped` or `revert`, from a
-#                    fork's pull request. It ships nothing, and <related> is that pull request's NUMBER.
-#                    What it reverts is still taken back, because the code is. A git-written revert of it
-#                    made here is not a fork's, and ships nothing of the subject it quotes.
+#                    reverted. Under --withhold-forks it is also the `fork` commit whose claim (below)
+#                    leaves this one in doubt, over however many reverts.
+#   fork             only under --withhold-forks: a commit from a fork's pull request that no revert
+#                    certainly takes back. It ships nothing, and <related> is that pull request's NUMBER.
+#                    Its `This reverts commit` lines are its author's CLAIM: what they name is in doubt,
+#                    never taken back, so a fork can withhold a commit of ours but never make one ship.
 # LIVENESS IS DECIDED NEWEST FIRST, over `--topo-order`, where every revert precedes what it
 # reverts: a commit is taken back only by a revert that is itself live, so revert → reapply →
 # revert … chains resolve to the last word. A revert whose original lies OUTSIDE the range takes
@@ -637,7 +649,7 @@ _rv_copies() {
 # reverted a commit a copy of which is in the range, and whose diff holds more than that revert,
 # ships that copy.
 commit_rows() {
-  local range="$1" sha subj body class rel t dead="" doubt="" kind="" out recs prs fork
+  local range="$1" sha subj body class rel t dead="" doubt="" kind="" out recs prs fork by own held
   # Both `git log` streams are captured by a checked command, never read through `< <(git log …)`:
   # a stream that dies partway would end its loop quietly and leave the commits after it with no row
   # (CHECKED GIT READS). A record is three US-separated fields ended by a 0x1e, so a body of any
@@ -657,13 +669,20 @@ commit_rows() {
     fi
     rel=""
     case "$doubt" in *$'\n'"$sha "*) rel="${doubt#*$'\n'"$sha "}"; rel="${rel%%$'\n'*}" ;; esac
-    if [ -n "$rel$RV_UNMEASURED" ]; then
-      # Not measured, or possibly taken back by a commit that was not: whatever it takes back is
+    fork=""; by="$sha"
+    if [ "$WITHHOLD_FORKS" = 1 ]; then fork="$(fork_pr "$sha")" || exit 2; fi
+    if [ -n "$fork$rel$RV_UNMEASURED" ]; then
+      # Not measured, a fork's, or possibly taken back by a commit that is: whatever it takes back is
       # possibly taken back too, so it is in doubt, never shipped and never called reverted.
-      kind="$kind$sha unmeasured ${rel:--}"$'\n'
+      if [ -n "$fork" ]; then
+        kind="$kind$sha fork $fork"$'\n'
+      else
+        case $'\n'"$kind" in *$'\n'"$rel fork "*) by="$rel" ;; esac
+        kind="$kind$sha unmeasured ${rel:--}"$'\n'
+      fi
       while IFS= read -r t; do
         [ -n "$t" ] || continue
-        case "$doubt" in *$'\n'"$t "*) ;; *) doubt="$doubt"$'\n'"$t $sha" ;; esac
+        case "$doubt" in *$'\n'"$t "*) ;; *) doubt="$doubt"$'\n'"$t $by" ;; esac
       done <<< "$RV_TAKEN$RV_DOUBTED"
     elif [ -n "$RV_TARGETS" ]; then
       # A live revert: what it certainly takes back is dead; what it may take back is in doubt.
@@ -689,11 +708,12 @@ commit_rows() {
     class="${out%% *}"; rel="${out#* }"; [ "$rel" != - ] || rel=""
     case "$class" in
       shipped|revert)
-        prs=""; fork=""
-        if [ "$WITHHOLD_FORKS" = 1 ]; then fork="$(fork_pr "$sha")" || exit 2; fi
-        if [ -n "$fork" ]; then printf 'fork\x1f%s\x1f\x1f%s\x1f\n' "$sha" "$fork"; continue; fi
+        prs=""; own="$(own_subject "$subj")"; held=""
         if [ "$WANT_PRS" = 1 ]; then prs="$(own_pr "$sha")" || exit 2; fi
-        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$class" "$sha" "$prs" "$rel" "$(own_subject "$subj")" ;;
+        if [ "$WITHHOLD_FORKS" = 1 ] && [ "$own" != "$subj" ]; then
+          held="$(_rv_bare <<<"$own")"; own="${own#"$held"}"
+        fi
+        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s%s\n' "$class" "$sha" "$prs" "$rel" "$own" "${held:+$'\x1f'$held}" ;;
       *)
         printf '%s\x1f%s\x1f\x1f%s\x1f\n' "$class" "$sha" "$rel" ;;
     esac
