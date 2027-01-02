@@ -820,7 +820,7 @@ echo "-- GATE 4 DECISION TABLE (card#10922 review round 3) — every DELETABLE b
 # can remove and leave a DIFFERENT fallback behind, so it is listed for completeness, not tested.
 #
 # ⛔ THIS TABLE IS A HAND ENUMERATION of the `rel_verdict` jq pipeline in `bin/kbcard`'s
-# `cmd_reorder`, not something either file derives from the other. A branch added to that jq
+# `_kbc_reorder_gate_moved`, not something either file derives from the other. A branch added to that jq
 # expression makes NOTHING here fail — there is no population check tying this table's row count
 # to the pipeline's — so re-derive this table BY HAND, against the jq itself, whenever gate 4
 # changes, rather than trusting it still matches.

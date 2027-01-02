@@ -1080,4 +1080,49 @@ eq "control: …and the copies now disagree on a .git origin" "false" \
 unset -f _rfo
 unset RFO_A RFO_B RFO_MUT _rfo_corpus _v CCB
 
+# ═══════════════════════ 11 — an unusable `ref_token_regex`: promote ↔ release-artifacts-check ═════
+#
+# release-artifacts-check rules on the key for a pull request (`_key_usability`) and promote rules on
+# it again at run time, for a repo without that check. If they differ, a config passes the pull
+# request and then stops the release, or is refused there and runs. promote's rule is top-level code,
+# so it is driven as a process: without a token it ends at the token guard, after the config is read
+# and before any request.
+echo "== ref_token_regex: promote refuses what release-artifacts-check calls unusable =="
+RAC="$ROOT/bin/release-artifacts-check"
+_need -x "$RAC"
+eval "$(_fn_src "$RAC" _cfg)"
+eval "$(_fn_src "$RAC" _key_usability)"
+_rtr_config() { jq -n --argjson v "$1" '{ref_token_regex: $v, promote: {board_id: 12, released_stage_id: 85, api_base: "https://kanban.test/api/v3", source: "*"}}'; }
+# _rtr_promote <promote bin> <json value> → refused | accepted | the output, when it is neither.
+_rtr_promote() {
+    local out
+    _rtr_config "$2" > "$TMP/rtr.json"
+    out="$(env -u KANBAN_WRITEBACK_TOKEN "$1" --config "$TMP/rtr.json" --dls DL-1 2>&1)" || true
+    case "$out" in
+        *'ref_token_regex in '*)                 echo refused ;;
+        *'KANBAN_WRITEBACK_TOKEN is not set'*)   echo accepted ;;
+        *)                                       printf '%s\n' "$out" ;;
+    esac
+}
+# LC_ALL=C because release-artifacts-check pins it for the whole file.
+_rtr_check() { case "$(LC_ALL=C; _key_usability "$(_rtr_config "$1")" ref_token_regex)" in usable|absent) echo accepted ;; *) echo refused ;; esac; }
+for _v in '"DL-[0-9]+"' '"(DL|ADR)-[0-9]+"' '"DL-[0-9]+|"' '"\u2003"' 'null' \
+          '"DL-[0-9+"' '"(DL-[0-9]+"' '"(a)\\2"' '"-[0-9]+"' '" "' '"\t\n"' 'true' '5' '{}' '[]' '["DL-[0-9]+"]'; do
+    eq "both rule alike on $_v" "$(_rtr_check "$_v")" "$(_rtr_promote "$PRC" "$_v")"
+done
+eq "witness: the corpus holds an accepted and a refused value" "accepted|refused" \
+   "$(_rtr_check '"DL-[0-9]+"')|$(_rtr_check '"DL-[0-9+"')"
+# DECLARED DIVERGENCE: promote reads an empty or false value as absent and uses its default pattern. A
+# value of newlines only is empty there too, because `$(…)` drops trailing newlines.
+for _v in '""' '"\n"' 'false'; do
+    eq "declared divergence on $_v: refused on the pull request, default at run time" "refused|accepted" \
+       "$(_rtr_check "$_v")|$(_rtr_promote "$PRC" "$_v")"
+done
+echo "== control: a promote copy that tolerates a grep error is caught =="
+sed 's/^\[ "\$RE_RC" -le 1 \]/[ "$RE_RC" -le 2 ]/' "$PRC" > "$TMP/prc-rtr"; chmod +x "$TMP/prc-rtr"
+eq "control: the mutation applied" "false" "$(cmp -s "$PRC" "$TMP/prc-rtr" && echo true || echo false)"
+eq "control: …and the two now disagree" "refused|accepted" "$(_rtr_check '"DL-[0-9+"')|$(_rtr_promote "$TMP/prc-rtr" '"DL-[0-9+"')"
+unset -f _rtr_config _rtr_promote _rtr_check _cfg _key_usability
+unset _v RAC
+
 _summary "mirror-pair-parity-selftest"

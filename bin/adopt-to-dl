@@ -162,11 +162,10 @@ main() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             # Every value-taking flag is gated on the flag being SEEN with a value, via the
-            # shared kb_require_value (already in scope) — the same guard kbcard applies at all
-            # 37 of its arms. Without it `--dl ""` (an unexpanded variable) read as "no --dl"
-            # and took the MINT path, so a crash-retry that meant "re-stamp DL-N" minted a
-            # SECOND DL instead — orphaning DL-N and stranding any branch or PR named for it,
-            # the exact outcome _ata_adopt_decision's refuse-adopted arm exists to prevent.
+            # shared kb_require_value (already in scope) — the same guard kbcard applies. Without
+            # it `--dl ""` (an unexpanded variable) read as "no --dl" and took the MINT
+            # path, so a crash-retry that meant "re-stamp DL-N" minted a SECOND DL instead —
+            # orphaning DL-N and stranding any branch or PR named for it, the exact outcome _ata_adopt_decision's refuse-adopted arm exists to prevent.
             # `--issue ""` silently dropped the co-stamp while still reporting "verified via
             # by-ref". It also turns a trailing flag with no argument from a bare `shift`
             # failure (rc 1, no output) into a named diagnostic.

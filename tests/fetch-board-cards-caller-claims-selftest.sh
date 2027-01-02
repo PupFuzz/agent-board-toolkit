@@ -153,21 +153,23 @@ is_rc 'board read failed (fetch rc=1)' && bad "a hardcoded rc must not satisfy t
 # failure, HTTP 403, a 200 carrying `<html>502</html>`), rc 2 via a page-2 HTTP 500, rc 3
 # via the page cap, rc 4 via meta.total exceeding the delivered rows.
 #
-#   bin/kbcard             list          rc 1,2,3,4  (bare `||`)
-#   bin/kbcard             search        rc 1,2,3,4,5 (bare `||`; measured by
+#   bin/kbcard             _kbc_board_cards rc 1,2,3,4,5 (bare `||`): the one message of the five
+#                                        reads below. Each passes it the END of that message, so its
+#                                        call is registered as an arm of arity `tail`: the rc and the
+#                                        outcome are this row's, and the tail may still name no cause
+#   bin/kbcard             list          rc 1,2,3,4
+#   bin/kbcard             search        rc 1,2,3,4,5 (measured by
 #                                        tests/kbcard-selftest.sh, which drives all FIVE
 #                                        through the verb — rc 5 is the search term's own
 #                                        encode refusal and is reachable at no other call,
 #                                        since it fires only when a query was passed)
 #   bin/kbcard             archive twin  rc 1,2,3,4  — `|| true`, NO arm and no claim
-#   bin/kbcard             owner-migrate rc 1,2,3,4  (bare `||`, `list`'s arm and wording
-#                                        verbatim; NOT separately driven through this verb —
-#                                        the arm names no cause, so no rc can falsify it)
-#   bin/kbcard             twin check    rc 1,2,3,4  (`frc=$?` in a bare `||`; NOT separately
-#                                        driven per rc — the arm names no cause, so no rc can
-#                                        falsify it; tests/kbcard-twin-selftest.sh drives a
-#                                        page-1 HTTP 500 to it on both boards it reads)
-#   bin/kbcard             field census  rc 1,2,3,4  (`rc=$?` + `-ne 0`; measured by
+#   bin/kbcard             owner-migrate rc 1,2,3,4  (`list`'s wording; driven for rc 1 and 4 by
+#                                        tests/kbcard-failed-read-selftest.sh)
+#   bin/kbcard             twin check    rc 1,2,3,4  (driven for rc 1 and 4 by the same file, and
+#                                        by tests/kbcard-twin-selftest.sh, which drives a page-1
+#                                        HTTP 500 to it on both boards it reads)
+#   bin/kbcard             field census  rc 1,2,3,4  (measured by
 #                                        tests/kbcard-field-selftest.sh, which drives all
 #                                        four rcs through the census and asserts rc 1 on
 #                                        each, against a complete-read positive control)
@@ -196,10 +198,12 @@ is_rc 'board read failed (fetch rc=1)' && bad "a hardcoded rc must not satisfy t
 #   bin/next-dl            fall-through  rc 2,3,4
 #   bin/dl-a0-backfill…                  rc 1,2,3,4  (bare `||`)
 #   bin/board-card-start                 rc 1,2,3,4  (bare `||`)
-REGISTRY=$'bin/kbcard\tmany\tkbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$frc)
-bin/kbcard\tmany\tkbcard: board $KB_BOARD_ID did not return a complete card list for this search (fetch rc=$frc) — refusing to present a partial match set as a whole one
-bin/kbcard\tmany\tkbcard: board $KB_BOARD_ID did not return a complete card list (fetch rc=$rc) — refusing to act on a truncated denominator
-bin/kbcard\tmany\tkbcard: create-card: board $label did not return a complete card list (fetch rc=$frc), so the twin check cannot say the title is new. Nothing was sent.
+REGISTRY=$'bin/kbcard\tmany\tkbcard: $1 did not return a complete card list${3:+ for this search} (fetch rc=$rc)$2
+bin/kbcard\ttail\t_kbc_board_cards "board $KB_BOARD_ID" "")" || exit 1
+bin/kbcard\ttail\t_kbc_board_cards "board $KB_BOARD_ID" "")" || return 1
+bin/kbcard\ttail\t_kbc_board_cards "board $KB_BOARD_ID" " — refusing to present a partial match set as a whole one" "$query"
+bin/kbcard\ttail\t_kbc_board_cards "board $KB_BOARD_ID" " — refusing to act on a truncated denominator"
+bin/kbcard\ttail\t_kbc_board_cards "create-card: board $label" ", so the twin check cannot say the title is new. Nothing was sent."
 bin/board-snapshot\tmany\tboard_unread "$label" "board read failed — fetch rc=$rc"
 bin/board-snapshot\tmany\t• ${label}: card list INCOMPLETE (fetch rc=$rc) — the in-flight count below is a FLOOR, not a total
 bin/board-snapshot\tmany\t⚠ ${label}: card list INCOMPLETE (fetch rc=$rc) — untriaged cards may be MISSING from the list below
@@ -216,32 +220,17 @@ bin/board-card-start\tmany\tboard $board did not return a complete card list (fe
 REGISTERED_FILES=$'bin/board-card-start\nbin/board-snapshot\nbin/board-stats\nbin/dl-a0-backfill-triaged\nbin/kbcard\nbin/next-dl'
 # Invocations per consumer file — so a NEW call added inside an already-registered bin
 # (the way kbcard grew its second one) cannot slip in behind a satisfied file set.
-REGISTERED_CALLS=$'bin/board-card-start\t1\nbin/board-snapshot\t1\nbin/board-stats\t1\nbin/dl-a0-backfill-triaged\t1\nbin/kbcard\t6\nbin/next-dl\t1'
+REGISTERED_CALLS=$'bin/board-card-start\t1\nbin/board-snapshot\t1\nbin/board-stats\t1\nbin/dl-a0-backfill-triaged\t1\nbin/kbcard\t7\nbin/next-dl\t1'
 # EMITTING lines the derivation finds in an arm window that are NOT paginator arms, each
 # ruled on here rather than filtered out by a cleverer predicate — the exemption is the
 # ruling, and a new one cannot appear without reding this file first. Tab-separated
 # <file> <line text, leading whitespace stripped>.
-#   bin/kbcard — `list`'s own stdout render of the projected board, three code lines
-#   past the arm it shares a window with. Not a failure arm and makes no claim.
-#   bin/kbcard — the field census's own jq PROJECTION failure, in the window after the
-#   same call. It fires on a read the paginator returned rc 0 for, so it is not a
-#   paginator arm at all and names no rc and no cause of one; what it claims is what
-#   happened — this bin's own filter over a complete board did not produce a census.
 #   bin/next-dl — board_dl_max's own dl_number PROJECTION failure, in the window after its
-#   call. Same ruling and same reason as kbcard's census line above: it fires on a read the
-#   paginator returned rc 0 for, so it is not a paginator arm, and the rc it names is jq's,
-#   which it says outright. What it claims is what happened — this bin's own projection over
+#   call. It fires on a read the paginator returned rc 0 for, so it is not a paginator arm,
+#   and the rc it names is jq's, which it says outright. What it claims is what happened — this bin's own projection over
 #   a complete board produced no stamp because it faulted, which is NOT the board saying it
 #   holds no DL (card#10230: those two used to be one signal, and that was the defect).
-#   bin/kbcard — `search`'s two ZERO-RESULT lines, in the window after its call. Both fire
-#   on a read the paginator returned rc 0 for, and each is a statement about the match set
-#   that COMPLETE read returned: nothing matched, or the query's matches were all removed by
-#   the client-side filter flags. Neither names an rc or a cause, and neither could be
-#   reached by a failed read — the arm above exits 1 first.
-#   bin/kbcard — the twin check's two lines after its read: the scoring failure (jq over a
-#   board the paginator returned rc 0 for, so not a paginator arm; it names jq, not an rc) and
-#   the printf of each candidate row, which is data, not a failure arm.
-EXEMPT_EMITS=$'bin/kbcard\t|| { echo "kbcard: create-card: the twin check could not score the cards of board $label against the twin section of $KBC_TEXT_RULES (jq failed above). Nothing was sent." >&2; return 2; }\nbin/kbcard\tprintf \'%s\\x1f%s\\x1f%s\\x1f%s\\n\' "$id" "$label" "$col" "$name"\nbin/kbcard\tprintf \'%s\\n\' "$out"\nbin/kbcard\techo "kbcard: board $KB_BOARD_ID read could not be projected for key \'$key\'" >&2\nbin/kbcard\techo "kbcard: no card on board $KB_BOARD_ID matched this search"\nbin/kbcard\techo "kbcard: the query matched $total card(s) on board $KB_BOARD_ID, none of which passed the filter flags"\nbin/next-dl\techo "next-dl: board $board answered, but this reader could not project dl_number out of the card list it returned (jq rc=$?) — refusing to mint from a scan that read NO stamp off this board (would drop this board\'s DL floor and could re-mint a used DL). A card whose payload is not a JSON object does this." >&2'
+EXEMPT_EMITS=$'bin/next-dl\techo "next-dl: board $board answered, but this reader could not project dl_number out of the card list it returned (jq rc=$?) — refusing to mint from a scan that read NO stamp off this board (would drop this board\'s DL floor and could re-mint a used DL). A card whose payload is not a JSON object does this." >&2'
 
 # ---------------------------------------------------------------------------
 # THE DERIVATION — one primitive answering both questions, re-run here, never recalled.
@@ -254,12 +243,17 @@ EXEMPT_EMITS=$'bin/kbcard\t|| { echo "kbcard: create-card: the twin check could 
 # WHOLE-LINE comments are stripped, so a trailing `… # … fetch_board_cards …` reads as a
 # call and REDS. That asymmetry is deliberate: this derivation may over-report, which
 # costs a ruling, and must never under-report, which costs nothing and says nothing.
-CALL_RE='(^|[^[:alnum:]_])fetch_board_cards([^[:alnum:]_]|$)'
+# kbcard's `_kbc_board_cards` is the same read with its failure message, so a call of it is a CALL
+# too; its definition line is not.
+CALL_RE='(^|[^[:alnum:]_])(fetch_board_cards|_kbc_board_cards)([^[:alnum:]_(]|$)'
 # An ARM is an EMITTING line on the call line itself, or within ARM_WINDOW *code* lines
 # after it (comments and blanks do not consume the window, so commenting an arm cannot
 # push its sibling out of it). The window is a stated bound, sized from the tree: the
 # furthest real arm from its call is board-stats' second `case` branch at 8 code lines.
 ARM_WINDOW=10
+# A call line that LEAVES on failure (`… || exit 1`, `… || return 1`) has no window after it: every
+# later line runs only on a complete read, so none of them is an arm.
+LEAVES_RE='\|\|[[:space:]]*(exit|return)[[:space:]]+[0-9]+[[:space:]]*$'
 # The emitter vocabulary. `>&2` is in it so an arm using a helper this list does not name
 # is still seen whenever it redirects for itself; `<name>+=(` catches board-stats' shape,
 # which accumulates its messages into an array instead of printing them.
@@ -273,8 +267,8 @@ ARM_WINDOW=10
 # unregistered-emit leg stays silent. That asymmetry is the tell — a NAMED helper is the
 # only spelling this derivation can follow, so a new one is a two-line edit here, not a
 # judgement call left to the next reader.
-EMIT_RE='(^|[^[:alnum:]_])(echo|printf|bcs_skip|kb_bcs_log|board_unread)([^[:alnum:]_]|$)|[[:alnum:]_]+[+]=[(]|>&2'
-EMIT_RE_NOPRINTF='(^|[^[:alnum:]_])(echo|bcs_skip|kb_bcs_log|board_unread)([^[:alnum:]_]|$)|[[:alnum:]_]+[+]=[(]|>&2'
+EMIT_RE='(^|[^[:alnum:]_])(echo|printf|bcs_skip|kb_bcs_log|board_unread|_kbc_board_cards)([^[:alnum:]_]|$)|[[:alnum:]_]+[+]=[(]|>&2'
+EMIT_RE_NOPRINTF='(^|[^[:alnum:]_])(echo|bcs_skip|kb_bcs_log|board_unread|_kbc_board_cards)([^[:alnum:]_]|$)|[[:alnum:]_]+[+]=[(]|>&2'
 
 # _derive <file> — one TSV record per derived item, on stdout:
 #   CALL <line>
@@ -299,6 +293,7 @@ _derive() {
                 [[ "$t" =~ ^[[:space:]]*$ ]] && continue
                 c=$((c + 1))
             fi
+            [[ "$j" -gt "$i" || ! "$t" =~ $LEAVES_RE ]] || c=$ARM_WINDOW
             [[ "$t" =~ $EMIT_RE ]] || continue
             # A printf whose output is PIPED or captured is a data writer, not a message.
             # Narrow on purpose: it only fires when the line's ONLY emitter evidence is a
@@ -347,6 +342,12 @@ _UNQUOTED='cards=$(fetch_board_cards $api $token $board) || echo "board $board u
 [[ "$_UNQUOTED" =~ $CALL_RE ]] \
     && ok "an UNQUOTED invocation satisfies the call predicate" \
     || bad "the call predicate still answers about the quoting, not about the call"
+
+# Control: a line after the call is an arm unless the call line itself leaves on failure. The third
+# shape looks like leaving and is not: the next line runs on a failed read too.
+_arms_after() { _derive <(printf '%s\necho "after"\n' "$1") | grep -c 'after' || true; }
+eq "a line after '|| exit 1' is no arm, one after '|| rc=\$?' or '&& return 0 || true' is (control)" "0|1|1" \
+   "$(_arms_after 'c="$(fetch_board_cards a)" || exit 1')|$(_arms_after 'c="$(fetch_board_cards a)" || rc=$?')|$(_arms_after 'c="$(fetch_board_cards a)" && return 0 || true')"
 
 # ---------------------------------------------------------------------------
 echo "== the population is RE-DERIVED, never recalled (denominator: arms) =="
@@ -408,6 +409,13 @@ while IFS=$'\t' read -r file arity msg; do
                     || ok "$file: names no cause [${msg:0:46}…]"
     is_outcome "$msg" && ok "$file: says WHAT happened in a ruled phrasing [${msg:0:46}…]" \
                       || bad "$file: a multi-rc arm must name a ruled OUTCOME phrasing — '$msg'"
+done <<< "$REGISTRY"
+
+echo "== the rule: a TAIL — the end a caller adds to a multi-rc message — names NO cause =="
+while IFS=$'\t' read -r file arity msg; do
+    [[ "$arity" == "tail" ]] || continue
+    is_cause "$msg" && bad "$file: the end of a multi-rc message must name NO cause — '$msg'" \
+                    || ok "$file: names no cause [${msg:0:70}…]"
 done <<< "$REGISTRY"
 
 echo "== the rule: a SINGLE-rc arm may name that rc's causes — and names the contract's set =="

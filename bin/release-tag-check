@@ -134,7 +134,7 @@
 # error, or the range could not be classified.
 set -euo pipefail
 
-ABTK_TOOL_VERSION='0.62.0'
+ABTK_TOOL_VERSION='0.63.0'
 
 # A bracket range is a COLLATION range and en_US.UTF-8 widens `[0-9]` to non-ASCII digits
 # (card#5409); exported so the greps below inherit it, not just this shell.
@@ -390,8 +390,7 @@ echo "release-tag-check: release push — ${TAG} must exist at ${AFTER_SHA} (wai
 # the sleeps and nothing else, so the reads themselves — up to READ_BOUND seconds each — fell
 # outside the "waiting up to ${TIMEOUT}s" the line above promises, and the promote job's
 # `timeout-minutes` backstop could be reached while WAITED still read well under the bound.
-# With the elapsed clock the stated bound is the bound: the loop ends within TIMEOUT plus at
-# most one final read.
+# With the elapsed clock the loop ends within TIMEOUT plus at most one INTERVAL and one final read.
 START=$SECONDS
 WAITED=0
 POLLS=0

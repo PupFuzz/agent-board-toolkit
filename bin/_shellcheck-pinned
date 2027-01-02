@@ -7,8 +7,8 @@
 # and printed no version, so a CI verdict named no program and a contributor's local sweep of "CI's
 # own command" could not certify the gate — the two sides were running different analysers that
 # disagree at ERROR severity (the SC2218 case recorded in `.shellcheck-version`). One wrapper rather
-# than an install snippet per job because ci.yml has THREE shellcheck call sites, in three jobs; the
-# two that analyse a generated file drift exactly as silently as the one that analyses the tree.
+# than an install snippet per call site because `ci.yml` is not the only one:
+# `tests/composite-action-wiring-selftest.sh` analyses the `run:` bodies of the composite actions.
 #
 # NOT A PUBLIC TOOL — hence the `_`. It is the gate's analyser, not board tooling: deliberately
 # outside README's "What's here" inventory and outside `agent-board-toolkit-runtime-check`'s PATH
@@ -21,7 +21,7 @@
 #   1. $SHELLCHECK_PIN_BIN   an explicitly supplied binary — VERIFIED, never trusted; one that is
 #                            missing or not executable is named on stderr, and the search goes on;
 #   2. the cache             $SHELLCHECK_PIN_CACHE/<version>/shellcheck, from an earlier download;
-#   3. shellcheck on PATH    the common case in CI today and on a box that already has the pin;
+#   3. shellcheck on PATH    a box where the pinned version is installed;
 #   4. download              the pinned release tarball, sha256-verified against the pin file.
 # Nothing else is ever executed: a candidate reporting some other version is REJECTED AND NAMED,
 # never fallen back to. That refusal is the point — a local run that silently used a different
@@ -30,8 +30,8 @@
 # Step 3 accepts a distro build whose self-reported version matches (Ubuntu's `0.9.0-1` package
 # reports `0.9.0`). The pin's granularity is therefore the VERSION STRING, not the exact bytes: a
 # distro patch that changed analysis behaviour without changing the version would not be caught
-# here. Stated rather than closed, because forcing the download on every run would put a network
-# dependency into a gate that has none today; it is a one-line change if that trade ever flips.
+# here. Stated rather than closed, because forcing the download would put a network dependency into
+# a run that needs none; it is a one-line change if that trade ever flips.
 #
 # EXIT 9 means "the pinned analyser could not be provided" — shellcheck itself already uses 0-4
 # (0 clean, 1 findings, 2 unreadable input, 3 parse, 4 usage), so the wrapper's own refusal has to
@@ -114,9 +114,8 @@ if [ -z "$found" ]; then
     trap - EXIT
 fi
 
-# The banner rides EVERY invocation rather than living in a dedicated CI step, so that every job
-# that runs the analyser — including the two that shellcheck a generated file — states which one it
-# ran, and so a job added later cannot forget to print it. stderr, because shellcheck's findings are
-# the stdout a caller may be parsing.
+# The banner rides EVERY invocation rather than living in a dedicated CI step, so that a job
+# added later cannot forget to print it. stderr, because shellcheck's findings are the stdout a
+# caller may be parsing.
 printf '_shellcheck-pinned: shellcheck %s [pinned by %s] — %s\n' "$want" "$PIN" "$found" >&2
 exec "$found" "$@"
