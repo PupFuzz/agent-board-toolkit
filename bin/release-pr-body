@@ -410,7 +410,7 @@ fork_src() {
 # reads one through `$(…)` adds `|| exit 2`, because errexit is off inside the `$(commit_rows …)`
 # these run under, and the body path hoists its own substitutions to top level (REVERTED_LINES,
 # BUNDLE_UNITS) so the exit is not swallowed by a here-document.
-# LINES ARE READ AS BYTES. In a UTF-8 locale bash's `read` takes the first byte of a character together
+# LINES ARE READ AS BYTES. In a UTF-8 locale bash's `read` (seen in 5.2) takes the first byte of a character together
 # with the byte after it, even when that byte is the separator. So a commit subject that ends in half a
 # character would join the next line to its own, and hide that commit. Every `read` of lines that hold a
 # commit's text therefore runs under LC_ALL=C.
