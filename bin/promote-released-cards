@@ -597,8 +597,8 @@ src_canon() {
 # MIRRORS OF `canonicalizeSource`, ALL OF THEM — keep in sync. The kanban server class is the source
 # of truth. The copies are `src_canon` above (shell-side values), the jq `canon_source` in the
 # correlation below (the card side), and `_ata_canon_source` in `bin/adopt-to-dl`, which canonicalizes
-# the value a card is STAMPED with. tests/canonicalize-source-copies-selftest.sh § 3d reds when a copy
-# named here is renamed, moved or dropped, and § 3e drives all three over one corpus.
+# the value a card is STAMPED with. tests/canonicalize-source-copies-selftest.sh reds when a copy
+# named here is renamed, moved or dropped, and drives all three over one corpus.
 #
 # `--source` wins over the config. A non-empty $SOURCE_IN means the flag was passed, because
 # require_value has already refused an empty one.
