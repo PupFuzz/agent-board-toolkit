@@ -366,7 +366,7 @@ own_pr() {
 # load_advisories <range>: set ADVISORIES to one `<sha> <merge>` line for every commit of the range that the
 # merge of a security advisory's private fork brought in, the merge included; a squash is its own merge.
 # Only the range is read: the merge that brought a commit in comes after it, and a branch nobody merged
-# must not withhold anything. `bin/card-completeness` has its own copy for merges;
+# must not withhold anything. `bin/card-completeness` has its own copy;
 # tests/mirror-pair-parity-selftest.sh § 13 compares the two.
 ADVISORIES=$'\n'
 load_advisories() {

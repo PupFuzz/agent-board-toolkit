@@ -184,9 +184,10 @@
 #     - it is a pull request's merge commit (a squash, a merge, a rebase's last commit): that one's;
 #     - else, a MERGED pull request from a fork lists it (the other commits of a merge or a rebase):
 #       the fork's;
-#     - else, a merge titled exactly `Merge commit from fork` brought it in, or it is that merge: the
-#       fork's. GitHub gives this title when it merges the private fork of a security advisory, and lists
-#       no pull request of that fork. This is read from local history, on the declared lines;
+#     - else, a merge titled exactly `Merge commit from fork` brought it in, or it has that title itself,
+#       as a merge or as a squash: the fork's. GitHub gives this title when it merges the private fork of
+#       a security advisory, and lists no pull request of that fork. This is read from local history, on
+#       the declared lines. A rebase would leave no sign, and its commits would count as ours;
 #     - else it is ours. That includes a commit with NO pull request, such as a landing cherry-picked
 #       and pushed straight to a second line.
 #   A pull request whose head repository is gone counts as a fork's. Each landing passed over is named
@@ -739,11 +740,13 @@ commit_prs() {
 
 # load_advisories — leave at $TMPD/advisory one `<sha> <merge>` row for every commit that the merge of a
 # security advisory's private fork brought in, the merge included, and return 0; or set UNMEASURED and
-# return 1. GitHub lists no pull request of such a fork, so the title it gives the merge is the only sign.
+# return 1. A squash is its own merge. GitHub lists no pull request of such a fork, so the title it gives
+# the merge is the only sign. `bin/release-pr-body` has its own copy; tests/mirror-pair-parity-selftest.sh
+# § 13 compares the two.
 # The declared lines are searched, at the rev measured and at the integration tip, and no other ref: a
 # branch nobody merged must not be able to withhold a commit.
 load_advisories() {
-  local f="$TMPD/advisory" r sha title revs=()
+  local f="$TMPD/advisory" r sha parents title revs=()
   [ -f "$f" ] && return 0
   for r in "${L_REV[@]}" "${L_INT[@]/#/refs/remotes/origin/}"; do
     # A line that does not resolve is UNMEASURED for the cards that owe it, by line_trailers.
@@ -751,11 +754,14 @@ load_advisories() {
   done
   UNMEASURED="the commits that came in with a security advisory's fork could not be listed"
   : > "$f.part"
-  git log --merges --format='%H %s' "${revs[@]}" -- > "$f.merges" || return 1
-  while read -r sha title; do
+  git log --format='%H%x1f%P%x1f%s' "${revs[@]}" -- > "$f.log" || return 1
+  while IFS=$'\x1f' read -r sha parents title; do
     [ "$title" = "Merge commit from fork" ] || continue
-    git rev-list "$sha^1..$sha" | awk -v merge="$sha" '{ print $1, merge }' >> "$f.part" || return 1
-  done < "$f.merges"
+    case "$parents" in
+      *" "*) git rev-list "$sha^1..$sha" | awk -v merge="$sha" '{ print $1, merge }' >> "$f.part" || return 1 ;;
+      *) echo "$sha $sha" >> "$f.part" || return 1 ;;
+    esac
+  done < "$f.log"
   mv "$f.part" "$f" && UNMEASURED=""
 }
 
@@ -763,7 +769,7 @@ load_advisories() {
 # returns 0; or sets UNMEASURED and returns 1. As in release-pr-body: a commit that is a pull request's
 # merge commit is that one's (ours first, when one merge closed several); any other is a fork's when a
 # MERGED pull request from a fork lists it, which is how the commits of a merge-commit or rebase merge
-# arrive. An open one decides nothing: anyone can open one holding our commits. Two rules are only here:
+# arrive. An open one decides nothing: anyone can open one holding our commits. And:
 #   - a pull request whose own HEAD is the commit did not make it, so it is not its merge commit: GitHub
 #     may record such a one when a branch is fast-forwarded while its pull request is open;
 #   - a commit that is no pull request's is a fork's when a security advisory brought it in.

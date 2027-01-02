@@ -813,6 +813,12 @@ done
 cpr "$L209" "[$(came 92 "$L209" "$ours")]";              counts "our own squash, taken into the advisory's fork" 209
 _g -C "$CL" merge -q --no-ff -m 'Merge commit from fork of a friend' "$(_g -C "$CL" commit-tree -p forks -m $'t\n\nLands: card-213' 'forks^{tree}')"
 counts "a merge with another title" 213
+# A repository that squashes gets ONE commit with the title, and with the text of the fork's commits.
+L217="$(_cl $'Merge commit from fork\n\nLands: card-217')"
+for _prs in '[]' "[$(came 91 release "$ours")]"; do
+  cpr "$L217" "$_prs"; withheld "a SQUASHED advisory, GitHub lists ${_prs:0:12}" 217 "$L217" "security advisory, merge $L217"
+done
+cpr "$L217" "[$(came 94 "$L217" "$ours")]";              counts "our own squash with that title" 217
 # The advisory was merged on a line's integration branch; the line asked about got its commit by hand.
 _g -C "$CL" checkout -q -b by-hand "$L209"; _g -C "$CL" update-ref refs/remotes/origin/registry/dev "$L211"
 by_hand() { cc_in "$CL" --release-head "$L209" --integration dev --line registry/dev:registry/main --line-obligation bin/owes --cards 208; }
@@ -827,7 +833,7 @@ cat > "$TMP/bin/git" <<'STUB'
 exec "$REAL_GIT" "$@"
 STUB
 chmod +x "$TMP/bin/git"
-for _call in '--merges' 'rev-list'; do
+for _call in '--format=%H%x1f%P%x1f%s' 'rev-list'; do
   GIT_FAIL_ON="$_call" lands 208
   eq "git fails at $_call: UNMEASURED, exit 6, naming it" "UNMEASURED|6|true" \
      "$(verdict 208)|$rc|$(has "security advisory's fork could not be listed" "$(detail 208)")"

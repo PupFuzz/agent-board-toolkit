@@ -1188,8 +1188,6 @@ unset _want _v
 # Each standalone reads it from local history, for its own question: whose `Lands:` trailer counts, and whose
 # commit ships. A fix to one that misses the other lets a stranger's commit move a card through the other.
 # They are fed different revs (the declared lines, a range) and compared over one that is the same for both.
-# NOT COMPARED: the single commit of a SQUASHED advisory. release-pr-body counts it; card-completeness reads
-# merges only.
 echo "== a security advisory's merge: card-completeness and release-pr-body list the same commits =="
 RPB="$ROOT/bin/release-pr-body"; CCB="$ROOT/bin/card-completeness"
 _adv="$TMP/adv"; mkdir -p "$_adv"
@@ -1201,6 +1199,7 @@ _ag checkout -q -b friend base; _ac four; _ag checkout -q -b never base; _ac fiv
 _ag merge -q --no-ff -m "Merge commit from fork" theirs-2
 _ag checkout -q line; _ac six; _ag merge -q --no-ff -m "Merge commit from fork" -m "text" theirs
 _ag merge -q --no-ff -m "Merge commit from fork of a friend" friend; _ac seven
+_ac "Merge commit from fork"   # a squashed advisory: one commit, which is its own merge
 # shellcheck disable=SC2034 # the adopted function reads the two arrays
 _adv_cc() { # <file> — the rows of card-completeness's copy
     ( cd "$_adv/repo"; _adopt_fn "$1" load_advisories; L_REV=(line); L_INT=(absent); TMPD="$(mktemp -d "$_adv/XXXXXX")"
@@ -1210,8 +1209,9 @@ _adv_rpb() { # <file> — the rows of release-pr-body's copy
     ( cd "$_adv/repo"; die() { exit 2; }; _clone_is_full() { :; }; _adopt_fn "$1" load_advisories; ADVISORIES=$'\n'
       load_advisories line && printf '%s' "$ADVISORIES" | grep . | sort )
 }
-_adv_want="$(_m="$(_ag rev-parse 'line~2')"; for _v in theirs theirs~1 "$_m"; do echo "$(_ag rev-parse "$_v") $_m"; done | sort)"
-eq "both list the merge and what it brought in, and nothing else" "true|true" \
+_adv_want="$(_m="$(_ag rev-parse 'line~3')"; { for _v in theirs theirs~1 "$_m"; do echo "$(_ag rev-parse "$_v") $_m"; done
+    _v="$(_ag rev-parse line)"; echo "$_v $_v"; } | sort)"
+eq "both list the merge, what it brought in and the squash, and nothing else" "true|true" \
    "$([[ "$(_adv_cc "$CCB")" == "$_adv_want" ]] && echo true || echo false)|$([[ "$(_adv_rpb "$RPB")" == "$_adv_want" ]] && echo true || echo false)"
 sed 's/"Merge commit from fork"/"Merge commit from fork of a friend"/' "$CCB" > "$_adv/cc"
 sed 's/"Merge commit from fork"/"Merge commit from fork of a friend"/' "$RPB" > "$_adv/rpb"
