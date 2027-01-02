@@ -8,7 +8,7 @@
 # refused tag prefixes. Nothing below restates a limit, a list or a pattern, because other writers
 # (the bridge's board tools) read the same file. README.md § Plain-language card text owns the schema
 # and the matching algorithm.
-KBC_TEXT_RULES="$(dirname "$KB_LIB")/_card-text-rules.json"
+KBC_TEXT_RULES="$(dirname "${BASH_SOURCE[0]}")/_card-text-rules.json"
 _KBC_RULES=""
 
 # _kbc_rules: load the rule file into _KBC_RULES, once per process. rc 2, naming the file, when it
