@@ -400,6 +400,12 @@ for _u in "https://PIECE/$_UI_PW@kanban.victim.corp/api" "https://$_UI_USER@PIEC
     eq "…and the remedy is to correct the address, not to declare the mask" "true|false" \
        "$(has 'correct KBCARD_API' "$_ctl")|$(has 'set KANBAN_EXPECTED_HOST=' "$_ctl")"
 done
+# No login here: the host is masked for the CR, the space or the '@' in the path.
+for _u in $'https://evil.example/api/v3\r' "https://evil.example/api/v3 " "https://evil.example/a@b" ; do
+    _ctl="$(kb_require_known_api_host "$_u" 2>&1 >/dev/null || true)"
+    eq "an address without a login that is masked gets a remedy that fits it [${_u@Q}]" "true|true|true" \
+       "$(has "host '***' is not" "$_ctl")|$(has 'remove any space or Windows line end' "$_ctl")|$(has "write '@' as %40 in a login or a path" "$_ctl")"
+done
 unset -f _guard_msg
 unset _UI_PW _UI_USER _UI_BASE _ui_saved _ctl _g
 

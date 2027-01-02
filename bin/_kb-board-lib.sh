@@ -1237,7 +1237,7 @@ kb_url_host() {
 # `readonly` re-assignment is fatal.
 KB_URL_USERINFO_MASK='***'
 # What an operator does about a base whose host is not printed.
-KB_URL_HOST_HIDDEN_FIX="correct KBCARD_API (in a login, write '/' as %2F, '?' as %3F, '#' as %23 and '@' as %40)"
+KB_URL_HOST_HIDDEN_FIX="correct KBCARD_API (remove any space or Windows line end; in a login, write '/' as %2F, '?' as %3F and '#' as %23; write '@' as %40 in a login or a path)"
 
 # kb_redact_url_userinfo <url>: the url with any RFC 3986 USERINFO component replaced by
 # $KB_URL_USERINFO_MASK, its query and fragment dropped, and scheme, host, port and path
