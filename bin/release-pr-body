@@ -204,7 +204,8 @@ require_resolvable() { # <flag> <ref>
 #   - A SECURITY ADVISORY'S PRIVATE FORK. GitHub lists no pull request of it, but titles the merge exactly
 #     `Merge commit from fork`. So a commit that GitHub calls nobody's is looked up in local history: what
 #     such a merge brought in, or the commit of that title where the repository squashes, is the fork's.
-#     A rebase would leave no sign, and its commits would count as ours.
+#     A rebase leaves no sign, whether of the advisory itself or of the release pull request that holds its
+#     merge, and its commits then count as ours.
 # own_subject <subject>: the part of a subject that speaks for the commit itself. A subject starting
 # `Revert "` or `Reapply "` (git 2.43 and later writes `Reapply` for a revert of a revert) quotes
 # the original it reverts, so only the text AFTER its last `"` is its own; with no closing `"` the
@@ -370,7 +371,7 @@ own_pr() {
 # tests/mirror-pair-parity-selftest.sh § 13 compares the two.
 ADVISORIES=$'\n'
 load_advisories() {
-  local log sha parents title in c
+  local LC_ALL=C log sha parents title in c   # C: LINES ARE READ AS BYTES
   _clone_is_full || true   # asked once here: fork_src runs in a subshell, which cannot keep the answer
   log="$(git log --format='%H%x1f%P%x1f%s' "$1")" || die "git log $1 failed: what came in from a security advisory's fork cannot be read"
   while IFS=$'\x1f' read -r sha parents title; do
@@ -409,6 +410,10 @@ fork_src() {
 # reads one through `$(…)` adds `|| exit 2`, because errexit is off inside the `$(commit_rows …)`
 # these run under, and the body path hoists its own substitutions to top level (REVERTED_LINES,
 # BUNDLE_UNITS) so the exit is not swallowed by a here-document.
+# LINES ARE READ AS BYTES. In a UTF-8 locale bash's `read` takes the first byte of a character together
+# with the byte after it, even when that byte is the separator. So a commit subject that ends in half a
+# character would join the next line to its own, and hide that commit. Every `read` of lines that hold a
+# commit's text therefore runs under LC_ALL=C.
 # _gl <format> <rev>: `git log -1 --format=<format> <rev>`.
 _gl() { git log -1 --format="$1" "$2" || die "git log -1 $2 failed: a commit this range classifies cannot be read"; }
 # _parents <rev>: the parents of a commit, space separated (none for a root commit).
@@ -598,7 +603,7 @@ _rv_copies() {
     || die "git patch-id failed over the change $sha undoes"
   if [ -n "$key" ]; then
     log_s="$(git log --no-merges --format='%H%x1f%s' "$RANGE")" || die "git log $RANGE failed: the range cannot be read"
-    while IFS=$'\x1f' read -r h s; do
+    while LC_ALL=C IFS=$'\x1f' read -r h s; do
       if [ -n "$h" ] && [ "$(printf '%s' "$s" | _rv_bare)" = "$key" ]; then cands="$cands$h"$'\n'; fi
     done <<< "$log_s"
   fi
@@ -698,13 +703,12 @@ commit_rows() {
   local range="$1" sha subj body class rel t dead="" doubt="" kind="" out recs prs fork by own held
   # Both `git log` streams are captured by a checked command, never read through `< <(git log …)`:
   # a stream that dies partway would end its loop quietly and leave the commits after it with no row
-  # (CHECKED GIT READS). A record is three US-separated fields ended by a 0x1e, so a body of any
-  # text survives.
-  recs="$(git log --topo-order --no-merges --format='%H%x1f%s%x1f%b%x1e' "$range")" \
+  # (CHECKED GIT READS). Git ends a record with NUL, the one byte a commit message cannot put in this
+  # output. Bash cannot hold a NUL, so 0x1e stands for it, and a 0x1e of the message becomes a space:
+  # at any other end, a stranger's message could hold a record of its own that speaks for another commit.
+  recs="$(git log -z --topo-order --no-merges --format='%H%x1f%b' "$range" | LC_ALL=C tr '\036\000' ' \036')" \
     || die "git log over $range failed: the range cannot be read, so it cannot be classified"
-  while IFS=$'\x1f' read -r -d $'\x1e' sha subj body; do
-    sha="${sha#$'\n'}"
-    [ -n "$sha" ] || continue
+  while LC_ALL=C IFS=$'\x1f' read -r -d $'\x1e' sha body; do
     revert_scan "$sha" "$body"
     rel=""
     case "$dead" in *$'\n'"$sha "*) rel="${dead#*$'\n'"$sha "}"; rel="${rel%%$'\n'*}" ;; esac
@@ -749,7 +753,7 @@ commit_rows() {
   kind=$'\n'"$kind"
   recs="$(git log --no-merges --format='%H%x1f%s' "$range")" \
     || die "git log over $range failed: the range cannot be read, so it cannot be classified"
-  while IFS=$'\x1f' read -r sha subj; do
+  while LC_ALL=C IFS=$'\x1f' read -r sha subj; do
     [ -n "$sha" ] || continue
     out="${kind#*$'\n'"$sha "}"; out="${out%%$'\n'*}"
     class="${out%% *}"; rel="${out#* }"; [ "$rel" != - ] || rel=""
@@ -1231,7 +1235,7 @@ COMMIT_ROWS="$(commit_rows "$RANGE")"
 # card or DL named only inside a revert's quoted original is not shipped (card#11602). (The `## Bundled` rows are derived per PR instead — see bundle_units below.)
 shipped_text() {
   local _c _s _p _r t
-  while IFS=$'\x1f' read -r _c _s _p _r t; do
+  while LC_ALL=C IFS=$'\x1f' read -r _c _s _p _r t; do
     [ -n "$t" ] && printf '%s\n' "$t"
   done <<< "$COMMIT_ROWS"
   return 0
@@ -1311,7 +1315,7 @@ _units_walk() { # <tip> [<exclude>...]
   local -a ps ex
   log="$(git log --first-parent --format='%H%x1f%h%x1f%P%x1f%s' "$tip" --not ${BASE:+"$BASE"} "$@")" \
     || die "git log --first-parent $tip failed: the bundled changes cannot be read"
-  while IFS=$'\x1f' read -r sha h parents subj; do
+  while LC_ALL=C IFS=$'\x1f' read -r sha h parents subj; do
     [ -n "$sha" ] || continue
     read -r -a ps <<< "$parents"
     if [ "${#ps[@]}" -lt 2 ]; then
@@ -1339,7 +1343,7 @@ _units_walk() { # <tip> [<exclude>...]
       esac
       printf '%s\x1f%s\x1f%s\n' "$pr" "$h" "$title"
     fi
-    while IFS= read -r line; do
+    while LC_ALL=C IFS= read -r line; do
       case "$line" in
         ''|$'\x1f'*|'?'*) ;;
         *) printf '%s\n' "$line" ;;
@@ -1370,7 +1374,7 @@ open_span() {
 bundle_lines() {
   local found=0 units
   units="$BUNDLE_UNITS"
-  while IFS=$'\x1f' read -r pr _ subj; do
+  while LC_ALL=C IFS=$'\x1f' read -r pr _ subj; do
     [ -n "$subj" ] || continue
     if [ "$pr" = '?' ]; then pr=""; fi
     found=1
@@ -1458,7 +1462,7 @@ review_sentence() {
   local units prs shas unm sha pr m
   units="$BUNDLE_UNITS"
   prs=""; shas=""; unm=""; m=0
-  while IFS=$'\x1f' read -r pr sha _; do
+  while LC_ALL=C IFS=$'\x1f' read -r pr sha _; do
     [ -n "$sha" ] || continue
     case "$pr" in
       '')  shas="${shas:+$shas, }$sha"; m=$((m + 1)) ;;
@@ -1646,7 +1650,7 @@ reverted_lines() {
   inrange="$(git rev-list "$RANGE")" || die "git rev-list $RANGE failed: the range cannot be read"
   inrange=$'\n'"$inrange"$'\n'
   # The changes named below that shipped before the range: range_prs did not ask about them.
-  while IFS=$'\x1f' read -r c sha _p rel _t; do
+  while LC_ALL=C IFS=$'\x1f' read -r c sha _p rel _t; do
     [ "$c" = revert ] || continue
     body="$(_gl %b "$sha")" || exit 2
     revert_scan "$sha" "$body"
@@ -1655,7 +1659,7 @@ reverted_lines() {
     done
   done <<< "$COMMIT_ROWS"
   load_own_prs "${outside%$'\n'}"
-  while IFS=$'\x1f' read -r c sha _p rel _t; do
+  while LC_ALL=C IFS=$'\x1f' read -r c sha _p rel _t; do
     case "$c" in
       reverted) item="$(reverted_item "$sha" "$rel")" || exit 2; in="${in:+$in; }$item" ;;
       revert)

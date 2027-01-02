@@ -841,7 +841,9 @@ else
   ROWS="$(env ${PR_REPO:+"GITHUB_REPOSITORY=$PR_REPO"} "$RPB" --classify-commits --withhold-forks --base "$BASE" --head "$HEAD_REF")" || ROWS_RC=$?
   [ "$ROWS_RC" -eq 0 ] || die "$RPB --classify-commits exited $ROWS_RC over $RANGE (its reason is above) — refusing to promote from a range nothing classified. A release-pr-body older than this mover has no --classify-commits or no --withhold-forks (it refuses the flag as 'unknown arg'): re-vendor the two TOGETHER${NO_REPO_HINT}"
   SHIPPED_TEXT=""; PR_NUMS=""; UNMEASURED_N=0; UNCREDITED=""; UNCREDITED_N=0; FORK_PRS=" "; FORK_N=0
-  while IFS=$'\x1f' read -r rc_class rc_sha rc_pr rc_rel rc_text rc_held; do
+  # LC_ALL=C: in a UTF-8 locale a subject that ends in half a character makes `read` take the line break
+  # too, and the next commit's row is lost.
+  while LC_ALL=C IFS=$'\x1f' read -r rc_class rc_sha rc_pr rc_rel rc_text rc_held; do
     [ -n "$rc_sha" ] || continue
     if [ -n "$rc_text" ]; then SHIPPED_TEXT="$SHIPPED_TEXT$rc_text"$'\n'; fi
     if [ -n "$rc_pr" ]; then PR_NUMS="$PR_NUMS$rc_pr"$'\n'

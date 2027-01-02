@@ -746,7 +746,9 @@ commit_prs() {
 # The declared lines are searched, at the rev measured and at the integration tip, and no other ref: a
 # branch nobody merged must not be able to withhold a commit.
 load_advisories() {
-  local f="$TMPD/advisory" r sha parents title revs=()
+  # LC_ALL=C: in a UTF-8 locale a title that ends in half a character makes `read` take the line break
+  # too, and the next line, which can be the advisory's merge, is lost.
+  local LC_ALL=C f="$TMPD/advisory" r sha parents title revs=()
   [ -f "$f" ] && return 0
   for r in "${L_REV[@]}" "${L_INT[@]/#/refs/remotes/origin/}"; do
     # A line that does not resolve is UNMEASURED for the cards that owe it, by line_trailers.
