@@ -474,7 +474,7 @@ cmd_move_board() {
     # through c0_header, and a string value that holds a control is printed as its JSON encoding, which
     # keeps the exact value on one `  key=value` line. A string that starts with `"` is encoded too, so
     # a leading `"` always means JSON.
-    held="$(jq -r "$_KBC_C0_DEFS"'
+    held="$(jq -r "$KB_JQ_C0_DEFS"'
       .payload | if . == null or . == {} then "" elif type == "object" then
         to_entries | map("  \(.key | c0_header)=\(.value | if type == "string" and (startswith("\"") | not) and . == c0_header then . else c0_json end)") | join("\n")
       else "  \(c0_json)" end' <<<"$card")"

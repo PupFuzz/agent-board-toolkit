@@ -427,7 +427,7 @@ _kbc_twin_rule() {
 # line breaks in a title become spaces, so a row is one line, and its other control characters
 # become `?`. No request, no config read.
 _kbc_twin_score() {
-    jq -r --arg t "$1" --argjson r "$2" "$_KBC_C0_DEFS"'
+    jq -r --arg t "$1" --argjson r "$2" "$KB_JQ_C0_DEFS"'
         def toks: ascii_downcase | [scan($r.token_ere)]
             | map(select(length >= $r.min_token_length)) | unique - $r.stop_words;
         ($t | toks) as $mine

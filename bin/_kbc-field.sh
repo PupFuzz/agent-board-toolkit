@@ -186,7 +186,7 @@ _kbc_field_set_options() {
     local current="" current_shown="unreadable"
     if _kbc_field_opts_check "[$fld]"; then
         current="$(jq -c "$_KBC_FIELD_JQ"'kbc_opt_values' <<<"$fld")"
-        current_shown="$(jq -r "$_KBC_C0_DEFS"'join(", ") | c0_header' <<<"$current")"
+        current_shown="$(jq -r "$KB_JQ_C0_DEFS"'join(", ") | c0_header' <<<"$current")"
     else
         echo "kbcard: field set-options '$fkey': converging it to [$(jq -r 'join(", ")' <<<"$desired")] replaces the whole set, unreadable entries included" >&2
     fi
@@ -467,7 +467,7 @@ _kbc_field_change_type_report() {
                 else
                     echo "kbcard: $oc card value(s) block this conversion — NOTHING was written. The whole board is scanned BEFORE anything is written, so this refusal IS the preflight: there is no separate check mode over HTTP." >&2
                 fi
-                kb_parse_resp "$resp" -r "$_KBC_C0_DEFS"'.meta.offenders[]? | "kbcard:   card \(.task_id) [\(.category)] \(.reason) — value: \(.value)" | c0_header' >&2
+                kb_parse_resp "$resp" -r "$KB_JQ_C0_DEFS"'.meta.offenders[]? | "kbcard:   card \(.task_id) [\(.category)] \(.reason) — value: \(.value)" | c0_header' >&2
                 # Read BEFORE the truncation notice, whose advice depends on it.
                 local ref_ids
                 ref_ids="$(kb_parse_resp "$resp" -c '.meta.ref_impact_task_ids // empty')"
@@ -572,7 +572,7 @@ _kbc_field_restamp_dl() {
         # kb_dl_canon's own message would print the stored value raw. The summary below names every
         # refused value through c0_header, which is for DISPLAY only: the checks read $stored.
         if ! canon="$(kb_dl_canon "$stored" 2>/dev/null)"; then
-            shown="$(jq -r --argjson i "$i" "$_KBC_C0_DEFS"'.[$i].value | if type == "string" then c0_header else c0_json end' <<<"$rows")"
+            shown="$(jq -r --argjson i "$i" "$KB_JQ_C0_DEFS"'.[$i].value | if type == "string" then c0_header else c0_json end' <<<"$rows")"
             notdl+=("$tid ('$shown')")
             continue
         fi
@@ -690,7 +690,7 @@ _kbc_field_retype() {
     # acknowledges EXACTLY the ids THIS run was shown, never a guessed set or one from an earlier run.
     if [[ -n "$accept_ref" && -n "$ref_ids" && "$ref_ids" != "[]" ]]; then
         echo "kbcard: --accept-ref-impact: the server's refusal names $(jq 'length' <<<"$ref_ids") card(s) whose external-reference correlation this conversion MOVES — re-sending with exactly that set acknowledged." >&2
-        ( kb_xtrace_off; kb_parse_resp "$resp" -r "$_KBC_C0_DEFS"'.meta.offenders[]? | select(.category == "ref_impact") | "kbcard:   card \(.task_id): \((.refs_before // []) | join(" "))  ->  \((.refs_after // []) | join(" "))" | c0_header' ) >&2
+        ( kb_xtrace_off; kb_parse_resp "$resp" -r "$KB_JQ_C0_DEFS"'.meta.offenders[]? | select(.category == "ref_impact") | "kbcard:   card \(.task_id): \((.refs_before // []) | join(" "))  ->  \((.refs_after // []) | join(" "))" | c0_header' ) >&2
         # The server caps meta.offenders and not meta.ref_impact_task_ids, so this path can acknowledge more moves
         # than it prints. meta.offenders_truncated does not tell: it is about the whole offender list.
         local shown_ref n_ref
@@ -766,7 +766,7 @@ _kbc_field_retype() {
     if [[ -n "$have_options" ]] && _kbc_field_type_takes_options "$from_t" && _kbc_field_type_takes_options "$to_t"; then
         local lost
         local unread
-        lost="$(jq -r "$_KBC_FIELD_JQ$_KBC_C0_DEFS"'[(.options | arrays, objects)[] | select(kbc_opt_readable) | objects
+        lost="$(jq -r "$_KBC_FIELD_JQ$KB_JQ_C0_DEFS"'[(.options | arrays, objects)[] | select(kbc_opt_readable) | objects
                                          | select(.label != null and .label != .value) | "\(.value)=\(.label)"] | join(", ") | c0_header' <<<"$fld")"
         unread="$(jq -c "$_KBC_FIELD_JQ"'kbc_opt_unreadable | select(. != [])' <<<"$fld")"
         [[ -z "$unread" ]] || echo "kbcard: ⚠ --options REPLACES the whole option set, so the entries '$fkey' carried that kbcard cannot read are GONE too, whatever labels they held: $unread" >&2

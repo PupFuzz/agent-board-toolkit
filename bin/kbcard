@@ -879,13 +879,13 @@
 #     paged and takes no page argument.
 #     Content is untrusted text printed to a terminal, so every control character (C0, DEL,
 #     U+0080–U+009F) EXCEPT the newline and the TAB is rendered as `?` — an embedded ESC is a
-#     terminal command, and
-#     `ESC[2K ESC[1A` erases the `comment <id> · user <n>` line above it, i.e. its own
-#     attribution. The tab is exempt because it cannot move the cursor backward (so it cannot
-#     reach that line) while replacing it damages every pasted diff or indented block. The header
-#     line's own fields come from the same untrusted body and are sanitized too, more strictly:
-#     EVERY control character there, newline and tab included, since a newline in a header field would
-#     forge a second attribution block where one in the content cannot (content is indented).
+#     terminal command, and `ESC[2K ESC[1A` erases the `comment <id> · user <n>` line above
+#     it, i.e. its own attribution. The tab is exempt because it cannot move the cursor
+#     backward (so it cannot reach that line) while replacing it damages every pasted diff or
+#     indented block. The header line's own fields come from the same untrusted body and are
+#     sanitized too, more strictly: EVERY control character there, newline and tab included,
+#     since a newline in a header field would forge a second attribution block where one in
+#     the content cannot (content is indented).
 # @verb archive  take a card off the board, recoverably
 #   kbcard archive --task CARD-NUMBER [--force] [--dry-run]
 #     Take the card off the board without deleting it (PATCH _action:archive) —
@@ -1152,6 +1152,7 @@ KB_LIB="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/_kb-board
 [ -r "$KB_LIB" ] || { echo "$(basename "${BASH_SOURCE[0]}"): shared lib _kb-board-lib.sh not found next to this script — reinstall per INSTALL.md §3 (symlink all of bin/), or vendor _kb-board-lib.sh alongside this tool." >&2; exit 1; }
 # shellcheck source=bin/_kb-board-lib.sh
 source "$KB_LIB"
+[ -n "${KB_JQ_C0_DEFS:-}" ] || { echo "$(basename "${BASH_SOURCE[0]}"): the _kb-board-lib.sh beside this script predates KB_JQ_C0_DEFS — re-vendor it together with kbcard (INSTALL.md §6b). Nothing was sent." >&2; exit 1; }
 
 # The parts of kbcard with a file of their own. They only define functions and constants.
 KBC_MISSING=""
@@ -1554,7 +1555,7 @@ _kbc_option_field() {
     _kbc_field_opts_check "[$fld]" || { echo "kbcard: $flag: the value cannot be checked against that set — nothing was written" >&2; return 2; }
     vals="$(jq -nc --arg c "$csv" '$c | split(",") | map(sub("^[ \t\r\n]+"; "") | sub("[ \t\r\n]+$"; ""))
                                   | reduce .[] as $v ([]; if index([$v]) then . else . + [$v] end)')"
-    opts="$(jq -r "$_KBC_FIELD_JQ$_KBC_C0_DEFS"'kbc_opt_values | join(", ") | c0_header' <<<"$fld")"
+    opts="$(jq -r "$_KBC_FIELD_JQ$KB_JQ_C0_DEFS"'kbc_opt_values | join(", ") | c0_header' <<<"$fld")"
     if jq -e 'any(. == "")' <<<"$vals" >/dev/null; then
         echo "kbcard: $flag has an empty value (check for a stray comma) — the options of '$key' are: ${opts:-none}" >&2
         return 2
@@ -1793,7 +1794,7 @@ _kbc_patch_tags() {
                    | [$cur[] | select(. as $t | any($p[]; . as $q | $t | sub("^[ \t\n\u000b\f\r]+"; "") | startswith($q)))]' <<<"$_KBC_RULES")" || return 1
         if [[ "$kept" != "[]" ]]; then
             local kept_list
-            kept_list="$(jq -r "$_KBC_C0_DEFS"'join(", ") | c0_header' <<<"$kept")" || return 1
+            kept_list="$(jq -r "$KB_JQ_C0_DEFS"'join(", ") | c0_header' <<<"$kept")" || return 1
             echo "kbcard: patch on task $task: --tags carries forward the card's $kept_list — tags --tags may not send, so a replace never drops them; remove one with --remove-tags" >&2
         fi
         base="$(jq -n --arg t "$tags_csv" --argjson k "$kept" '($t | split(",")) + $k')"
@@ -3487,37 +3488,16 @@ cmd_comment() {
     printf '%s\n' "$cid"
 }
 
-# The sanitizer for untrusted text from the board, as a jq prelude. An embedded ESC is a terminal command:
-# `ESC[2K ESC[1A` erases the line above, and with it the name of the card or comment the text belongs to.
-# A control character is a C0 control, DEL, or U+0080–U+009F: a terminal can read U+009B as `ESC [`.
-#   c0_safe   — every control but LF and TAB becomes `?`. For CONTENT that is printed INDENTED: the
-#               newline is what the renderer splits on, and a tab only moves the cursor forward, while
-#               replacing it would damage every pasted diff or log.
-#   c0_header — every control becomes `?`, LF and TAB included. For a HEADER line made of response
-#               fields: a newline there would start a second, FORGED header. Apply it to the ASSEMBLED
-#               line, because ids arrive as numbers and `explode` on a number is a jq error.
-#   c0_json   — any value as JSON text that decodes to the same value and holds no control. `tojson`
-#               alone leaves U+0080–U+009F as they are.
-# By CODEPOINT and not by a `gsub` character class: jq's regex engine does not read `\uXXXX`, so
-# `gsub("[\\u0000-\\u001f]"; …)` replaces ordinary characters and leaves the ESC alone.
-_KBC_C0_DEFS='
-      def c0_ctl: . < 32 or (. >= 127 and . < 160);
-      def c0_safe: explode | map(if c0_ctl and . != 10 and . != 9 then 63 else . end) | implode;
-      def c0_header: explode | map(if c0_ctl then 63 else . end) | implode;
-      def c0_json: ("0123456789abcdef" | explode) as $hex
-        | tojson | explode
-        | map(if c0_ctl then 92, 117, 48, 48, $hex[. / 16 | floor], $hex[. % 16] else . end) | implode;'
-
 # _kbc_c0_line <text>: a finished message that quotes text from the board, as one line through c0_header.
 _kbc_c0_line() {
-    printf '%s' "$1" | jq -Rrs "$_KBC_C0_DEFS"'c0_header'
+    printf '%s' "$1" | jq -Rrs "$KB_JQ_C0_DEFS"'c0_header'
 }
 
 # _kbc_comments_render: the comments ARRAY on STDIN as text — per comment a header line, then the content
 # indented two spaces on EVERY line, because an unindented line would read as a new comment. Content and
-# header are both untrusted: see c0_safe and c0_header above.
+# header are both untrusted: see KB_JQ_C0_DEFS in _kb-board-lib.sh.
 _kbc_comments_render() {
-    jq -r "$_KBC_C0_DEFS"'
+    jq -r "$KB_JQ_C0_DEFS"'
       .[] | (("comment \(.id // "?") · user \(.user_id // "?") · \(.created_at // "?")" | c0_header),
              (((.content // "") | c0_safe | split("\n"))[] | "  " + .))'
 }
@@ -3572,11 +3552,11 @@ _KBC_SEARCH_HEADER='("card \(.id // "?") · stage \(.workflow_stage_id // "?") �
 # printed as JSON and does not stop jq PART WAY THROUGH the hits.
 _kbc_search_render() {
     if [[ "${1:-}" == "--brief" ]]; then
-        jq -r "$_KBC_C0_DEFS"'
+        jq -r "$KB_JQ_C0_DEFS"'
       .[] | '"$_KBC_SEARCH_HEADER"
         return
     fi
-    jq -r "$_KBC_C0_DEFS"'
+    jq -r "$KB_JQ_C0_DEFS"'
       .[] | ((.description // "" | tostring) as $d
              | '"$_KBC_SEARCH_HEADER"',
                (if $d == "" then "  (no description)"
