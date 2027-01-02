@@ -19,7 +19,7 @@ All notable changes to the agent-board-toolkit are documented here. The format f
 
 ### Fixed
 
-- **card#16408** (#PRNUM) — **⚠ Security: a merged pull request from a fork no longer moves a card at release.** `promote-released-cards` took the decision number from its title, and moved a card whose `pr_url` names it. So somebody without access to the repository could choose which card goes to the released column.
+- **card#16408** (#610) — **⚠ Security: a merged pull request from a fork no longer moves a card at release.** `promote-released-cards` took the decision number from its title, and moved a card whose `pr_url` names it. So somebody without access to the repository could choose which card goes to the released column.
   - **Now it gives no card,** whether it was merged by squash, merge commit or rebase. A pull request whose head repository was deleted counts as from a fork.
   - **The run says so:** one line for each such pull request with its number, and `<n> fork-prs-withheld` on the summary line. No new exit code. When nothing else in the release moves a card, the run can now end with "nothing to do" at `rc 0`, or at `rc 2` ("0 cards newly promoted") if pull requests of your own without a card are left and the release was not merged with a merge commit.
   - **A fork's commit that says `This reverts commit <sha>` moves no card either.** If it named your own revert, the work that you had taken out counted as shipped again. Now the commit it names, and what that commit reverted, are named as `NOT MEASURED` and give no card.
