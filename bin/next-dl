@@ -123,6 +123,7 @@
 #       One owner, no restatement (card#7245). The one qualifier that IS local, because it
 #       is a fact about this caller and not about the contract: kb_resolve_env's rc 2 is
 #       pre-empted by resolve_board_cfg's own readable-board-env test.
+#       A token path that is a FOLDER is not in this list: it refuses, in every mode.
 #   (b) a SUCCESSFUL read out of which no dl_number came — the ordinary case being a
 #       complete read of a board that carries no stamp at all. There is no floor to drop in
 #       that case; the point is that the exit code does not separate it from (a).
@@ -238,6 +239,8 @@ max_int() { grep -oE '[0-9]+' | sed 's/^0*//;s/^$/0/' | sort -n | tail -1; }
 # Prints "<api>\t<board>\t<token_file>", or a reason on stderr and a non-zero status when curl, jq
 # or any part of the config is missing. A subshell, so that the env files it sources never leak into
 # this script.
+# Status 1 means that there is no board to ask, and the caller may go on to the offline scan. Status 3
+# means that the board is configured but its token path is a folder: the caller MUST abort.
 resolve_board_cfg() (
     command -v curl >/dev/null && command -v jq >/dev/null \
         || { echo "next-dl: curl/jq missing — skipping board check" >&2; exit 1; }
@@ -252,6 +255,8 @@ resolve_board_cfg() (
     # message of its own.
     [[ -n "$KB_BOARD_ID" ]] \
         || { echo "next-dl: $board_env declares no KB_BOARD_ID — there is no board to check (docs/INSTALL.md §3b); skipping board check" >&2; exit 1; }
+    [[ ! -d "$KB_TOKEN_FILE" ]] \
+        || { echo "next-dl: token file not readable: $(kb_xtrace_off; kb_path_shown "$KB_TOKEN_FILE") — REFUSING to mint; nothing was requested. KBCARD_TOKEN_FILE must name the token file, not a folder (docs/INSTALL.md §3b)." >&2; exit 3; }
     printf '%s\t%s\t%s' "$KB_API" "$KB_BOARD_ID" "$KB_TOKEN_FILE"
 )
 
@@ -289,6 +294,7 @@ NDL_NO_SPEND='next-dl:no-number-was-allocated'
 #      causes from the `unusable` calls and reds when one of them is never exercised.
 #   3  the caller MUST abort: a wrong but plausible DL ends up in a decision log as a duplicate that
 #      nobody checks again. The causes:
+#        * either route: the token path is a folder, so no request was made;
 #        * either route: any other status, i.e. the endpoint is present but the call failed;
 #        * consuming only: a transport failure, or a 2xx without a usable number.
 #
@@ -360,6 +366,8 @@ dl_sequence_call() (
     # Otherwise the scan resolves the config again and prints the reason itself.
     cfgerr="$(mktemp)"
     cfg="$(resolve_board_cfg 2>"$cfgerr")" || {
+        cfgrc=$?
+        [[ "$cfgrc" -eq 3 ]] && { cat "$cfgerr" >&2; rm -f "$cfgerr"; exit 3; }
         unusable "was never called: this board's config could not be resolved"
         [[ "$require_counter" -eq 1 ]] && cat "$cfgerr" >&2
         rm -f "$cfgerr"
@@ -519,9 +527,10 @@ done
 # output is max_int's digits.
 NDL_NO_FLOOR='next-dl:this-board-holds-no-dl-floor'
 board_dl_max() (
+    # Status 3, a folder as the token path, already ended the run at the claim or the peek.
     cfg="$(resolve_board_cfg)" || { printf '%s' "$NDL_NO_FLOOR"; exit 1; }
     IFS=$'\t' read -r api board token_file <<<"$cfg"
-    kb_token_file_read tok "$token_file" || tok=""   # the empty-bearer read the note below records
+    kb_token_file_read tok "$token_file" || tok=""
     # EVERY non-zero rc of fetch_board_cards refuses, because an undercount could re-mint a used DL.
     # rc 1 has its own arm for the wording only: its causes are a closed set, so the message may list
     # them, while the other arm covers several rcs and names just the rc.
@@ -559,9 +568,6 @@ board_dl_max() (
 #     bin/_kb-board-lib.sh, the paragraph "Residual, accepted:").
 #   * A card list that holds a bare value, such as a string, beside other rows makes fetch_board_cards
 #     return rc 0 with nothing on stdout.
-#   * A token path that is a DIRECTORY passes kb_resolve_env's readable test, and the board is then
-#     read with an empty bearer. A 401 refuses; a readable 2xx mints, without a floor if it shows no
-#     stamped card. Refusing such a path up front would change what this tool accepts.
 # Refuse unless declared, as for the claim above: a list of the bad exit codes would let a new one
 # through. The `if` form keeps `set -e` from ending the script before $? is read.
 if bmax="$(board_dl_max)"; then dlrc=0; else dlrc=$?; fi

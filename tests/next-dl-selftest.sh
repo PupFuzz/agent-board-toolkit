@@ -854,6 +854,7 @@ only_cause() {
 kb_stub_route() {
     case "$1 $2" in
         "POST "*/dl-sequence/claim.json)
+            [[ -z "${NDL_CLAIM_DROPS_TOKEN:-}" ]] || rm -f "$KB_STUB_TOKEN_FILE"
             if [[ -n "${NDL_CLAIM_CURLFAIL:-}" ]]; then printf '!curl %s' "$NDL_CLAIM_CURLFAIL"
             else printf '%s\n%s' "$NDL_CLAIM_HTTP" "$NDL_CLAIM_BODY"; fi ;;
         "GET "*/boards/42/dl-sequence.json*)
@@ -1077,22 +1078,41 @@ eq "…and the body's visible text still arrives" "true|true" \
    "$(has 'blocked' "$_ndl_quoted")|$(has 'SSO gateway' "$_ndl_quoted")"
 unset -f _ndl_ctl_count _ndl_quoted_line
 unset _ndl_quoted
-# ⭐ THE THIRD OUTCOME OF THAT RE-READ, and it is not "no token": the token file UNREADABLE.
-# Scoring that as an empty token would mask nothing and print the body whole — the
-# read-outcome-collapse class (tests/read-outcome-collapse-selftest.sh) landing on a secret. The
-# producer is this file's own documented one: a token file that is a DIRECTORY passes
-# kb_resolve_env's `-r` test, so the config RESOLVES, the request goes out with an EMPTY bearer,
-# and the re-read fails at render time. (An unreadable regular file does NOT reach here — `-r` refuses
-# it upstream and the call is never made; measured.)
+# The token file can be gone when the refusal is printed, for instance while it is being replaced.
+# Nothing can then be masked, so the body is withheld.
 _ndl_tok_saved="$(cat "$KB_STUB_TOKEN_FILE")"
-rm -f "$KB_STUB_TOKEN_FILE"; mkdir -p "$KB_STUB_TOKEN_FILE"
-NDL_CLAIM_HTTP=500 NDL_CLAIM_BODY='{"request":{"Authorization":"Bearer stub-token"}}' \
+NDL_CLAIM_DROPS_TOKEN=1 NDL_CLAIM_HTTP=500 NDL_CLAIM_BODY='{"request":{"Authorization":"Bearer stub-token"}}' \
     run_ndl --board dev
-rmdir "$KB_STUB_TOKEN_FILE"; printf '%s\n' "$_ndl_tok_saved" > "$KB_STUB_TOKEN_FILE"
-eq "unreadable token file → the body is WITHHELD rather than quoted unmasked" "true" \
+eq "control: the claim went out with the token, whose file is gone now" "stub-token|gone" \
+   "$(kb_stub_bearers "${CLAIM[@]}")|$([[ -e "$KB_STUB_TOKEN_FILE" ]] || echo gone)"
+printf '%s\n' "$_ndl_tok_saved" > "$KB_STUB_TOKEN_FILE"
+eq "token file gone before the re-read → the body is WITHHELD rather than quoted unmasked" "true" \
    "$(has 'withheld' "$err")"
-eq "unreadable token file → and none of the body's own bytes are printed" "false" \
+eq "token file gone before the re-read → and none of the body's own bytes are printed" "false" \
    "$(has 'Authorization' "$err")"
+# A token path that is a folder: refused before any request, in every mode. The control shows that
+# a path which is not readable at all still mints from the local log here, so the empty stdout below
+# is the refusal and not a fixture without a log.
+rm -f "$KB_STUB_TOKEN_FILE"
+run_ndl --board dev
+eq "control: a missing token file → the offline scan mints" "0|DL-0301|0" "$rc|$out|$(kb_stub_total)"
+mkdir "$KB_STUB_TOKEN_FILE"
+for _ndl_mode in "" --peek --require-counter; do
+    # shellcheck disable=SC2086  # the empty mode is no argument
+    run_ndl --board dev $_ndl_mode
+    eq "token path is a folder, '${_ndl_mode:-claim}' → rc 1, no number, NO request" "1||0" "$rc|$out|$(kb_stub_total)"
+    eq "…and the only line names the path" "1|true" \
+       "$(wc -l <<<"$err")|$(has "next-dl: token file not readable: $KB_STUB_TOKEN_FILE" "$err")"
+done
+rmdir "$KB_STUB_TOKEN_FILE"
+unset _ndl_mode
+# A pipe is no folder: its token reaches the claim.
+printf 'export KB_BOARD_ID=42\nexport KBCARD_TOKEN_FILE=/dev/stdin\n' > "$HOME/.kanban-pipetok-board.env"
+run_ndl --board pipetok < <(printf 'piped-token\n')
+eq "token file /dev/stdin on a pipe → the claim carries its token" "0|piped-token" \
+   "$rc|$(kb_stub_bearers "${CLAIM[@]}")"
+rm -f "$HOME/.kanban-pipetok-board.env"
+printf '%s\n' "$_ndl_tok_saved" > "$KB_STUB_TOKEN_FILE"
 # ⭐ A CRLF OR TRAILING-SPACE TOKEN FILE (card#9777). The mask is a LITERAL match, and it used to
 # be taken over `$(cat …)`, which leaves a CR or a trailing space on the token — while curl drops the
 # CR from the header line and a server trims header whitespace before echoing. So the server's echo
